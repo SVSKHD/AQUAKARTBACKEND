@@ -13,6 +13,7 @@ import {
 } from "../services/gateways/phonepe.js";
 import { reconcileLegacyOrder } from "./phonepeGateway.js";
 import { writeAudit } from "../services/audit.js";
+import { withDeadline } from "../utils/deadline.js";
 import { installationFrom } from "../services/checkout.js";
 import { qualifyReferralForPaidOrder } from "../services/referrals.js";
 import { offlinePayments } from "../services/offlinePayments/index.js";
@@ -81,7 +82,21 @@ const createOrderFromSession = async (session, userId, address, installation) =>
       : undefined,
   });
 
+// The storefront gives up on POST /payments after 30 s, so PhonePe gets less
+// than that: past it the customer sees a real error instead of a dead request.
+export const GATEWAY_START_DEADLINE_MS = 25_000;
+const gatewayTimeout = () =>
+  Object.assign(
+    new Error(
+      "PhonePe is not responding. Nothing was charged. Please try again.",
+    ),
+    { status: 504, code: "PHONEPE_TIMEOUT" },
+  );
+
 export const createPayment = async (req, res) => {
+  // Kept outside the try so a gateway failure can close them (below).
+  let order;
+  let attempt;
   try {
     const key = String(req.body.gateway || "phonepe").toLowerCase();
     const handler = gatewayHandlers[key];
@@ -132,14 +147,14 @@ export const createPayment = async (req, res) => {
         success: false,
         message: "Complete shipping address is required",
       });
-    const order = await createOrderFromSession(
+    order = await createOrderFromSession(
       session,
       req.user._id,
       address,
       req.body.installation,
     );
     const transactionId = order.transactionId;
-    const attempt = await PaymentAttempt.create({
+    attempt = await PaymentAttempt.create({
       checkoutSessionId: session._id,
       orderId: order._id,
       userId: req.user._id,
@@ -150,12 +165,16 @@ export const createPayment = async (req, res) => {
       currency: session.currency,
       statusHistory: [{ status: "created", source: "api" }],
     });
-    const result = await handler.create({
-      transactionId,
-      userId: req.user._id,
-      amount: session.payableAmount,
-      phone: req.user.phone,
-    });
+    const result = await withDeadline(
+      handler.create({
+        transactionId,
+        userId: req.user._id,
+        amount: session.payableAmount,
+        phone: req.user.phone,
+      }),
+      GATEWAY_START_DEADLINE_MS,
+      gatewayTimeout,
+    );
     attempt.redirectUrl = result.redirectUrl;
     attempt.gatewayTransactionId = result.transactionId;
     attempt.gatewayResponse = result.raw;
@@ -176,6 +195,35 @@ export const createPayment = async (req, res) => {
       },
     });
   } catch (error) {
+    // PhonePe never opened: the order and attempt made for it must not stay
+    // "Processing" in the customer's orders. The checkout session stays open,
+    // so tapping Pay again starts a fresh order.
+    if (attempt && attempt.status === "created") {
+      await Promise.allSettled([
+        PaymentAttempt.updateOne(
+          { _id: attempt._id, status: "created" },
+          {
+            status: "failed",
+            $push: {
+              statusHistory: {
+                status: "failed",
+                source: "gateway-create",
+                note: String(error?.code || error?.message || "").slice(0, 120),
+              },
+            },
+          },
+        ),
+        Order.updateOne(
+          { _id: order._id, paymentStatus: "Processing" },
+          { paymentStatus: "Failed" },
+        ),
+      ]);
+    } else if (order && !attempt) {
+      await Order.updateOne(
+        { _id: order._id, paymentStatus: "Processing" },
+        { paymentStatus: "Failed" },
+      ).catch(() => {});
+    }
     // Gateway refusals are logged with PhonePe's reason (never the request).
     if (!error.status || error.status >= 500) {
       const reason = gatewayFailureReason(error);
