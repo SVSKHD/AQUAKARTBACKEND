@@ -45,6 +45,20 @@ tests, or docs:
   `bufferTarget` (default 5) extra articles; later nights only replace used
   ones.
 
+### Easy invoice drafts: complete without a live lock
+
+- Request/problem: creating an invoice from a draft could leave the draft
+  open (complete required this device's live lock; a lapsed lock returned
+  LOCK_EXPIRED and the CRM ignored it).
+- Changes/result: `POST /v1/crm/easy-invoice-drafts/:id/complete` now
+  follows the discard rule: allowed unless someone else is editing right now
+  (DRAFT_LOCKED); compare-and-set on `rev`; repeating it for the same
+  invoice returns the closed draft, another invoice gets DRAFT_CLOSED.
+- Files: `src/controllers/crm/easyInvoiceDrafts.js`,
+  `test/easyInvoiceDrafts.test.js`.
+- Validation: `node --test test/easyInvoiceDrafts.test.js` 15/15.
+- Limitations/follow-up: CRM fix in AQUACRM25DEV fix/easy-draft-close.
+
 ### Content automation phase 4: drafts, buffer fallback, alerts; slot board API
 
 - Request/problem: finish the pipeline with the draft step and give the CRM
