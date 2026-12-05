@@ -6,6 +6,7 @@ import { runAiSeoRefresh } from "../../jobs/aiSeoRefresh.js";
 import sendWhatsAppMessage from "../../utils/sendWhatsApp.js";
 import sendEmail from "../../notifications/email/send-email.js";
 import { generateContent } from "../gemini.js";
+import { runContentDispatch } from "../../content/dispatcher.js";
 
 // Everything a scheduled job can do. The CRM picks an action and supplies
 // params; it can never run arbitrary code. `systemOnly` actions back the
@@ -101,6 +102,14 @@ export const ACTIONS = {
       },
     ],
     run: ({ now, params }) => runAiSeoRefresh(now, { params }),
+  },
+  "content.dispatch": {
+    label: "Content automation (blog drafts)",
+    description:
+      "Plans the day's blog slots and works on due ones (write, banner, checks, draft). Saves unpublished drafts only; never publishes. Turned on and off from the Content Automation screen.",
+    systemOnly: true,
+    params: [],
+    run: ({ signal }) => runContentDispatch({ signal }),
   },
   "whatsapp.send": {
     label: "Send WhatsApp message",

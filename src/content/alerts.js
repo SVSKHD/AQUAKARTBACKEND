@@ -1,0 +1,46 @@
+import { sendDiscord } from "./providers/discord.js";
+
+// Discord alerts for pipeline events (drafted, failed, missed, buffer used).
+// Without a webhook in settings this does nothing. Alerts never break a
+// run: the dispatcher swallows and logs any error from here.
+
+const EVENT_TEXT = {
+  drafted: (e, link) =>
+    `✅ Blog draft ready for review: **${e.key}**${e.fillsSlot ? ` (spare post for ${e.fillsSlot})` : ""}${link ? `\n${link}` : ""}`,
+  failed: (e) =>
+    `❌ Blog slot **${e.key}** failed at ${e.stage}: ${e.error?.code || ""} ${e.error?.message || ""}`.trim() +
+    (e.filledBy
+      ? `\nA spare post (${e.filledBy}) is being drafted instead.`
+      : "\nNo spare post was available."),
+  missed: (e) =>
+    `⏰ Blog slot **${e.key}** missed its deadline (stopped at ${e.from}).` +
+    (e.filledBy
+      ? `\nA spare post (${e.filledBy}) is being drafted instead.`
+      : "\nNo spare post was available."),
+  buffer_used: (e) => `♻️ Spare post ${e.key} is filling slot ${e.fillsSlot}.`,
+};
+
+export const draftLink = (settings, blogId) => {
+  const template = settings?.links?.crmDraftUrl;
+  return template && blogId
+    ? template.replace("{id}", encodeURIComponent(blogId))
+    : null;
+};
+
+export const createContentAlerts = ({
+  getSecret,
+  getContentSettings,
+  send = sendDiscord,
+}) => ({
+  async onEvent(event) {
+    const format = EVENT_TEXT[event?.type];
+    if (!format) return { sent: false, reason: "ignored" };
+    const settings = await getContentSettings();
+    const webhook = await getSecret(settings.alerts.discordWebhookSecretKey);
+    if (!webhook) return { sent: false, reason: "no_webhook" };
+    await send(webhook, {
+      content: format(event, draftLink(settings, event.blog)).slice(0, 1900),
+    });
+    return { sent: true };
+  },
+});

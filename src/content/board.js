@@ -1,0 +1,170 @@
+import ContentJob from "../models/content/contentJob.js";
+import ContentOutput from "../models/content/contentOutput.js";
+import ContentAsset from "../models/content/contentAsset.js";
+import { localDate } from "./lib/time.js";
+import { MAX_ATTEMPTS, RUNNABLE, STEPS } from "./statuses.js";
+
+// Read-only view of the queue for the CRM slot board: one day's slot jobs
+// plus the spare (buffer) posts, with a short summary of what each step
+// produced. Never changes anything.
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const HISTORY_SHOWN = 10;
+const FLOW = ["planned", ...STEPS.map((step) => step.to)];
+
+export class BoardError extends Error {
+  constructor(code, message, status = 400) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+const iso = (value) => (value ? new Date(value).toISOString() : null);
+
+// 0-5 along planned → drafted; failures keep the step they reached.
+const progressOf = (job) => {
+  const index = FLOW.indexOf(job.status);
+  if (index >= 0) return index;
+  const last = [...(job.history || [])]
+    .reverse()
+    .find((entry) => FLOW.includes(entry.status));
+  return last ? FLOW.indexOf(last.status) : 0;
+};
+
+export const jobView = (job, outputs = {}, assets = {}) => {
+  const write = outputs.write || {};
+  const draft = outputs.draft || {};
+  return {
+    id: String(job._id),
+    key: job.key,
+    kind: job.kind || "slot",
+    date: job.date,
+    slot: job.slot,
+    status: job.status,
+    progress: progressOf(job),
+    steps: FLOW.length - 1,
+    active: RUNNABLE.includes(job.status),
+    running: Boolean(job.lockUntil && new Date(job.lockUntil) > new Date()),
+    prepareAt: iso(job.prepareAt),
+    draftBy: iso(job.draftBy),
+    startedAt: iso(job.startedAt),
+    finishedAt: iso(job.finishedAt),
+    attempts: job.attempts || 0,
+    maxAttempts: MAX_ATTEMPTS,
+    nextAttemptAt: iso(job.nextAttemptAt),
+    lastError: job.lastError
+      ? {
+          stage: job.lastError.stage || null,
+          code: job.lastError.code || null,
+          message: job.lastError.message || "",
+          at: iso(job.lastError.at),
+        }
+      : null,
+    topic: outputs.plan?.title || null,
+    title: write.blog?.title || null,
+    slug: draft.slug || write.blog?.slug || null,
+    wordCount: write.wordCount ?? null,
+    warnings: [
+      ...(write.warnings || []),
+      ...(outputs.validate?.warnings || []),
+    ].slice(0, 10),
+    imageProvider: outputs.image?.provider || null,
+    rawImageUrl: assets.raw?.url || null,
+    bannerUrl: assets.branded?.url || null,
+    blogId: draft.blogId || (job.blog ? String(job.blog) : null),
+    adminUrl: draft.adminUrl || null,
+    fillsSlot: job.fillsSlot || null,
+    filledBy: job.filledBy && job.filledBy !== "pending" ? job.filledBy : null,
+    history: (job.history || []).slice(-HISTORY_SHOWN).map((entry) => ({
+      status: entry.status,
+      from: entry.from || null,
+      stage: entry.stage || null,
+      note: entry.note || null,
+      at: iso(entry.at),
+    })),
+  };
+};
+
+const OUTPUT_FIELDS = [
+  "job",
+  "stage",
+  "data.title",
+  "data.blog.title",
+  "data.blog.slug",
+  "data.wordCount",
+  "data.warnings",
+  "data.provider",
+  "data.blogId",
+  "data.slug",
+  "data.adminUrl",
+].join(" ");
+
+export const createContentBoard = ({
+  Job = ContentJob,
+  Output = ContentOutput,
+  Asset = ContentAsset,
+  settingsService,
+  clock = Date.now,
+}) => ({
+  async list({ date } = {}) {
+    if (date !== undefined && !DATE.test(String(date)))
+      throw new BoardError("INVALID_DATE", "date must be YYYY-MM-DD");
+    const settings = await settingsService.getContentSettings();
+    const day = date || localDate(clock(), settings.timezone);
+
+    const jobs = await Job.find({
+      $or: [
+        { kind: { $ne: "buffer" }, date: day },
+        { kind: "buffer", status: { $in: ["buffer", ...RUNNABLE] } },
+      ],
+    })
+      .sort({ prepareAt: 1, createdAt: 1 })
+      .lean();
+    const ids = jobs.map((job) => job._id);
+    const [outputs, assets] = ids.length
+      ? await Promise.all([
+          Output.find({ job: { $in: ids } })
+            .select(OUTPUT_FIELDS)
+            .lean(),
+          Asset.find({ job: { $in: ids } })
+            .select("job kind url")
+            .lean(),
+        ])
+      : [[], []];
+
+    const group = (rows, keyField) => {
+      const byJob = new Map();
+      for (const row of rows) {
+        const id = String(row.job);
+        if (!byJob.has(id)) byJob.set(id, {});
+        byJob.get(id)[row[keyField]] = keyField === "stage" ? row.data : row;
+      }
+      return byJob;
+    };
+    const outputsByJob = group(outputs, "stage");
+    const assetsByJob = group(assets, "kind");
+    const views = jobs.map((job) =>
+      jobView(
+        job,
+        outputsByJob.get(String(job._id)),
+        assetsByJob.get(String(job._id)),
+      ),
+    );
+
+    return {
+      date: day,
+      timezone: settings.timezone,
+      enabled: settings.enabled,
+      slots: settings.slots,
+      jobs: views.filter((job) => job.kind !== "buffer"),
+      buffer: {
+        target: settings.bufferTarget,
+        ready: views.filter((j) => j.kind === "buffer" && j.status === "buffer")
+          .length,
+        jobs: views.filter((job) => job.kind === "buffer"),
+      },
+      generatedAt: new Date(clock()).toISOString(),
+    };
+  },
+});

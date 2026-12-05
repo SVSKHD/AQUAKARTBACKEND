@@ -53,6 +53,7 @@ const [
   { isTestingMode },
   { mcpServices },
   { startInstagramCleanupWorker },
+  { registerContentAutomation },
 ] = await Promise.all([
   import("cloudinary"),
   import("./app.js"),
@@ -62,6 +63,7 @@ const [
   import("./src/services/aiQuota.js"),
   import("./src/routes/mcp.js"),
   import("./src/services/mcp/index.js"),
+  import("./src/content/schedulerSync.js"),
 ]);
 
 const PORT = process.env.PORT || 5300;
@@ -76,7 +78,33 @@ if (connected) {
   }
 }
 // Runs the built-in reminder jobs and any jobs created from the CRM.
-startScheduler();
+const scheduler = startScheduler();
+// Keeps the content automation job and its slot queue in step with the CRM
+// Content Automation screen. Runs in the background; never blocks startup.
+if (connected) {
+  registerContentAutomation().catch((error) => {
+    console.error("content-automation: could not start:", error.message);
+  });
+}
+
+// Graceful shutdown: stop polling, let running jobs reach a safe point (up
+// to 20 s), then exit. A second signal exits at once.
+let shuttingDown = false;
+const shutdown = async (signal) => {
+  if (shuttingDown) process.exit(1);
+  shuttingDown = true;
+  console.log(`${signal} received: stopping scheduled jobs`);
+  try {
+    const result = await scheduler?.stop({ drainMs: 20000 });
+    if (result?.pending?.length)
+      console.warn(`Still running at exit: ${result.pending.join(", ")}`);
+  } catch (error) {
+    console.error("Scheduler shutdown failed:", error.message);
+  }
+  process.exit(0);
+};
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
 // Deletes temporary Instagram images after verified publication (no-op
 // unless MCP and Instagram are configured).
 startInstagramCleanupWorker(mcpServices);

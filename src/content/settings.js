@@ -1,0 +1,499 @@
+import { z } from "zod";
+import AquaEnv from "../models/aquaEnv.js";
+import {
+  ENCRYPTION_KEY_NAME,
+  aquaEnvStore,
+  decryptValue,
+  maskValue,
+  parseEncryptionKey,
+} from "../services/aquaEnv.js";
+import { isValidTimeZone } from "../utils/cron.js";
+
+// Settings service for content automation. Everything lives in the existing
+// encrypted "aqua-env" collection (src/services/aquaEnv.js) and is edited from
+// the CRM "Content Automation" screen:
+// - the settings object is one non-secret JSON entry, CONTENT_AUTOMATION
+// - each provider credential is its own encrypted entry (SECRETS below)
+// Pipeline code reads through getContentSettings()/getSecret() only, never
+// process.env. Reads are cached for 60 s; any write here invalidates the cache
+// and notifies onChange listeners (the scheduler rebuilds slot jobs from it).
+
+export const SETTINGS_KEY = "CONTENT_AUTOMATION";
+const CACHE_MS = 60 * 1000;
+const MAX_SECRET_LENGTH = 4000;
+
+export const DEFAULT_ANTHROPIC_MODEL = "claude-haiku-5-5";
+
+// name -> aqua-env entry. `shared` entries belong to other features too and
+// are managed in Settings -> Environment, not from this screen.
+export const SECRETS = Object.freeze({
+  anthropic_api_key: {
+    envKey: "CONTENT_ANTHROPIC_API_KEY",
+    label: "Anthropic API key",
+    provider: "anthropic",
+    secret: true,
+    validate: (value) => value.length >= 20 || "Looks too short for an API key",
+  },
+  anthropic_model: {
+    envKey: "CONTENT_ANTHROPIC_MODEL",
+    label: "Anthropic model",
+    provider: "anthropic",
+    secret: false,
+    fallback: DEFAULT_ANTHROPIC_MODEL,
+    validate: (value) =>
+      /^[a-z0-9][a-z0-9.-]{2,80}$/.test(value) ||
+      "Use a model id such as claude-haiku-5-5",
+  },
+  cloudflare_account_id: {
+    envKey: "CONTENT_CLOUDFLARE_ACCOUNT_ID",
+    label: "Cloudflare account ID",
+    provider: "cloudflare",
+    secret: true,
+    validate: (value) =>
+      /^[0-9a-f]{32}$/i.test(value) ||
+      "A Cloudflare account ID is 32 hexadecimal characters",
+  },
+  cloudflare_api_token: {
+    envKey: "CONTENT_CLOUDFLARE_API_TOKEN",
+    label: "Cloudflare API token (Workers AI)",
+    provider: "cloudflare",
+    secret: true,
+    validate: (value) => value.length >= 20 || "Looks too short for a token",
+  },
+  gemini_api_key: {
+    envKey: "GEMINI_KEY",
+    label: "Gemini API key",
+    provider: "gemini",
+    secret: true,
+    shared: true,
+  },
+  discord_webhook: {
+    envKey: "CONTENT_DISCORD_WEBHOOK",
+    label: "Discord webhook URL",
+    provider: "discord",
+    secret: true,
+    validate: (value) =>
+      /^https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]+$/.test(
+        value,
+      ) ||
+      "Paste the webhook URL from Discord (https://discord.com/api/webhooks/…)",
+  },
+});
+
+export const DEFAULT_SETTINGS = Object.freeze({
+  enabled: false,
+  timezone: "Asia/Kolkata",
+  slots: [
+    { name: "morning", prepareAt: "05:00", draftBy: "08:00" },
+    { name: "afternoon", prepareAt: "09:00", draftBy: "12:00" },
+    { name: "evening", prepareAt: "14:00", draftBy: "17:00" },
+  ],
+  dedupe: {
+    topicCooldownDays: 90,
+    titleSimilarity: 0.5,
+    embeddingSimilarity: 0.85,
+    embeddingModel: "@cf/baai/bge-base-en-v1.5",
+  },
+  bufferTarget: 5,
+  images: {
+    mode: "svg",
+    providerOrder: ["cloudflare", "gemini"],
+    cloudflareModel: "@cf/black-forest-labs/flux-1-schnell",
+    geminiModel: "gemini-2.5-flash-image",
+    logo: {
+      originalUrl:
+        "https://res.cloudinary.com/aquakartproducts/image/upload/v1793926813/logo_nt2v92.png",
+      whiteUrl:
+        "https://res.cloudinary.com/aquakartproducts/image/upload/v1793926813/logo-white_rpvptt.png",
+      widthPercent: 16,
+      clearSpaceRatio: 0.25,
+    },
+  },
+  alerts: { discordWebhookSecretKey: "discord_webhook" },
+  // CRM link used in alerts; must contain {id}. Empty = no link.
+  links: { crmDraftUrl: "" },
+});
+
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const minutes = (hhmm) => {
+  const [h, m] = hhmm.split(":").map(Number);
+  return h * 60 + m;
+};
+const httpsUrl = z
+  .string()
+  .trim()
+  .max(500)
+  .refine((value) => {
+    try {
+      return new URL(value).protocol === "https:";
+    } catch {
+      return false;
+    }
+  }, "Must be an https URL");
+
+const slotSchema = z.strictObject({
+  name: z
+    .string()
+    .trim()
+    .regex(/^[a-z][a-z0-9-]{0,23}$/, "Lowercase letters, digits and hyphens"),
+  prepareAt: z.string().regex(TIME, "Use HH:MM (24-hour)"),
+  draftBy: z.string().regex(TIME, "Use HH:MM (24-hour)"),
+});
+
+export const settingsSchema = z
+  .strictObject({
+    enabled: z.boolean(),
+    timezone: z
+      .string()
+      .refine((value) => isValidTimeZone(value), "Unknown time zone"),
+    slots: z.array(slotSchema).min(1).max(6),
+    dedupe: z.strictObject({
+      topicCooldownDays: z.number().int().min(0).max(365),
+      titleSimilarity: z.number().min(0.1).max(1),
+      embeddingSimilarity: z.number().min(0.5).max(1),
+      embeddingModel: z.string().trim().min(3).max(120),
+    }),
+    bufferTarget: z.number().int().min(0).max(20),
+    images: z.strictObject({
+      mode: z.enum(["svg", "illustration"]),
+      providerOrder: z
+        .array(z.enum(["cloudflare", "gemini"]))
+        .min(1)
+        .max(2)
+        .refine(
+          (list) => new Set(list).size === list.length,
+          "Providers must not repeat",
+        ),
+      cloudflareModel: z.string().trim().min(3).max(120),
+      geminiModel: z.string().trim().min(3).max(120),
+      logo: z.strictObject({
+        originalUrl: httpsUrl,
+        whiteUrl: httpsUrl,
+        // Brand rule: logo is 15-20% of the image width.
+        widthPercent: z.number().min(15).max(20),
+        // Brand rule: clear space of at least 1/4 of the logo height.
+        clearSpaceRatio: z.number().min(0.25).max(1),
+      }),
+    }),
+    alerts: z.strictObject({
+      discordWebhookSecretKey: z.enum(
+        Object.keys(SECRETS).filter((name) => name === "discord_webhook"),
+      ),
+    }),
+    links: z.strictObject({
+      crmDraftUrl: z.union([
+        z.literal(""),
+        httpsUrl.refine(
+          (value) => value.includes("{id}"),
+          "Must contain {id}, e.g. https://admin.example.com/blogs/{id}",
+        ),
+      ]),
+    }),
+  })
+  .superRefine((settings, ctx) => {
+    const names = new Set();
+    settings.slots.forEach((slot, index) => {
+      if (names.has(slot.name))
+        ctx.addIssue({
+          code: "custom",
+          path: ["slots", index, "name"],
+          message: `Slot name "${slot.name}" is used twice`,
+        });
+      names.add(slot.name);
+      if (minutes(slot.prepareAt) >= minutes(slot.draftBy))
+        ctx.addIssue({
+          code: "custom",
+          path: ["slots", index, "prepareAt"],
+          message: "prepareAt must be earlier than draftBy on the same day",
+        });
+    });
+  });
+
+export class ContentSettingsError extends Error {
+  constructor(code, message, status = 400, details = undefined) {
+    super(message);
+    this.code = code;
+    this.status = status;
+    this.details = details;
+  }
+}
+
+const isPlainObject = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+// Objects merge key by key; arrays and scalars replace.
+export const mergeSettings = (base, patch) => {
+  if (!isPlainObject(patch)) return patch;
+  const out = { ...base };
+  for (const [key, value] of Object.entries(patch)) {
+    out[key] =
+      isPlainObject(value) && isPlainObject(base?.[key])
+        ? mergeSettings(base[key], value)
+        : value;
+  }
+  return out;
+};
+
+const formatIssues = (issues) =>
+  issues.map((issue) => ({
+    path: issue.path.join("."),
+    message: issue.message,
+  }));
+
+export const validateSettings = (value) => {
+  const parsed = settingsSchema.safeParse(value);
+  if (parsed.success) return parsed.data;
+  const issues = formatIssues(parsed.error.issues);
+  // field path -> message, the shape CRM clients read from error.details.
+  const details = {};
+  for (const issue of issues) details[issue.path || "(root)"] ??= issue.message;
+  throw new ContentSettingsError(
+    "SETTINGS_INVALID",
+    `Invalid settings: ${issues.map((i) => `${i.path || "(root)"} ${i.message}`).join("; ")}`,
+    400,
+    details,
+  );
+};
+
+const clone = (value) => structuredClone(value);
+
+export const createContentSettings = ({
+  model = AquaEnv,
+  store = aquaEnvStore,
+  env = process.env,
+  now = () => Date.now(),
+  cacheMs = CACHE_MS,
+} = {}) => {
+  let settingsCache = null;
+  const secretCache = new Map();
+  const listeners = new Set();
+
+  // Only the bootstrap encryption key comes from the server environment.
+  const encryptionKey = () => {
+    try {
+      return parseEncryptionKey(env[ENCRYPTION_KEY_NAME]);
+    } catch {
+      return null;
+    }
+  };
+
+  const readStored = async (envKey) => {
+    const doc = await model.findOne({ key: envKey }).lean();
+    if (!doc) return { exists: false, plain: null, readable: false, doc: null };
+    const key = encryptionKey();
+    if (!key) return { exists: true, plain: null, readable: false, doc };
+    try {
+      return {
+        exists: true,
+        plain: decryptValue(doc.key, doc.value, key),
+        readable: true,
+        doc,
+      };
+    } catch {
+      return { exists: true, plain: null, readable: false, doc };
+    }
+  };
+
+  const definitionOf = (name) => {
+    const definition = Object.hasOwn(SECRETS, name) ? SECRETS[name] : null;
+    if (!definition)
+      throw new ContentSettingsError(
+        "UNKNOWN_SECRET",
+        `Unknown secret "${name}"`,
+        404,
+      );
+    return definition;
+  };
+
+  const invalidate = () => {
+    settingsCache = null;
+    secretCache.clear();
+  };
+
+  const notify = async (change) => {
+    for (const listener of listeners) {
+      try {
+        await listener(change);
+      } catch (error) {
+        console.error(
+          "content-automation: settings listener failed:",
+          error?.message,
+        );
+      }
+    }
+  };
+
+  const loadSettings = async () => {
+    const stored = await readStored(SETTINGS_KEY);
+    if (!stored.exists)
+      return { settings: clone(DEFAULT_SETTINGS), stored: false };
+    if (!stored.readable)
+      throw new ContentSettingsError(
+        "SETTINGS_UNREADABLE",
+        `${SETTINGS_KEY} could not be decrypted with the current encryption key`,
+        500,
+      );
+    let parsed;
+    try {
+      parsed = JSON.parse(stored.plain);
+    } catch {
+      throw new ContentSettingsError(
+        "SETTINGS_INVALID",
+        `${SETTINGS_KEY} is not valid JSON`,
+        500,
+      );
+    }
+    // Stored values sit on top of the defaults, so settings added in later
+    // releases get their default until someone saves them.
+    return {
+      settings: validateSettings(
+        mergeSettings(clone(DEFAULT_SETTINGS), parsed),
+      ),
+      stored: true,
+      updatedAt: stored.doc.updatedAt ?? null,
+    };
+  };
+
+  return {
+    invalidate,
+
+    // listener({ type: "settings" | "secret", name? }) after every write.
+    onChange(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+
+    async getContentSettingsInfo() {
+      if (settingsCache && settingsCache.expires > now())
+        return clone(settingsCache.value);
+      const value = await loadSettings();
+      settingsCache = { value, expires: now() + cacheMs };
+      return clone(value);
+    },
+
+    async getContentSettings() {
+      return (await this.getContentSettingsInfo()).settings;
+    },
+
+    // Plain value, or null when not stored. Models fall back to the default.
+    async getSecret(name) {
+      const definition = definitionOf(name);
+      const cached = secretCache.get(name);
+      if (cached && cached.expires > now()) return cached.value;
+      const stored = await readStored(definition.envKey);
+      if (stored.exists && !stored.readable)
+        throw new ContentSettingsError(
+          "SECRET_UNREADABLE",
+          `${definition.envKey} could not be decrypted with the current encryption key`,
+          500,
+        );
+      const value = stored.plain?.trim() || definition.fallback || null;
+      secretCache.set(name, { value, expires: now() + cacheMs });
+      return value;
+    },
+
+    // Masked view for the CRM; never returns a secret value.
+    async secretStatus() {
+      const result = [];
+      for (const [name, definition] of Object.entries(SECRETS)) {
+        const stored = await readStored(definition.envKey);
+        let value = null;
+        if (stored.readable)
+          value = definition.secret ? maskValue(stored.plain) : stored.plain;
+        result.push({
+          name,
+          envKey: definition.envKey,
+          label: definition.label,
+          provider: definition.provider,
+          secret: definition.secret,
+          shared: Boolean(definition.shared),
+          configured: stored.exists,
+          readable: stored.readable,
+          value,
+          defaultValue: definition.fallback ?? null,
+          updatedAt: stored.doc?.updatedAt ?? null,
+        });
+      }
+      return result;
+    },
+
+    async saveContentSettings(patch, actorId = null) {
+      if (!isPlainObject(patch))
+        throw new ContentSettingsError(
+          "SETTINGS_INVALID",
+          "Settings must be an object",
+        );
+      let current;
+      try {
+        ({ settings: current } = await loadSettings());
+      } catch (error) {
+        // A broken stored record (edited by hand) must stay fixable here.
+        if (error?.code !== "SETTINGS_INVALID") throw error;
+        current = clone(DEFAULT_SETTINGS);
+      }
+      const next = validateSettings(mergeSettings(current, patch));
+      await store.set(
+        SETTINGS_KEY,
+        {
+          value: JSON.stringify(next),
+          secret: false,
+          description: "Content automation settings (CRM: Content Automation)",
+        },
+        actorId,
+      );
+      invalidate();
+      await notify({ type: "settings" });
+      return { previous: current, settings: next };
+    },
+
+    async setSecret(name, rawValue, actorId = null) {
+      const definition = definitionOf(name);
+      if (definition.shared)
+        throw new ContentSettingsError(
+          "SHARED_SECRET",
+          `${definition.envKey} is shared with other features; change it in Settings → Environment.`,
+          409,
+        );
+      if (typeof rawValue !== "string" || !rawValue.trim())
+        throw new ContentSettingsError("INVALID_VALUE", "value is required");
+      const value = rawValue.trim();
+      if (value.length > MAX_SECRET_LENGTH || /\s/.test(value))
+        throw new ContentSettingsError(
+          "INVALID_VALUE",
+          "value must be a single line without spaces",
+        );
+      const verdict = definition.validate ? definition.validate(value) : true;
+      if (verdict !== true)
+        throw new ContentSettingsError("INVALID_VALUE", verdict);
+      const result = await store.set(
+        definition.envKey,
+        {
+          value,
+          secret: definition.secret,
+          description: `Content automation: ${definition.label}`,
+        },
+        actorId,
+      );
+      invalidate();
+      await notify({ type: "secret", name });
+      return { created: result.created };
+    },
+
+    async removeSecret(name) {
+      const definition = definitionOf(name);
+      if (definition.shared)
+        throw new ContentSettingsError(
+          "SHARED_SECRET",
+          `${definition.envKey} is shared with other features; change it in Settings → Environment.`,
+          409,
+        );
+      await store.remove(definition.envKey);
+      invalidate();
+      await notify({ type: "secret", name });
+    },
+  };
+};
+
+export const contentSettings = createContentSettings();
+export const getContentSettings = () => contentSettings.getContentSettings();
+export const getSecret = (name) => contentSettings.getSecret(name);

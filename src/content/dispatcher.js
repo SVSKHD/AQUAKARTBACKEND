@@ -1,0 +1,216 @@
+import os from "node:os";
+import { CONTENT_CHANNELS } from "./channels/index.js";
+import { LIMITS } from "./lib/timeout.js";
+import { addDays, localDate, slotInstant } from "./lib/time.js";
+import { runContentJob } from "./runner.js";
+import { jobKey } from "./statuses.js";
+
+// One dispatch = one run of the "content-automation" scheduler job:
+// 1. plan today's and tomorrow's slot jobs from the current settings
+//    (idempotent upserts; untouched jobs follow edited/removed slots)
+// 2. mark jobs whose draftBy has passed as missed
+// 3. claim due jobs one at a time and run each forward (concurrency 1)
+// The scheduler's own lock already stops two dispatches running at once;
+// the per-job lease also covers a run outliving that lock.
+
+const OWNER = `${os.hostname()}:${process.pid}:content`;
+// A spare promoted for a lost slot gets this long to be drafted.
+const BUFFER_DRAFT_WINDOW_MS = 2 * 60 * 60 * 1000;
+
+export const createContentDispatcher = ({
+  store,
+  settingsService,
+  channels = CONTENT_CHANNELS,
+  owner = OWNER,
+  clock = Date.now,
+  budgetMs = LIMITS.job,
+  leaseMs = LIMITS.job + 60 * 1000,
+  deps = {},
+  hooks = {},
+  log = console,
+}) => {
+  // Watchdog hook: Phase 5 sends alerts from here. Never breaks a run.
+  const emit = async (event) => {
+    try {
+      await hooks.onEvent?.(event);
+    } catch (error) {
+      log.error?.("content-automation: event hook failed:", error?.message);
+    }
+  };
+
+  const syncSlots = async (settings, now = new Date(clock())) => {
+    const today = localDate(now, settings.timezone);
+    const counts = { created: 0, rescheduled: 0, removed: 0 };
+    const keys = [];
+    for (const date of [today, addDays(today, 1)]) {
+      for (const slot of settings.slots) {
+        const key = jobKey(date, slot.name);
+        keys.push(key);
+        const times = {
+          timezone: settings.timezone,
+          prepareAt: slotInstant(date, slot.prepareAt, settings.timezone),
+          draftBy: slotInstant(date, slot.draftBy, settings.timezone),
+        };
+        if (times.draftBy <= now) continue;
+        const { created } = await store.ensureSlotJob(
+          {
+            key,
+            channel: "blog",
+            kind: "slot",
+            date,
+            slot: slot.name,
+            ...times,
+          },
+          now,
+        );
+        if (created) counts.created += 1;
+        else
+          counts.rescheduled += await store.rescheduleUntouched(
+            key,
+            times,
+            now,
+          );
+      }
+    }
+    counts.removed = await store.removeUntouched(
+      { fromDate: today, keepKeys: keys },
+      now,
+    );
+    return counts;
+  };
+
+  // Automation switched off: drop slot jobs that never started.
+  const clearUntouched = async (now = new Date(clock())) =>
+    store.removeUntouched({ fromDate: "0000-00-00", keepKeys: [] }, now);
+
+  const run = async ({ signal } = {}) => {
+    const settings = await settingsService.getContentSettings();
+    if (!settings.enabled) return { enabled: false };
+
+    const startedAt = clock();
+    const planned = await syncSlots(settings, new Date(startedAt));
+    const missed = await store.markMissed(new Date(startedAt));
+    const buffersUsed = [];
+    // Buffer fallback: a spare finished post is drafted for a lost slot.
+    const fillFromBuffer = async (slotKey) => {
+      const now = clock();
+      const spare = await store.promoteBuffer({
+        slotKey,
+        now: new Date(now),
+        draftBy: new Date(now + BUFFER_DRAFT_WINDOW_MS),
+      });
+      if (spare) {
+        buffersUsed.push({ slot: slotKey, buffer: spare.key });
+        await emit({ type: "buffer_used", key: spare.key, fillsSlot: slotKey });
+      }
+      return spare;
+    };
+    for (const job of missed) {
+      const spare =
+        job.kind === "buffer" ? null : await fillFromBuffer(job.key);
+      await emit({ type: "missed", ...job, filledBy: spare?.key || null });
+    }
+
+    const processed = [];
+    const seen = new Set();
+    while (!signal?.aborted && clock() - startedAt < budgetMs) {
+      const now = clock();
+      const job = await store.claimNext(
+        new Date(now),
+        owner,
+        new Date(now + leaseMs),
+      );
+      if (!job) break;
+      if (seen.has(job.key)) {
+        await store.release(job._id, owner);
+        break;
+      }
+      seen.add(job.key);
+
+      const channel = channels[job.channel];
+      if (!channel) {
+        await store.release(job._id, owner);
+        processed.push({ key: job.key, outcome: "unknown_channel" });
+        continue;
+      }
+      const outcome = await runContentJob(job, {
+        store,
+        channel,
+        settings,
+        owner,
+        clock,
+        signal,
+        leaseMs,
+        deps,
+        log,
+      });
+      processed.push(outcome);
+      if (outcome.outcome === "failed") {
+        const spare =
+          outcome.kind === "slot" ? await fillFromBuffer(outcome.key) : null;
+        await emit({
+          type: "failed",
+          ...outcome,
+          filledBy: spare?.key || null,
+        });
+      }
+      if (outcome.status === "drafted")
+        await emit({ type: "drafted", ...outcome });
+      // A missing stage blocks every job the same way; stop until it exists.
+      if (outcome.outcome === "waiting" || outcome.outcome === "stopped") break;
+    }
+
+    return {
+      enabled: true,
+      ...planned,
+      missed: missed.length,
+      ...(buffersUsed.length ? { buffersUsed } : {}),
+      processed: processed.map(
+        ({ key, from, status, outcome, stage, error }) => ({
+          key,
+          from,
+          status,
+          outcome,
+          ...(stage ? { stage } : {}),
+          ...(error ? { error: `${error.code}: ${error.message}` } : {}),
+        }),
+      ),
+    };
+  };
+
+  return { run, syncSlots, clearUntouched };
+};
+
+let defaultDispatcher;
+
+// Used by the scheduler action; built on first use so importing the
+// scheduler (or its tests) never touches the database.
+export const getContentDispatcher = async () => {
+  if (!defaultDispatcher) {
+    const [
+      { createMongoContentStore },
+      { contentSettings },
+      { createBlogDeps },
+      { createContentAlerts },
+    ] = await Promise.all([
+      import("./queue/mongoStore.js"),
+      import("./settings.js"),
+      import("./channels/blog/deps.js"),
+      import("./alerts.js"),
+    ]);
+    const getSecret = (name) => contentSettings.getSecret(name);
+    defaultDispatcher = createContentDispatcher({
+      store: createMongoContentStore(),
+      settingsService: contentSettings,
+      deps: createBlogDeps({ getSecret }),
+      hooks: createContentAlerts({
+        getSecret,
+        getContentSettings: () => contentSettings.getContentSettings(),
+      }),
+    });
+  }
+  return defaultDispatcher;
+};
+
+export const runContentDispatch = async ({ signal } = {}) =>
+  (await getContentDispatcher()).run({ signal });

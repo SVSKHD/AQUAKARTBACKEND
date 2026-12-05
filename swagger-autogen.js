@@ -10,6 +10,7 @@ import { applyMcpDocs } from "./src/docs/mcp.js";
 import { applyGstinLookupDocs } from "./src/docs/gstinLookup.js";
 import { applyAquaEnvDocs } from "./src/docs/aquaEnv.js";
 import { applyOfflinePaymentDocs } from "./src/docs/offlinePayments.js";
+import { applyContentAutomationDocs } from "./src/docs/contentAutomation.js";
 
 // Swagger configuration
 // const doc = {
@@ -43,13 +44,15 @@ const generateSwaggerDocs = async () => {
     const result = await swaggerAutogen()(outputFile, endpointsFiles);
     const document = JSON.parse(await fs.readFile(outputFile, "utf8"));
     await applyRouteGroups(
-      applyOfflinePaymentDocs(
-        applyAquaEnvDocs(
-          applyMcpDocs(
-            applyStorefrontDocs(
-              applyGstinLookupDocs(
-                applyCrmCustomerAiDocs(
-                  applyCrmAiDocs(applyCategoryDocs(document)),
+      applyContentAutomationDocs(
+        applyOfflinePaymentDocs(
+          applyAquaEnvDocs(
+            applyMcpDocs(
+              applyStorefrontDocs(
+                applyGstinLookupDocs(
+                  applyCrmCustomerAiDocs(
+                    applyCrmAiDocs(applyCategoryDocs(document)),
+                  ),
                 ),
               ),
             ),

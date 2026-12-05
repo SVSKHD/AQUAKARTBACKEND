@@ -1,0 +1,118 @@
+import { cloudinaryUploader } from "../../../services/mcp/store.js";
+import { downloadTrustedFile } from "../../../services/mcp/imageInput.js";
+import { createClaudeJson } from "../../providers/claude.js";
+import { embedTexts } from "../../providers/cloudflare.js";
+import { cloudflareImage, geminiImage } from "../../providers/images.js";
+import { checkFonts } from "../../lib/banner.js";
+import { ProviderError } from "../../providers/result.js";
+import { CONTENT_CLIENT_ID, createBlogRepo } from "./repo.js";
+
+// Production dependencies for the blog stages. Uploads reuse the existing
+// Cloudinary uploader (same-bytes public ids, overwrite off, retries), and
+// downloads reuse the MCP trusted-download helper (HTTPS, host allow-list,
+// size cap). Secrets come from the settings service only.
+
+const TRUSTED_HOSTS = ["res.cloudinary.com"];
+const MAX_DOWNLOAD = 10 * 1024 * 1024;
+const LOGO_CACHE_MS = 60 * 60 * 1000;
+
+// The pipeline acts on the existing blog tools as its own client with only
+// the write and upload scopes (no blogs:publish), and this facade exposes
+// four operations: upload, create (always a draft), attach, read.
+export const createDraftFacade = (
+  blogTools,
+  { scopes = ["blogs:write", "media:upload"] } = {},
+) => {
+  const ctx = (correlationId) => ({
+    auth: {
+      clientId: CONTENT_CLIENT_ID,
+      clientName: "Content automation",
+      adminUserId: null,
+      scopes,
+    },
+    correlationId,
+  });
+  return Object.freeze({
+    uploadBanner: ({ buffer, idempotencyKey }) =>
+      blogTools.uploadImage(
+        { imageBase64: buffer.toString("base64"), idempotencyKey },
+        ctx(idempotencyKey),
+      ),
+    createDraft: (args) => blogTools.createBlog(args, ctx(args.idempotencyKey)),
+    attachBanner: (args) =>
+      blogTools.attachImage(args, ctx(args.idempotencyKey)),
+    getDraft: (blogId) => blogTools.getBlog({ blogId }),
+  });
+};
+
+// Built on first use from the app's MCP services (same instance the MCP
+// routes use), so importing this module stays side-effect free.
+const lazyDrafts = () => {
+  let facade;
+  const get = async () => {
+    if (!facade) {
+      const { mcpServices } = await import("../../../routes/mcp.js");
+      facade = createDraftFacade(mcpServices.blogTools);
+    }
+    return facade;
+  };
+  return {
+    uploadBanner: async (args) => (await get()).uploadBanner(args),
+    createDraft: async (args) => (await get()).createDraft(args),
+    attachBanner: async (args) => (await get()).attachBanner(args),
+    getDraft: async (blogId) => (await get()).getDraft(blogId),
+  };
+};
+
+const toBuffer = (value) =>
+  Buffer.isBuffer(value) ? value : value?.buffer || value;
+
+export const createBlogDeps = ({ getSecret, clock = Date.now }) => {
+  const logoCache = new Map();
+  const download = async (url) => {
+    try {
+      return toBuffer(
+        await downloadTrustedFile(url, {
+          trustedHosts: TRUSTED_HOSTS,
+          maxBytes: MAX_DOWNLOAD,
+          timeoutMs: 30000,
+        }),
+      );
+    } catch (error) {
+      throw new ProviderError(
+        "cloudinary",
+        `Download failed: ${error.message}`,
+        {
+          code:
+            error.code === "UNTRUSTED_IMAGE_SOURCE"
+              ? "UNTRUSTED_SOURCE"
+              : "DOWNLOAD_FAILED",
+          retryable: error.code !== "UNTRUSTED_IMAGE_SOURCE",
+        },
+      );
+    }
+  };
+
+  return {
+    clock,
+    repo: createBlogRepo(),
+    claudeJson: createClaudeJson({ getSecret }),
+    embed: (model, texts) => embedTexts(getSecret, model, texts),
+    images: {
+      cloudflare: (options) => cloudflareImage({ getSecret, ...options }),
+      gemini: (options) => geminiImage({ getSecret, ...options }),
+    },
+    uploader: cloudinaryUploader,
+    download,
+    // The official logo file; cached for an hour, never generated.
+    async loadLogo(url) {
+      const cached = logoCache.get(url);
+      if (cached && cached.expires > clock()) return cached.buffer;
+      const buffer = await download(url);
+      logoCache.set(url, { buffer, expires: clock() + LOGO_CACHE_MS });
+      return buffer;
+    },
+    checkFonts,
+    drafts: lazyDrafts(),
+  };
+};
