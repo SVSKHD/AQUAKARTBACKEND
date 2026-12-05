@@ -260,3 +260,66 @@ test("list returns open drafts for every staff member", async (t) => {
   assert.equal(res.body.data[0].title, "Hithesh Svsk");
   assert.equal(res.body.data[0].lock.live, true);
 });
+
+test("completing works after this device's lock lapsed", async (t) => {
+  let update;
+  const stale = draftHeldBy(RAVI, PHONE, LOCK_TTL_MS + 5000);
+  t.mock.method(Draft, "findById", () => lean(stale));
+  t.mock.method(Draft, "findOneAndUpdate", (filter, change) => {
+    update = { filter, change };
+    return lean({
+      ...stale,
+      status: "done",
+      invoiceId: "inv1",
+      editor: null,
+      rev: 4,
+    });
+  });
+  const res = response();
+  await Drafts.complete(
+    { user: RAVI, params: { id: ID }, body: { ...PHONE, invoiceId: "inv1" } },
+    res,
+  );
+  assert.equal(res.statusCode, 200);
+  assert.equal(update.filter.rev, 3, "compare-and-set on the revision");
+  assert.equal(update.change.$set.status, "done");
+  assert.equal(update.change.$set.invoiceId, "inv1");
+  assert.equal(update.change.$set.editor, null);
+});
+
+test("completing a draft someone else is editing is refused", async (t) => {
+  t.mock.method(Draft, "findById", () => lean(draftHeldBy(RAVI, PHONE)));
+  t.mock.method(Draft, "findOneAndUpdate", () => assert.fail("must not write"));
+  const res = response();
+  await Drafts.complete(
+    { user: SITA, params: { id: ID }, body: { ...LAPTOP, invoiceId: "inv1" } },
+    res,
+  );
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.code, "DRAFT_LOCKED");
+});
+
+test("completing again for the same invoice returns the closed draft", async (t) => {
+  t.mock.method(Draft, "findById", () =>
+    lean({
+      ...draftHeldBy(RAVI, PHONE),
+      status: "done",
+      invoiceId: "inv1",
+      editor: null,
+    }),
+  );
+  t.mock.method(Draft, "findOneAndUpdate", () => assert.fail("must not write"));
+  const res = response();
+  await Drafts.complete(
+    { user: RAVI, params: { id: ID }, body: { ...PHONE, invoiceId: "inv1" } },
+    res,
+  );
+  assert.equal(res.statusCode, 200);
+  const other = response();
+  await Drafts.complete(
+    { user: RAVI, params: { id: ID }, body: { ...PHONE, invoiceId: "inv2" } },
+    other,
+  );
+  assert.equal(other.statusCode, 409);
+  assert.equal(other.body.code, "DRAFT_CLOSED");
+});

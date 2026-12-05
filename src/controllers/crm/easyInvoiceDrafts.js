@@ -231,7 +231,12 @@ export default {
     return reply(res, draft || (await load(id)), req, device);
   }),
 
-  /** After the invoice is created from it. Lock holder only. */
+  /**
+   * After the invoice is created from it. Allowed unless someone else is
+   * editing it right now (same rule as discard), so a lapsed lock (sleep,
+   * slow network, a long invoice save) can't leave the draft open beside the
+   * invoice. Repeating it for the same invoice returns the closed draft.
+   */
   complete: handle(async (req, res) => {
     const id = assertDraftId(req.params.id);
     const device = cleanDevice(req.body);
@@ -240,25 +245,29 @@ export default {
       .slice(0, 64);
     if (!invoiceId)
       throw new DraftError("invoiceId is required", 400, "INVALID_INVOICE");
-    const now = Date.now();
-    const draft = await Draft.findOneAndUpdate(
-      heldBy(id, req.user, device, now),
-      {
-        $set: {
-          status: "done",
-          invoiceId,
-          editor: null,
-          updatedBy: staffRef(req.user),
-        },
-        $push: pushEvent(
-          eventFor("completed", req.user, device, new Date(now)),
-        ),
-        $inc: { rev: 1 },
+    const draft = await load(id);
+    if (draft.status === "done" && draft.invoiceId === invoiceId)
+      return reply(res, draft, req, device);
+    if (draft.status !== "open")
+      throw new DraftError("This draft is closed", 409, "DRAFT_CLOSED");
+    const lock = lockState(draft, req.user, device.deviceId);
+    if (lock.live && !lock.mine)
+      throw new DraftError(
+        `${lock.editor.name || "Someone"} is editing this draft`,
+        409,
+        "DRAFT_LOCKED",
+        { editor: publicEditor(lock.editor, req.user, device.deviceId) },
+      );
+    const next = await casUpdate(draft, {
+      $set: {
+        status: "done",
+        invoiceId,
+        editor: null,
+        updatedBy: staffRef(req.user),
       },
-      { new: true },
-    ).lean();
-    if (!draft) throw await lockFailure(id, req.user, device);
-    return reply(res, draft, req, device);
+      $push: pushEvent(eventFor("completed", req.user, device, new Date())),
+    });
+    return reply(res, next, req, device);
   }),
 
   /** Anyone may discard a draft nobody else is editing. */
