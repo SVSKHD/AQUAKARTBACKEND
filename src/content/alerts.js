@@ -32,6 +32,15 @@ export const createContentAlerts = ({
   getContentSettings,
   send = sendDiscord,
 }) => ({
+  // Free-form message (watchdog, daily summary). False without a webhook.
+  async notify(content) {
+    const settings = await getContentSettings();
+    const webhook = await getSecret(settings.alerts.discordWebhookSecretKey);
+    if (!webhook) return { sent: false, reason: "no_webhook" };
+    await send(webhook, { content: String(content).slice(0, 1900) });
+    return { sent: true };
+  },
+
   async onEvent(event) {
     const format = EVENT_TEXT[event?.type];
     if (!format) return { sent: false, reason: "ignored" };

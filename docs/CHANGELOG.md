@@ -20,6 +20,31 @@ tests, or docs:
 
 ## 2026-12-05
 
+### Content automation phase 5: watchdog, nightly spare posts, daily summary
+
+- Request/problem: add the watchdog (and the rest of phase 5).
+- Changes/result: built-in jobs `content-watchdog` (every 10 min),
+  `content-buffer-refill` (01:00) and `content-daily-summary` (18:00),
+  seeded off and switched with the Content Automation setting. Watchdog
+  reports a missing/off/stalled/failing blog job, a missing Anthropic key,
+  at-risk and stuck slots, an empty buffer, Cloudinary usage ≥ 85% and low
+  disk; Discord alerts throttled to once per 6 h per problem; findings shown
+  on the slot board (`health` in `GET /jobs`). Spare jobs stop at `buffer`
+  and mark their topic used; the board also lists spares drafted for the
+  day. One JSON log line per dispatcher and watchdog run.
+- Files: `src/content/{watchdog,bufferRefill,dailySummary,maintenance}.js`
+  (new), `src/models/content/contentWatchdog.js` (new),
+  `src/content/{alerts,board,dispatcher,runner,schedulerSync}.js`,
+  `src/content/channels/blog/{index,repo}.js`,
+  `src/services/scheduler/{index,actions}.js`, `src/docs/contentAutomation.js`,
+  `swagger-output.json`, `test/contentWatchdog.test.js` (new),
+  `test/contentDraft.test.js`, `docs/CONTENT_AUTOMATION.md`.
+- Validation: `node --test` 597/598 (only the existing `invoiceViews.test.js`
+  failure); watchdog tests 11/11. Unit tests only.
+- Limitations/follow-up: the first nightly refill writes up to
+  `bufferTarget` (default 5) extra articles; later nights only replace used
+  ones.
+
 ### Content automation phase 4: drafts, buffer fallback, alerts; slot board API
 
 - Request/problem: finish the pipeline with the draft step and give the CRM

@@ -5,17 +5,20 @@ import { computeNextRunAt } from "../services/scheduler/schedule.js";
 // edits re-plan the queue straight away instead of at the next run.
 
 export const CONTENT_SCHEDULER_KEY = "content-automation";
+// Every built-in job switched by the Content Automation on/off setting.
+export const CONTENT_SCHEDULER_KEYS = Object.freeze([
+  CONTENT_SCHEDULER_KEY,
+  "content-watchdog",
+  "content-buffer-refill",
+  "content-daily-summary",
+]);
 
-export const syncContentSchedulerJob = async ({
-  enabled,
-  ScheduledJob,
-  now = new Date(),
-}) => {
-  const job = await ScheduledJob.findOne({ key: CONTENT_SCHEDULER_KEY }).lean();
-  if (!job) return { changed: false, reason: "not_seeded" };
-  if (job.enabled === enabled) return { changed: false };
+const syncOne = async (key, enabled, ScheduledJob, now) => {
+  const job = await ScheduledJob.findOne({ key }).lean();
+  if (!job) return { key, changed: false, reason: "not_seeded" };
+  if (job.enabled === enabled) return { key, changed: false };
   await ScheduledJob.updateOne(
-    { key: CONTENT_SCHEDULER_KEY },
+    { key },
     {
       $set: {
         enabled,
@@ -23,7 +26,18 @@ export const syncContentSchedulerJob = async ({
       },
     },
   );
-  return { changed: true };
+  return { key, changed: true };
+};
+
+export const syncContentSchedulerJob = async ({
+  enabled,
+  ScheduledJob,
+  now = new Date(),
+}) => {
+  const jobs = [];
+  for (const key of CONTENT_SCHEDULER_KEYS)
+    jobs.push(await syncOne(key, enabled, ScheduledJob, now));
+  return { changed: jobs.some((job) => job.changed), jobs };
 };
 
 export const createContentAutomationSync = ({

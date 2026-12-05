@@ -187,7 +187,9 @@ export const createBlogRepo = ({
 
   async markTopicUsed(topicId, now = new Date()) {
     await Topic.updateOne(
-      { _id: topicId, status: { $ne: "blocked" } },
+      // Only from available/reserved, so a spare post marked used when it was
+      // finished is not counted twice when it is drafted.
+      { _id: topicId, status: { $in: ["available", "reserved"] } },
       {
         $set: { status: "used", usedAt: now, reservedBy: null },
         $inc: { useCount: 1 },

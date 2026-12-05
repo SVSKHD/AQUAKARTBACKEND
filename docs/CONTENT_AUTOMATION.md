@@ -6,11 +6,8 @@ publish them in the CRM (Products → Blogs). The pipeline never publishes.
 Instagram is out of scope for now; code is laid out under `src/content/` with
 `channels/blog` as the only channel.
 
-Status: **Phase 4 (drafts, buffer fallback, alerts) + read-only slot board**.
-The full pipeline runs from topic to an unpublished draft. Phase 5 adds the
-watchdog, nightly buffer refill, storage check and daily summary; until then
-no spare (buffer) posts are created, so the buffer fallback only has
-something to use once Phase 5 is in.
+Status: **Phase 5 (watchdog, nightly spare posts, daily summary)**, plus
+the read-only CRM slot board. Phase 6 adds CRM actions (retry, skip).
 
 ## Settings and credentials
 
@@ -196,6 +193,26 @@ Alerts (`src/content/alerts.js`): Discord messages for drafted (with the
 CRM link from `links.crmDraftUrl`), failed, missed and buffer used. Nothing
 is sent without a webhook. Alert errors never break a run.
 
+## Watchdog, spare posts, daily summary
+
+Three more built-in scheduler jobs, seeded off and switched together with
+`content-automation` by the Content Automation on/off setting
+(`CONTENT_SCHEDULER_KEYS` in `src/content/schedulerSync.js`). Production
+wiring: `src/content/maintenance.js` (loaded lazily by the actions).
+
+| Job key                 | Action                  | Default cron   | Does                                                                                                                                                                                                                                                                                           |
+| ----------------------- | ----------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `content-watchdog`      | `content.watchdog`      | `*/10 * * * *` | `src/content/watchdog.js`. Checks: blog job missing/off/not run for 20 min/last run failed; Anthropic key missing; slots not ready 30 min before `draftBy`; due jobs with no progress for 45 min; no spare posts (info); hourly Cloudinary usage ≥ 85% and server disk < 500 MB. Only reports. |
+| `content-buffer-refill` | `content.buffer_refill` | `0 1 * * *`    | `src/content/bufferRefill.js`. Creates buffer jobs (`<date>:buffer-<n>`, 18 h window) until spares ready + in progress reach `bufferTarget`.                                                                                                                                                   |
+| `content-daily-summary` | `content.daily_summary` | `0 18 * * *`   | `src/content/dailySummary.js`. Discord message: each slot's result, drafts with CRM links, spares used, spares ready.                                                                                                                                                                          |
+
+Watchdog findings are saved in `content_watchdog` (`last_run`) and shown on
+the slot board; Discord gets each non-info finding at most once every 6 hours
+(`alert:<key>` rows). Spare jobs run through the normal pipeline (slots
+first: earlier `draftBy`) and stop at `buffer` instead of `draft`; their
+topic is marked used then, so no other job writes it meanwhile. Each run of
+the dispatcher and watchdog logs one JSON line (`scope: "content-automation"`).
+
 ## Slot board API
 
 `GET /v1/crm/content-automation/jobs?date=YYYY-MM-DD` (`settings.read`,
@@ -203,7 +220,8 @@ default today in the settings time zone; `INVALID_DATE` 400): the day's slot
 jobs and the spare posts, each with status, progress (0-5), times, attempts,
 next retry, last error, topic, title, word count, warnings, image provider,
 raw/banner URLs, draft id/admin URL, `fillsSlot`/`filledBy` and the last 10
-history entries (`src/content/board.js`). Read-only.
+history entries (`src/content/board.js`), plus `health`: the blog job's last
+run/status/next run and the latest watchdog findings. Read-only.
 
 ## Tests
 
@@ -219,3 +237,6 @@ font check, each stage with fakes, Claude/Gemini request shapes, and a job
 run from plan to ready) with fakes in `test/support/contentBlogFakes.js`. `test/contentDraft.test.js`
 (draft step against the real blog tools with their in-memory store, rollback,
 adoption, no publish, alerts, buffer fallback, slot board).
+`test/contentWatchdog.test.js` (watchdog findings and alert throttling,
+storage checks, nightly refill, spare jobs stopping at buffer, daily summary,
+switching all four jobs).

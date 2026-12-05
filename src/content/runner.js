@@ -113,6 +113,32 @@ export const runContentJob = async (
       const step = STEPS.find((candidate) => candidate.from === job.status);
       if (!step) return result("done");
 
+      // A spare (buffer) job is finished but not drafted: it waits as
+      // "buffer" until it fills a lost slot (then fillsSlot is set).
+      if (job.kind === "buffer" && !job.fillsSlot && step.from === "ready") {
+        const at = new Date(clock());
+        const moved = await store.transition({
+          id: job._id,
+          owner,
+          from: "ready",
+          to: "buffer",
+          at,
+          terminal: false,
+        });
+        if (!moved) return result("lease_lost");
+        job = { ...job, status: "buffer" };
+        advanced.push("buffer");
+        try {
+          await channel.onBuffered?.({ job, outputs, deps });
+        } catch (error) {
+          log.error?.(
+            `content-automation: onBuffered failed for ${job.key}:`,
+            error?.message,
+          );
+        }
+        return result("done");
+      }
+
       let committed = false;
       for (const [index, stage] of step.stages.entries()) {
         const last = index === step.stages.length - 1;

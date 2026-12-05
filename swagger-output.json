@@ -17118,6 +17118,63 @@
                     "enabled": {
                       "type": "boolean"
                     },
+                    "health": {
+                      "type": "object",
+                      "description": "Blog job status and the latest watchdog findings",
+                      "properties": {
+                        "dispatcher": {
+                          "type": "object",
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "lastRunAt": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "lastStatus": {
+                              "type": "string",
+                              "example": "success"
+                            },
+                            "lastError": {
+                              "type": "string"
+                            },
+                            "nextRunAt": {
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          }
+                        },
+                        "watchdog": {
+                          "type": "object",
+                          "properties": {
+                            "checkedAt": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "findings": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "example": "at_risk:2026-12-05:afternoon"
+                                  },
+                                  "level": {
+                                    "type": "string",
+                                    "enum": ["critical", "warning", "info"]
+                                  },
+                                  "message": {
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
                     "slots": {
                       "type": "array",
                       "items": {

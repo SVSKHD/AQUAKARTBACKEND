@@ -434,10 +434,37 @@ test("slot board lists the day's jobs with progress and step summaries", async (
     Asset: fakeModel([
       { job: "j1", kind: "raw", url: "https://res.cloudinary.com/raw.png" },
     ]),
+    ScheduledJob: {
+      findOne: () => ({
+        select: () => ({
+          lean: async () => ({
+            enabled: true,
+            lastRunAt: new Date(NOW),
+            lastStatus: "success",
+          }),
+        }),
+      }),
+    },
+    State: {
+      findOne: () => ({
+        lean: async () => ({
+          data: {
+            checkedAt: "2026-12-05T04:00:00.000Z",
+            findings: [
+              { key: "buffer_empty", level: "info", message: "m", extra: 1 },
+            ],
+          },
+        }),
+      }),
+    },
     settingsService: { getContentSettings: async () => blogSettings() },
     clock: () => NOW,
   });
   const data = await board.list();
+  assert.equal(data.health.dispatcher.lastStatus, "success");
+  assert.deepEqual(data.health.watchdog.findings, [
+    { key: "buffer_empty", level: "info", message: "m" },
+  ]);
   assert.equal(data.date, "2026-12-05");
   assert.equal(data.jobs.length, 1);
   const view = data.jobs[0];
