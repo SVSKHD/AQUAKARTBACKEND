@@ -167,6 +167,10 @@ const fromWallClock = (wall, timeZone) => {
   return new Date(wall.getTime() - offsetAt(new Date(guess), timeZone));
 };
 
+// Exposed for content automation (slot times in the configured time zone).
+export const toZonedWallClock = toWallClock;
+export const fromZonedWallClock = fromWallClock;
+
 const dayMatches = (spec, wall) => {
   const domMatch = spec.dom.has(wall.getUTCDate());
   const dowMatch = spec.dow.has(wall.getUTCDay());

@@ -1,0 +1,221 @@
+# Content automation (automated blog drafts)
+
+Builds blog drafts with a branded banner on a schedule (default 08:00, 12:00
+and 17:00 IST) and saves them as **unpublished drafts**. Staff review and
+publish them in the CRM (Products → Blogs). The pipeline never publishes.
+Instagram is out of scope for now; code is laid out under `src/content/` with
+`channels/blog` as the only channel.
+
+Status: **Phase 4 (drafts, buffer fallback, alerts) + read-only slot board**.
+The full pipeline runs from topic to an unpublished draft. Phase 5 adds the
+watchdog, nightly buffer refill, storage check and daily summary; until then
+no spare (buffer) posts are created, so the buffer fallback only has
+something to use once Phase 5 is in.
+
+## Settings and credentials
+
+Everything is stored in the existing encrypted `aqua-env` collection
+([RUNTIME_CONFIG.md](RUNTIME_CONFIG.md)); no new environment variables.
+
+| Setting / credential                   | aqua-env key                    | Secret | Notes                                                                      |
+| -------------------------------------- | ------------------------------- | ------ | -------------------------------------------------------------------------- |
+| Settings object (`content_automation`) | `CONTENT_AUTOMATION`            | no     | JSON; merged over defaults in `src/content/settings.js`                    |
+| `anthropic_api_key`                    | `CONTENT_ANTHROPIC_API_KEY`     | yes    | Claude API                                                                 |
+| `anthropic_model`                      | `CONTENT_ANTHROPIC_MODEL`       | no     | Defaults to `claude-haiku-5-5`                                             |
+| `cloudflare_account_id`                | `CONTENT_CLOUDFLARE_ACCOUNT_ID` | yes    | 32 hex characters                                                          |
+| `cloudflare_api_token`                 | `CONTENT_CLOUDFLARE_API_TOKEN`  | yes    | Needs Workers AI permission                                                |
+| `gemini_api_key`                       | `GEMINI_KEY`                    | yes    | Existing shared key; read-only here, managed in CRM Settings → Environment |
+| `discord_webhook`                      | `CONTENT_DISCORD_WEBHOOK`       | yes    | Must be a `https://discord.com/api/webhooks/…` URL                         |
+
+Pipeline code reads only through the settings service
+(`src/content/settings.js`): `getContentSettings()`, `getSecret(name)`,
+`invalidate()`, `onChange(listener)`. Values are decrypted straight from the
+database (never from `process.env`), cached for 60 s, and every write through
+the service invalidates the cache and notifies listeners. Writes go through
+`aquaEnvStore.set`, so values are encrypted exactly like other aqua-env
+entries (and, as for any aqua-env write, also applied to `process.env` on the
+instance that handled the request; the pipeline does not use that copy).
+
+Settings fields (defaults in `DEFAULT_SETTINGS`): `enabled`, `timezone`,
+`slots[] {name, prepareAt, draftBy}` (1-6, prepareAt before draftBy, unique
+names), `dedupe {topicCooldownDays, titleSimilarity, embeddingSimilarity,
+embeddingModel}`, `bufferTarget` (0-20), `images {mode: svg|illustration,
+providerOrder, cloudflareModel, geminiModel, logo {originalUrl, whiteUrl,
+widthPercent 15-20, clearSpaceRatio ≥ 0.25}}`, `alerts
+{discordWebhookSecretKey}`, `links {crmDraftUrl}` (https, contains `{id}`, or
+empty). Unknown keys are rejected.
+
+## CRM API (`/v1/crm/content-automation`)
+
+| Method | Path                        | Permission        | Purpose                                                               |
+| ------ | --------------------------- | ----------------- | --------------------------------------------------------------------- |
+| GET    | `/settings`                 | `settings.read`   | Settings + credential status (masked `••••last4`)                     |
+| PUT    | `/settings`                 | `settings.manage` | Partial update (`{ settings: {...} }`); objects merge, arrays replace |
+| PUT    | `/secrets/:name`            | `settings.manage` | Store a credential (write-only) `{ value }`                           |
+| DELETE | `/secrets/:name`            | `settings.manage` | Remove a credential                                                   |
+| POST   | `/providers/:provider/test` | `settings.manage` | One tiny real call; always 200 with `data.ok`                         |
+
+Errors: `{ success: false, code, message, details? }`. `SETTINGS_INVALID`
+(400) carries `details` as `{ "slots.0.prepareAt": "message" }`. Other codes:
+`INVALID_VALUE`, `UNKNOWN_SECRET`, `SHARED_SECRET` (409, GEMINI_KEY),
+`UNKNOWN_PROVIDER`, `ENCRYPTION_KEY_MISSING` (503), `SETTINGS_UNREADABLE` /
+`SECRET_UNREADABLE` (500). The audit log records names only, never values.
+
+Provider tests (`src/content/providers/`):
+
+- `anthropic`: Messages request, 256 max tokens, effort low, no retries, with
+  the stored model (official `@anthropic-ai/sdk`).
+- `cloudflare`: one short embedding with the configured embedding model.
+- `gemini`: reads the configured image model's metadata (no generation).
+- `discord`: posts a test message (`allowed_mentions` empty, no pings).
+
+## Timeouts
+
+`src/content/lib/timeout.js`: `withTimeout(promise, ms, label)` rejects with
+`TimeoutError` (`code: "TIMEOUT"`); `fetchWithTimeout(url, opts, ms, label)`
+uses `AbortSignal.timeout` and keeps a caller abort distinct. `LIMITS`: Claude
+90 s, Cloudflare 60 s, Gemini 90 s, internal 30 s, Discord 15 s; stages plan 150 s, write
+180 s (the article call itself 150 s), image 300 s, brand 60 s, validate 30 s, draft
+120 s; whole job 20 min.
+
+## Queue and scheduling
+
+Runs on the existing DB scheduler (`src/services/scheduler`), next to the
+other built-in jobs, which are unchanged. One built-in job, `content-automation`
+(action `content.dispatch`, cron `*/5 * * * *`, timeout 1500 s), is seeded
+**off**. The Content Automation screen's on/off switch turns it on and off
+(`src/content/schedulerSync.js`, run at startup and on every settings save);
+it also appears in the CRM Jobs tab.
+
+Each run (`src/content/dispatcher.js`):
+
+1. Plans today's and tomorrow's slots (time zone from settings, default
+   Asia/Kolkata) as `content_jobs` rows, key `${date}:${slot}`, unique on
+   (date, slot). Slots whose `draftBy` has passed are skipped. Jobs never
+   picked up follow edited slot times; jobs for removed slots are deleted.
+   Turning automation off deletes untouched jobs.
+2. Marks jobs past `draftBy` as `missed` (event hook for Phase 5 alerts).
+3. Claims due jobs (`prepareAt` reached, `draftBy` not reached, backoff
+   over, no lease) one at a time, earliest `draftBy` first: concurrency 1.
+
+The runner (`src/content/runner.js`) moves a job forward one step at a time:
+
+| Step     | From            | Stages      | To              |
+| -------- | --------------- | ----------- | --------------- |
+| Text     | `planned`       | plan, write | `text_ready`    |
+| Banner   | `text_ready`    | image       | `image_raw`     |
+| Branding | `image_raw`     | brand       | `image_branded` |
+| Checks   | `image_branded` | validate    | `ready`         |
+| Draft    | `ready`         | draft       | `drafted`       |
+
+- A step's final output and its status change are written in one MongoDB
+  transaction (when the server is a replica set, which Atlas is), and only if
+  the job is still in `from` and leased to this worker; otherwise the step is
+  rolled back. Without transactions the outputs are idempotent upserts written
+  first, so a crash only means the step is committed on the next run.
+- A stage with a saved output is never run again; restarts resume.
+- Failures: 3 attempts per step, 60 s then 120 s apart, then
+  `failed:<stage>`. An error with `retryable: false` fails at once.
+- `draftBy` stops the job (it becomes `missed`); a shutdown stops it at the
+  next safe point without using an attempt.
+- Other statuses: `buffer` (spare finished content, Phase 5).
+
+Collections: `content_jobs` (queue, lease `lockedBy/lockUntil`, last 50
+history entries), `content_outputs` (one per job and stage),
+`content_assets` (raw and branded image per job; files live in Cloudinary),
+`content_topics` (topic pool with cooldown), `blogs_index` (duplicate
+check data). Models in `src/models/content/`; indexes are created by
+Mongoose on startup; no migration.
+
+Graceful shutdown (`index.js`): on SIGTERM/SIGINT the scheduler stops
+polling, signals running jobs (`signal` passed to every action; only content
+automation uses it) and waits up to 20 s before exiting. In production pm2
+and `docker rm -f` currently kill the process sooner; an interrupted content
+job resumes from its last saved stage.
+
+## Stages (blog channel)
+
+Code: `src/content/channels/blog/` (`stages.js`, `prompts.js`, `seo.js`,
+`repo.js`, `deps.js`). Claude calls use structured outputs
+(`output_config.format` from a zod schema) with the stored model
+(`claude-haiku-5-5` by default) and no SDK retries; the runner retries the
+stage. Errors that retrying cannot fix (missing or invalid key, unknown
+model, missing fonts, failed final validation) fail the step at once.
+
+| Stage    | Does                                                                                                                                                                                                                                                                                                                   | Saves                                         |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| plan     | Refreshes `blogs_index` from all blogs (titles, trigrams; embeddings when Cloudflare is set), reserves the least-used free topic, asks Claude for 10 new topics when the pool is empty, blocks topics that duplicate an existing blog                                                                                  | topic, nearest existing titles; `job.topic`   |
+| write    | Claude writes the article in the existing blog format (same payload as `src/jobs/aiBlogDrafts.js`: HTML body, meta description, keywords, tags, category ids) plus banner text and alt text; duplicate check (title trigrams, embedding, slug: a taken slug gets a suffix); SEO checks                                 | blog payload (`status: "draft"`), banner text |
+| image    | Raw illustration, no text or logo. `svg` mode: Claude draws an SVG, sanitized (allow-list, no text/scripts/links). `illustration` mode: providers in the configured order (Cloudflare Flux, Gemini), then SVG. Rasterized to 1024×1024 PNG, uploaded to Cloudinary `aquakart/content/raw/<sha256>`                     | `content_assets` raw                          |
+| brand    | 1920×1080 WebP banner with sharp: the real logo file (16% width by default, clear space ≥ ¼ logo height, top-left reserved zone), eyebrow/headline/subline in Inter and Playfair Display, illustration on the right. Layout is checked so nothing enters the logo zone. Uploaded to `aquakart/content/banner/<sha256>` | `content_assets` branded                      |
+| validate | Re-runs the SEO checks and checks the banner (size, Cloudinary URL, logo zone); any failure fails the job                                                                                                                                                                                                              | check list and warnings                       |
+
+SEO checks (`seo.js`): draft status, title 40-65 characters (50-60 ideal),
+keyword in title/slug/meta/first 100 words/a `<h2>`, meta 120-160
+characters, at least 1000 words, at least 4 `<h2>`, an FAQs section, a list,
+no `<h1>`/images/scripts, at least one internal link to aquakart.co.in and no
+external links, 8-12 keywords, tags, banner alt text, brand.
+
+Fonts: `assets/fonts/` holds Playfair Display Bold and Inter
+Regular/SemiBold/Bold (SIL Open Font License, licence files alongside). sharp
+renders text from these files directly; the Docker image also installs
+`fontconfig`, copies them to `/usr/share/fonts/aquakart` and fails the build
+if `fc-list` cannot see them. The brand stage checks the files exist and
+reports what `fc-list` sees.
+
+Image files never stay on the server disk (it is replaced on every deploy);
+raw and banner images are uploaded with the existing MCP Cloudinary uploader
+(public id from the image hash, overwrite off, so retries never duplicate).
+Downloads (logo, raw image) only accept `res.cloudinary.com`.
+
+## Draft step, buffer fallback, alerts
+
+`draft` (`stages.js` `draftStage`) uses the existing MCP blog tools through a
+narrow facade (`channels/blog/deps.js` `createDraftFacade`: upload, create,
+attach, read only; client `content-automation`, scopes `blogs:write` and
+`media:upload`, no `blogs:publish`):
+
+1. Banner bytes (from Cloudinary) → `uploadImage` (McpMedia, `Blogs/mcp_<sha>`).
+2. `createBlog` → always `status: "draft"`, contentHash-protected.
+3. `attachImage` with `applyBrandLogo: false` (the banner already has the logo).
+4. Read back: status draft, same title, exactly that banner, ≥ 900 words.
+   Any failure deletes the draft (only an unpublished draft whose
+   `integration.clientId` is `content-automation`) and the step retries with
+   new idempotency keys. A draft left by a crashed attempt is adopted.
+5. The topic is marked used.
+
+Errors that cannot succeed on retry (duplicate title, validation) fail the
+job at once. Otherwise the step retries until `draftBy`.
+
+Buffer fallback: when a slot job fails or misses `draftBy`, the oldest
+finished spare job (`kind: "buffer"`, `status: "buffer"`) becomes `ready` with
+a 2-hour window, `fillsSlot` = the slot key, and is drafted; the slot job gets
+`filledBy`. Spare jobs are produced by Phase 5.
+
+Alerts (`src/content/alerts.js`): Discord messages for drafted (with the
+CRM link from `links.crmDraftUrl`), failed, missed and buffer used. Nothing
+is sent without a webhook. Alert errors never break a run.
+
+## Slot board API
+
+`GET /v1/crm/content-automation/jobs?date=YYYY-MM-DD` (`settings.read`,
+default today in the settings time zone; `INVALID_DATE` 400): the day's slot
+jobs and the spare posts, each with status, progress (0-5), times, attempts,
+next retry, last error, topic, title, word count, warnings, image provider,
+raw/banner URLs, draft id/admin URL, `fillsSlot`/`filledBy` and the last 10
+history entries (`src/content/board.js`). Read-only.
+
+## Tests
+
+`test/contentTimeout.test.js`, `test/contentSettings.test.js`,
+`test/contentProviders.test.js` (no real network; fake model, clients and
+fetch from `test/support/contentFakes.js`). `test/contentQueue.test.js`
+(planning, steps, retries, rollback, resume, missed, shutdown, CRM switch,
+and a check that no content code can publish) and
+`test/contentMongoStore.test.js` (query shapes), using the in-memory store in
+`test/support/contentQueueFakes.js`. `test/contentBlogStages.test.js`
+(dedupe, SVG sanitizer, SEO checks, banner layout and a real sharp render,
+font check, each stage with fakes, Claude/Gemini request shapes, and a job
+run from plan to ready) with fakes in `test/support/contentBlogFakes.js`. `test/contentDraft.test.js`
+(draft step against the real blog tools with their in-memory store, rollback,
+adoption, no publish, alerts, buffer fallback, slot board).

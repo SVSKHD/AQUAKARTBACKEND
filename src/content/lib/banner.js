@@ -1,0 +1,351 @@
+import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import sharp from "sharp";
+
+// Fixed 1920x1080 WebP blog banner, composed with sharp:
+//   - the real Aquakart logo file in a reserved top-left zone (with clear
+//     space); nothing else may enter that zone
+//   - eyebrow, headline (Playfair Display Bold) and subline (Inter) on the
+//     left, rendered from the bundled font files
+//   - the illustration on the right
+// Image models never draw text or the logo; all lettering happens here.
+
+export const BANNER = Object.freeze({ width: 1920, height: 1080, margin: 96 });
+
+const COLORS = Object.freeze({
+  backgroundTop: "#F4F9FC",
+  backgroundBottom: "#E2F1F8",
+  accent: "#0EA5C6",
+  eyebrow: "#0E7490",
+  headline: "#0B3B5C",
+  subline: "#334155",
+  card: "#FFFFFF",
+});
+
+const FONT_DIR = fileURLToPath(
+  new URL("../../../assets/fonts/", import.meta.url),
+);
+export const FONTS = Object.freeze({
+  headline: {
+    family: "Playfair Display Bold",
+    file: `${FONT_DIR}PlayfairDisplay-Bold.ttf`,
+  },
+  eyebrow: { family: "Inter SemiBold", file: `${FONT_DIR}Inter-SemiBold.ttf` },
+  subline: { family: "Inter", file: `${FONT_DIR}Inter-Regular.ttf` },
+});
+
+export class BannerError extends Error {
+  constructor(code, message, retryable = false) {
+    super(message);
+    this.name = "BannerError";
+    this.code = code;
+    this.retryable = retryable;
+  }
+}
+
+const rect = (x, y, width, height) => ({ x, y, width, height });
+export const intersects = (a, b) =>
+  a.x < b.x + b.width &&
+  b.x < a.x + a.width &&
+  a.y < b.y + b.height &&
+  b.y < a.y + a.height;
+const inside = (inner, outer) =>
+  inner.x >= outer.x &&
+  inner.y >= outer.y &&
+  inner.x + inner.width <= outer.x + outer.width &&
+  inner.y + inner.height <= outer.y + outer.height;
+
+// Pure layout: zones for logo (with clear space), text and illustration.
+export const computeLayout = ({ logoWidth, logoHeight, clearSpaceRatio }) => {
+  const { width: W, height: H, margin: M } = BANNER;
+  const clear = Math.ceil(logoHeight * clearSpaceRatio);
+  const offset = Math.max(M, clear);
+  const logo = rect(offset, offset, logoWidth, logoHeight);
+  const logoZone = rect(
+    logo.x - clear,
+    logo.y - clear,
+    logoWidth + 2 * clear,
+    logoHeight + 2 * clear,
+  );
+  const textTop = logoZone.y + logoZone.height + 24;
+  const text = rect(M, textTop, 860, H - M - textTop);
+  const art = rect(1010, M, W - M - 1010, H - 2 * M);
+  const canvas = rect(0, 0, W, H);
+
+  const problems = [];
+  if (!inside(logoZone, canvas)) problems.push("logo zone leaves the canvas");
+  if (intersects(logoZone, text)) problems.push("text enters the logo zone");
+  if (intersects(logoZone, art))
+    problems.push("illustration enters the logo zone");
+  if (intersects(text, art)) problems.push("text overlaps the illustration");
+  if (text.height < 360) problems.push("not enough room for the headline");
+  if (problems.length)
+    throw new BannerError(
+      "LAYOUT_INVALID",
+      `Banner layout invalid: ${problems.join("; ")}`,
+    );
+  return { canvas, logo, logoZone, text, art, clear };
+};
+
+const escapeMarkup = (value) =>
+  String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+
+const renderText = async ({ text, font, size, color, width }) => {
+  const { data, info } = await sharp({
+    text: {
+      text: `<span foreground="${color}">${escapeMarkup(text)}</span>`,
+      font: `${font.family} ${size}`,
+      fontfile: font.file,
+      width,
+      wrap: "word",
+      rgba: true,
+      spacing: Math.round(size * 0.1),
+    },
+  })
+    .png()
+    .toBuffer({ resolveWithObject: true });
+  return { data, width: info.width, height: info.height };
+};
+
+// Largest size (down to `min`) at which the text fits in width x maxHeight.
+const fitText = async ({
+  text,
+  font,
+  color,
+  width,
+  maxHeight,
+  start,
+  min,
+  step,
+}) => {
+  for (let size = start; size >= min; size -= step) {
+    const rendered = await renderText({ text, font, size, color, width });
+    if (rendered.height <= maxHeight && rendered.width <= width)
+      return { ...rendered, size };
+  }
+  throw new BannerError(
+    "TEXT_OVERFLOW",
+    `"${text.slice(0, 40)}…" does not fit the banner`,
+  );
+};
+
+const backgroundSvg = ({ art }) => {
+  const { width: W, height: H } = BANNER;
+  const cx = art.x + art.width / 2;
+  const cy = art.y + art.height / 2;
+  return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="${COLORS.backgroundTop}"/>
+      <stop offset="1" stop-color="${COLORS.backgroundBottom}"/>
+    </linearGradient>
+  </defs>
+  <rect width="${W}" height="${H}" fill="url(#bg)"/>
+  <circle cx="${cx + 120}" cy="${cy - 60}" r="${art.height * 0.55}" fill="${COLORS.accent}" fill-opacity="0.08"/>
+  <circle cx="${cx - 180}" cy="${cy + 260}" r="${art.height * 0.28}" fill="${COLORS.accent}" fill-opacity="0.06"/>
+</svg>`);
+};
+
+const roundedMask = (width, height, radius) =>
+  Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="${width}" height="${height}" rx="${radius}" ry="${radius}" fill="#fff"/></svg>`,
+  );
+
+// Illustration fitted into the art zone (cover), rounded corners.
+const prepareArt = async (illustration, art) => {
+  const size = Math.min(art.width, art.height);
+  const fitted = await sharp(illustration)
+    .resize(size, size, { fit: "cover", position: "attention" })
+    .ensureAlpha()
+    .composite([{ input: roundedMask(size, size, 40), blend: "dest-in" }])
+    .png()
+    .toBuffer();
+  return {
+    data: fitted,
+    left: Math.round(art.x + (art.width - size) / 2),
+    top: Math.round(art.y + (art.height - size) / 2),
+    size,
+  };
+};
+
+const prepareLogo = async (logoBuffer, widthPercent) => {
+  const logoWidth = Math.round((BANNER.width * widthPercent) / 100);
+  const { data, info } = await sharp(logoBuffer)
+    .resize({ width: logoWidth, fit: "inside", withoutEnlargement: false })
+    .png()
+    .toBuffer({ resolveWithObject: true });
+  return { data, width: info.width, height: info.height };
+};
+
+const MAX_BYTES = 700 * 1024;
+
+export const renderBanner = async ({
+  illustration,
+  logo: logoBuffer,
+  eyebrow,
+  headline,
+  subline,
+  widthPercent,
+  clearSpaceRatio,
+}) => {
+  const logo = await prepareLogo(logoBuffer, widthPercent);
+  const layout = computeLayout({
+    logoWidth: logo.width,
+    logoHeight: logo.height,
+    clearSpaceRatio,
+  });
+  const { text } = layout;
+
+  const eyebrowImg = eyebrow
+    ? await fitText({
+        text: eyebrow.toUpperCase(),
+        font: FONTS.eyebrow,
+        color: COLORS.eyebrow,
+        width: text.width,
+        maxHeight: 48,
+        start: 30,
+        min: 22,
+        step: 2,
+      })
+    : null;
+  const subImg = subline
+    ? await fitText({
+        text: subline,
+        font: FONTS.subline,
+        color: COLORS.subline,
+        width: text.width - 40,
+        maxHeight: 120,
+        start: 38,
+        min: 28,
+        step: 2,
+      })
+    : null;
+  const reserved =
+    (eyebrowImg ? eyebrowImg.height + 28 : 0) +
+    (subImg ? subImg.height + 36 : 0) +
+    30;
+  const headImg = await fitText({
+    text: headline,
+    font: FONTS.headline,
+    color: COLORS.headline,
+    width: text.width,
+    maxHeight: Math.min(380, text.height - reserved),
+    start: 92,
+    min: 56,
+    step: 4,
+  });
+
+  // Vertically centre the text block inside the text zone.
+  const blockHeight = reserved - 30 + headImg.height + 30;
+  let y = text.y + Math.max(0, Math.round((text.height - blockHeight) / 2));
+  const layers = [];
+  const placed = [];
+  const place = (image, x) => {
+    const box = rect(x, y, image.width, image.height);
+    if (intersects(box, layout.logoZone) || !inside(box, text))
+      throw new BannerError("LAYOUT_INVALID", "Text would enter the logo zone");
+    layers.push({ input: image.data, left: x, top: y });
+    placed.push(box);
+    y += image.height;
+  };
+  if (eyebrowImg) {
+    place(eyebrowImg, text.x);
+    y += 28;
+  }
+  place(headImg, text.x);
+  y += 18;
+  const accentBar = { x: text.x, y, width: 120, height: 8 };
+  layers.push({
+    input: Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="8"><rect width="120" height="8" rx="4" fill="${COLORS.accent}"/></svg>`,
+    ),
+    left: accentBar.x,
+    top: accentBar.y,
+  });
+  y += 8 + 28;
+  if (subImg) place(subImg, text.x);
+
+  const art = await prepareArt(illustration, layout.art);
+  const artBox = rect(art.left, art.top, art.size, art.size);
+  if (intersects(artBox, layout.logoZone))
+    throw new BannerError(
+      "LAYOUT_INVALID",
+      "Illustration would enter the logo zone",
+    );
+
+  const base = sharp(backgroundSvg(layout)).composite([
+    { input: art.data, left: art.left, top: art.top },
+    ...layers,
+    { input: logo.data, left: layout.logo.x, top: layout.logo.y },
+  ]);
+  const flat = await base.png().toBuffer();
+  let quality = 90;
+  let output = await sharp(flat)
+    .webp({ quality, effort: 5 })
+    .toBuffer({ resolveWithObject: true });
+  while (output.data.length > MAX_BYTES && quality > 60) {
+    quality -= 10;
+    output = await sharp(flat)
+      .webp({ quality, effort: 5 })
+      .toBuffer({ resolveWithObject: true });
+  }
+  if (
+    output.info.width !== BANNER.width ||
+    output.info.height !== BANNER.height
+  )
+    throw new BannerError("LAYOUT_INVALID", "Banner has the wrong size");
+
+  return {
+    buffer: output.data,
+    width: output.info.width,
+    height: output.info.height,
+    bytes: output.data.length,
+    quality,
+    layout: {
+      logo: layout.logo,
+      logoZone: layout.logoZone,
+      text: placed,
+      art: artBox,
+      headlineSize: headImg.size,
+    },
+  };
+};
+
+// Checks the bundled font files are present; also reports what fontconfig
+// (fc-list) sees, where it exists (the Docker image installs it).
+export const checkFonts = async ({ execFileImpl = execFile } = {}) => {
+  const missing = [];
+  for (const font of Object.values(FONTS)) {
+    try {
+      const stat = await fs.stat(font.file);
+      if (!stat.isFile() || stat.size < 10000) missing.push(font.file);
+    } catch {
+      missing.push(font.file);
+    }
+  }
+  const fontconfig = await new Promise((resolve) => {
+    try {
+      execFileImpl(
+        "fc-list",
+        [":", "family"],
+        { timeout: 3000 },
+        (error, stdout) => {
+          if (error) resolve({ available: false });
+          else
+            resolve({
+              available: true,
+              playfair: /Playfair Display/i.test(stdout),
+              inter: /\bInter\b/i.test(stdout),
+            });
+        },
+      );
+    } catch {
+      resolve({ available: false });
+    }
+  });
+  return { ok: missing.length === 0, missing, fontconfig };
+};

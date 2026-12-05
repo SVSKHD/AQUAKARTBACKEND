@@ -28,6 +28,7 @@ first. Read only the sections relevant to the task.
 | MCP walkthrough: logos, connecting Claude/ChatGPT, examples       | [MCP_WALKTHROUGH.md](MCP_WALKTHROUGH.md)                                                  |
 | MCP invoice audit: missing addresses, duplicates, approvals       | [MCP_INVOICE_AUDIT.md](MCP_INVOICE_AUDIT.md)                                              |
 | Social post drafts (Instagram/Facebook): MCP, CRM review, publish | [SOCIAL_DRAFTS.md](SOCIAL_DRAFTS.md)                                                      |
+| Automated blog drafts: settings, credentials, provider tests      | [CONTENT_AUTOMATION.md](CONTENT_AUTOMATION.md)                                            |
 | Products, category contracts, Swagger, CRM, AI, scheduling        | Start with the relevant row in [PROJECT_MAP.md](PROJECT_MAP.md); verify details in source |
 
 `docs/` contains human/agent guides. `src/docs/` contains executable Swagger

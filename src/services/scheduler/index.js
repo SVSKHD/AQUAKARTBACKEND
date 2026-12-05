@@ -20,6 +20,16 @@ const MAX_CONCURRENT = Math.max(
 
 let inFlight = 0;
 let systemJobsSeeded = false;
+// Runs in progress on this instance: run id -> { done, controller }.
+const activeRuns = new Map();
+
+export class SchedulerShutdownError extends Error {
+  constructor() {
+    super("Server shutting down");
+    this.name = "SchedulerShutdownError";
+    this.code = "SHUTDOWN";
+  }
+}
 
 const envNumber = (name, fallback, min, max) => {
   const value = Number(process.env[name]);
@@ -81,6 +91,18 @@ const systemJobDefinitions = () => [
     )}`,
     enabled: envFlag("SEO_AI_REFRESH_ENABLED"),
     timeoutSeconds: 900,
+  },
+  {
+    // Blog draft pipeline. Seeded off; the Content Automation screen's
+    // on/off switch turns it on (src/content/schedulerSync.js). Each run
+    // plans slots and works on due jobs one at a time.
+    key: "content-automation",
+    name: "Content automation (blog drafts)",
+    action: "content.dispatch",
+    cron: "*/5 * * * *",
+    enabled: false,
+    // A job may take up to 20 minutes; leave room for bookkeeping.
+    timeoutSeconds: 1500,
   },
 ];
 
@@ -145,7 +167,9 @@ const withTimeout = (promise, ms) => {
 const lockExpiry = (job, now) =>
   new Date(now.getTime() + job.timeoutSeconds * 1000 + LOCK_GRACE_MS);
 
-const finishRun = async (job, run, trigger) => {
+// `signal` aborts on timeout or shutdown. Actions that accept it (content
+// automation) stop at a safe point; the others ignore it and run as before.
+const finishRun = async (job, run, trigger, controller) => {
   const action = ACTIONS[job.action];
   let status = "success";
   let result;
@@ -155,10 +179,18 @@ const finishRun = async (job, run, trigger) => {
     if (!action) throw new Error(`Unknown action "${job.action}"`);
     result = await withTimeout(
       Promise.resolve().then(() =>
-        action.run({ params: job.params || {}, now: run.startedAt, job }),
+        action.run({
+          params: job.params || {},
+          now: run.startedAt,
+          job,
+          signal: controller.signal,
+        }),
       ),
       job.timeoutSeconds * 1000,
-    );
+    ).catch((timeoutOrError) => {
+      if (!controller.signal.aborted) controller.abort(timeoutOrError);
+      throw timeoutOrError;
+    });
   } catch (caught) {
     status = "failed";
     error = String(caught?.message || caught).slice(0, 2000);
@@ -228,13 +260,16 @@ const startRun = async (job, { trigger, triggeredBy }) => {
   });
 
   inFlight += 1;
-  const done = finishRun(job, run, trigger)
+  const controller = new AbortController();
+  const done = finishRun(job, run, trigger, controller)
     .catch((error) => {
       console.error(`Scheduled job "${job.name}" bookkeeping failed:`, error);
     })
     .finally(() => {
       inFlight -= 1;
+      activeRuns.delete(String(run._id));
     });
+  activeRuns.set(String(run._id), { done, controller, name: job.name });
   return { run, done };
 };
 
@@ -367,9 +402,31 @@ export const startScheduler = () => {
   timer = setTimeout(loop, 5000);
 
   return {
-    stop: () => {
+    // Stops polling, signals running jobs to stop at a safe point and waits
+    // up to `drainMs` for them. Resolves with the names still running.
+    stop: (options) => {
       stopped = true;
       clearTimeout(timer);
+      return drainRuns(options);
     },
   };
+};
+
+export const drainRuns = async ({ drainMs = 20000 } = {}) => {
+  const runs = [...activeRuns.values()];
+  for (const { controller } of runs) {
+    if (!controller.signal.aborted)
+      controller.abort(new SchedulerShutdownError());
+  }
+  if (runs.length) {
+    let timer;
+    await Promise.race([
+      Promise.allSettled(runs.map(({ done }) => done)),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, drainMs);
+      }),
+    ]);
+    clearTimeout(timer);
+  }
+  return { pending: [...activeRuns.values()].map(({ name }) => name) };
 };

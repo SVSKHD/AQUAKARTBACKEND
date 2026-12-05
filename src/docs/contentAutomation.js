@@ -1,0 +1,347 @@
+// Explicit contracts for /v1/crm/content-automation
+// (src/routes/crm/contentAutomation.js). See docs/CONTENT_AUTOMATION.md.
+import { DEFAULT_SETTINGS, SECRETS } from "../content/settings.js";
+import { PROVIDERS } from "../content/providers/index.js";
+
+const TAG = "CRM / Content Automation";
+const BASE = "/v1/crm/content-automation";
+
+const error = (description, codes) => ({
+  description,
+  schema: {
+    type: "object",
+    properties: {
+      success: { type: "boolean", example: false },
+      code: { type: "string", example: codes[0], enum: codes },
+      message: { type: "string" },
+      details: {
+        type: "object",
+        description:
+          'SETTINGS_INVALID only: field path -> message, e.g. { "slots.0.prepareAt": "prepareAt must be earlier than draftBy on the same day" }',
+        additionalProperties: { type: "string" },
+      },
+    },
+  },
+});
+const auth = {
+  name: "Authorization",
+  in: "header",
+  type: "string",
+  required: true,
+};
+const common = {
+  401: error("Missing or invalid staff token", ["AUTH"]),
+  403: error("Missing permission", ["FORBIDDEN"]),
+  500: error("Server error", [
+    "SERVER_ERROR",
+    "SETTINGS_UNREADABLE",
+    "SECRET_UNREADABLE",
+  ]),
+};
+const ok = (data) => ({
+  type: "object",
+  properties: { success: { type: "boolean", example: true }, data },
+});
+
+const secretStatus = {
+  type: "object",
+  properties: {
+    name: { type: "string", enum: Object.keys(SECRETS) },
+    envKey: {
+      type: "string",
+      description: "aqua-env entry holding the value",
+      example: "CONTENT_ANTHROPIC_API_KEY",
+    },
+    label: { type: "string" },
+    provider: { type: "string", enum: PROVIDERS },
+    secret: { type: "boolean" },
+    shared: {
+      type: "boolean",
+      description:
+        "Also used by other features (GEMINI_KEY); read-only here, managed in Settings → Environment",
+    },
+    configured: { type: "boolean" },
+    readable: { type: "boolean" },
+    value: {
+      type: "string",
+      description:
+        "Masked ('••••' + last 4) for secrets, plain for non-secrets (model id); null when not stored",
+      example: "••••Xy9Z",
+    },
+    defaultValue: {
+      type: "string",
+      description: "Used when nothing is stored (anthropic_model only)",
+    },
+    updatedAt: { type: "string", format: "date-time" },
+  },
+};
+
+const view = ok({
+  type: "object",
+  properties: {
+    settings: { type: "object", example: DEFAULT_SETTINGS },
+    stored: {
+      type: "boolean",
+      description: "false = nothing saved yet; defaults shown",
+    },
+    updatedAt: { type: "string", format: "date-time" },
+    secrets: { type: "array", items: secretStatus },
+  },
+});
+
+const nameParam = {
+  name: "name",
+  in: "path",
+  required: true,
+  type: "string",
+  enum: Object.keys(SECRETS),
+};
+
+export const applyContentAutomationDocs = (doc) => {
+  doc.paths[`${BASE}/settings`] = {
+    get: {
+      tags: [TAG],
+      summary: "Get content automation settings and credential status",
+      description:
+        "Permission settings.read. Secrets are masked; values are never returned in full.",
+      parameters: [auth],
+      responses: { 200: { description: "Settings", schema: view }, ...common },
+    },
+    put: {
+      tags: [TAG],
+      summary: "Update content automation settings",
+      description:
+        "Permission settings.manage. Partial update: objects merge key by key, arrays (slots, providerOrder) replace. The whole result is validated; unknown keys are rejected. Saved as the non-secret aqua-env entry CONTENT_AUTOMATION.",
+      parameters: [
+        auth,
+        {
+          name: "body",
+          in: "body",
+          required: true,
+          schema: {
+            type: "object",
+            properties: {
+              settings: { type: "object", example: { enabled: true } },
+            },
+          },
+        },
+      ],
+      responses: {
+        200: { description: "Saved settings", schema: view },
+        400: error("Invalid settings", ["SETTINGS_INVALID"]),
+        ...common,
+      },
+    },
+  };
+  const job = {
+    type: "object",
+    properties: {
+      id: { type: "string" },
+      key: { type: "string", example: "2026-12-05:afternoon" },
+      kind: { type: "string", enum: ["slot", "buffer"] },
+      date: { type: "string", example: "2026-12-05" },
+      slot: { type: "string", example: "afternoon" },
+      status: {
+        type: "string",
+        example: "image_branded",
+        description:
+          "planned, text_ready, image_raw, image_branded, ready, drafted, buffer, missed, failed:<stage>",
+      },
+      progress: { type: "integer", description: "0 (planned) to 5 (drafted)" },
+      steps: { type: "integer", example: 5 },
+      active: { type: "boolean" },
+      running: {
+        type: "boolean",
+        description: "A worker holds the job right now",
+      },
+      prepareAt: { type: "string", format: "date-time" },
+      draftBy: { type: "string", format: "date-time" },
+      startedAt: { type: "string", format: "date-time" },
+      finishedAt: { type: "string", format: "date-time" },
+      attempts: { type: "integer" },
+      maxAttempts: { type: "integer", example: 3 },
+      nextAttemptAt: { type: "string", format: "date-time" },
+      lastError: {
+        type: "object",
+        properties: {
+          stage: { type: "string" },
+          code: { type: "string" },
+          message: { type: "string" },
+          at: { type: "string" },
+        },
+      },
+      topic: { type: "string" },
+      title: { type: "string" },
+      slug: { type: "string" },
+      wordCount: { type: "integer" },
+      warnings: { type: "array", items: { type: "string" } },
+      imageProvider: { type: "string", example: "svg" },
+      rawImageUrl: { type: "string" },
+      bannerUrl: { type: "string" },
+      blogId: {
+        type: "string",
+        description: "The unpublished draft, once created",
+      },
+      adminUrl: { type: "string" },
+      fillsSlot: {
+        type: "string",
+        description: "Buffer jobs: the slot this spare post replaces",
+      },
+      filledBy: {
+        type: "string",
+        description: "Slot jobs: the spare post that replaced it",
+      },
+      history: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            status: { type: "string" },
+            from: { type: "string" },
+            stage: { type: "string" },
+            note: { type: "string" },
+            at: { type: "string" },
+          },
+        },
+      },
+    },
+  };
+  doc.paths[`${BASE}/jobs`] = {
+    get: {
+      tags: [TAG],
+      summary:
+        "Slot board: one day's blog jobs and the spare posts (read-only)",
+      parameters: [
+        auth,
+        {
+          name: "date",
+          in: "query",
+          type: "string",
+          required: false,
+          description: "YYYY-MM-DD in the configured time zone; default today",
+        },
+      ],
+      responses: {
+        200: {
+          description: "Jobs for the day",
+          schema: ok({
+            type: "object",
+            properties: {
+              date: { type: "string" },
+              timezone: { type: "string" },
+              enabled: { type: "boolean" },
+              slots: { type: "array", items: { type: "object" } },
+              jobs: { type: "array", items: job },
+              buffer: {
+                type: "object",
+                properties: {
+                  target: { type: "integer" },
+                  ready: { type: "integer" },
+                  jobs: { type: "array", items: job },
+                },
+              },
+              generatedAt: { type: "string", format: "date-time" },
+            },
+          }),
+        },
+        400: error("Bad date", ["INVALID_DATE"]),
+        ...common,
+      },
+    },
+  };
+  doc.paths[`${BASE}/secrets/{name}`] = {
+    put: {
+      tags: [TAG],
+      summary: "Store a provider credential (write-only)",
+      description:
+        "Permission settings.manage. Encrypted in aqua-env. The response shows only the masked value.",
+      parameters: [
+        nameParam,
+        auth,
+        {
+          name: "body",
+          in: "body",
+          required: true,
+          schema: {
+            type: "object",
+            required: ["value"],
+            properties: { value: { type: "string" } },
+          },
+        },
+      ],
+      responses: {
+        200: { description: "Stored", schema: view },
+        400: error("Invalid value", ["INVALID_VALUE"]),
+        404: error("Unknown secret", ["UNKNOWN_SECRET"]),
+        409: error("Shared with other features", ["SHARED_SECRET"]),
+        503: error("Encryption key missing on the server", [
+          "ENCRYPTION_KEY_MISSING",
+        ]),
+        ...common,
+      },
+    },
+    delete: {
+      tags: [TAG],
+      summary: "Remove a provider credential",
+      description: "Permission settings.manage.",
+      parameters: [nameParam, auth],
+      responses: {
+        200: { description: "Removed", schema: view },
+        404: error("Unknown or not stored", ["UNKNOWN_SECRET", "NOT_FOUND"]),
+        409: error("Shared with other features", ["SHARED_SECRET"]),
+        ...common,
+      },
+    },
+  };
+  doc.paths[`${BASE}/providers/{provider}/test`] = {
+    post: {
+      tags: [TAG],
+      summary: "Test a provider with one tiny real call",
+      description:
+        "Permission settings.manage. anthropic: a few-token Messages request with the stored model. cloudflare: one short embedding. gemini: reads the configured image model's metadata. discord: posts a test message to the webhook. Always 200; check data.ok.",
+      parameters: [
+        {
+          name: "provider",
+          in: "path",
+          required: true,
+          type: "string",
+          enum: PROVIDERS,
+        },
+        auth,
+      ],
+      responses: {
+        200: {
+          description: "Test result",
+          schema: ok({
+            type: "object",
+            properties: {
+              provider: { type: "string", enum: PROVIDERS },
+              ok: { type: "boolean" },
+              message: {
+                type: "string",
+                example: "Claude API OK (claude-haiku-5-5)",
+              },
+              durationMs: { type: "integer" },
+              detail: {
+                type: "object",
+                properties: {
+                  code: {
+                    type: "string",
+                    example: "NOT_CONFIGURED",
+                    description:
+                      "NOT_CONFIGURED, AUTH, MODEL_NOT_FOUND, RATE_LIMITED, TIMEOUT, NETWORK, REFUSAL, BAD_REQUEST, PROVIDER_ERROR",
+                  },
+                  status: { type: "integer" },
+                  model: { type: "string" },
+                },
+              },
+            },
+          }),
+        },
+        404: error("Unknown provider", ["UNKNOWN_PROVIDER"]),
+        ...common,
+      },
+    },
+  };
+  return doc;
+};

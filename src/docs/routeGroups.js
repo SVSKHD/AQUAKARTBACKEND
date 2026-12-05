@@ -29,6 +29,7 @@ const labels = {
   seo: "SEO",
   mcp: "MCP",
   aquaEnv: "Environment",
+  contentAutomation: "Content Automation",
   phonepegatway: "PhonePe Gateway",
   preInvoice: "Pre-invoices & Payment Links",
   offlinePayments: "Payments / Offline Links",

@@ -18,6 +18,113 @@ tests, or docs:
 - Limitations/follow-up: ... (or None).
 ```
 
+## 2026-12-05
+
+### Content automation phase 4: drafts, buffer fallback, alerts; slot board API
+
+- Request/problem: finish the pipeline with the draft step and give the CRM
+  a place to watch progress (read-only slot board, asked for before Phase 4).
+- Changes/result: `draft` stage creates an UNPUBLISHED draft through the
+  existing MCP blog tools (narrow facade: upload, create, attach, read; no
+  publish scope or function), attaches the banner without a logo overlay,
+  reads the draft back and deletes it on any mismatch; crashed attempts are
+  adopted, not duplicated; topic marked used. Buffer fallback promotes a
+  spare job when a slot fails or misses its deadline (`fillsSlot`/`filledBy`
+  on `content_jobs`). Discord alerts for drafted/failed/missed/buffer used.
+  New read-only `GET /v1/crm/content-automation/jobs` (settings.read) with
+  Swagger contract.
+- Files: `src/content/channels/blog/{stages,deps,repo,index}.js`,
+  `src/content/{alerts,board,dispatcher,runner}.js`,
+  `src/content/queue/mongoStore.js`, `src/models/content/contentJob.js`,
+  `src/controllers/crm/contentAutomation.js`,
+  `src/routes/crm/contentAutomation.js`, `src/docs/contentAutomation.js`,
+  `swagger-output.json`, `test/contentDraft.test.js`,
+  `test/contentBlogStages.test.js`, `test/contentQueue.test.js`,
+  `test/support/contentQueueFakes.js`, `docs/CONTENT_AUTOMATION.md`,
+  `docs/PROJECT_MAP.md`.
+- Validation: content tests 78/78; `node --test` 586/587 (only the existing
+  `invoiceViews.test.js` failure); `npm run swagger` succeeded and the new
+  operation is grouped under CRM / Content Automation. Unit tests only; no
+  real provider, Cloudinary or database calls.
+- Limitations/follow-up: no spare posts exist until Phase 5 (nightly
+  refill). pm2/Jenkins shutdown change still not approved.
+
+### Content automation phase 3: generation stages, sharp and fonts
+
+- Request/problem: build the plan, write, image, brand and validate stages
+  (Claude Haiku 5.5 writing SEO-friendly posts in the existing blog format),
+  with sharp and bundled fonts approved for the banner.
+- Changes/result: blog channel stages in `src/content/channels/blog/`:
+  topic planning with a topic pool and duplicate checks (slug, title
+  trigrams, Cloudflare embeddings when configured, kept in `blogs_index`);
+  article writing through Claude structured outputs validated with zod, then
+  the existing `normalizeGeneratedBlog` payload and SEO checks; illustration
+  (SVG by Claude, sanitized, or Cloudflare → Gemini → SVG); 1920×1080 WebP
+  banner composed with sharp around the real logo file in a reserved zone;
+  final validation. Images stored in Cloudinary via the existing MCP uploader.
+  Runner now also saves job fields set by intermediate stages (topic).
+  Provider errors carry `retryable` (missing/invalid key, unknown model fail
+  at once). Stage limits: plan 150 s, image 300 s. No draft step yet
+  (Phase 4): finished jobs wait at `ready`. Dependency `sharp` ^0.35.6;
+  fonts Playfair Display Bold and Inter (OFL) in `assets/fonts/`; Dockerfile
+  installs fontconfig, registers the fonts and checks them with `fc-list`.
+- Files: `src/content/channels/blog/{index,stages,prompts,seo,repo,deps}.js`,
+  `src/content/providers/{claude,images,result}.js`,
+  `src/content/lib/{banner,dedupe,svg,timeout}.js`, `src/content/runner.js`,
+  `src/content/dispatcher.js`, `src/content/queue/mongoStore.js`,
+  `src/models/content/contentTopic.js`, `assets/fonts/*`, `Dockerfile`,
+  `package.json`, `package-lock.json`, `test/contentBlogStages.test.js`,
+  `test/support/contentBlogFakes.js`, `test/contentQueue.test.js`,
+  `test/contentMongoStore.test.js`, `test/support/contentQueueFakes.js`,
+  `docs/CONTENT_AUTOMATION.md`, `docs/PROJECT_MAP.md`.
+- Validation: `node --check` on changed files; content tests 42/42;
+  `node --test` 578/579 (only failure is the existing `invoiceViews.test.js`
+  one). A sample banner was rendered locally with the real logo and reviewed
+  visually. No real Claude, Cloudflare, Gemini or Cloudinary calls were made;
+  the Docker build was not run (Docker is not installed on this machine).
+- Limitations/follow-up: Phase 4 adds the draft step. The production
+  shutdown change (pm2 kill timeout, Jenkins `docker stop -t 60`) is still
+  not approved, so it was not made.
+
+### Content automation phase 1: settings, credentials, provider tests
+
+- Request/problem: automated blog-draft pipeline (3 slots a day, drafts only,
+  never published). Phase 1 needs settings and API keys in the database,
+  managed from a CRM screen, with no new environment variables.
+- Changes/result: settings service `src/content/settings.js`
+  (`getContentSettings`, `getSecret`, 60 s cache, `invalidate`, `onChange`)
+  on the existing encrypted aqua-env store: settings JSON in
+  `CONTENT_AUTOMATION`, credentials in `CONTENT_ANTHROPIC_API_KEY`,
+  `CONTENT_ANTHROPIC_MODEL` (default `claude-haiku-5-5`),
+  `CONTENT_CLOUDFLARE_ACCOUNT_ID`, `CONTENT_CLOUDFLARE_API_TOKEN`,
+  `CONTENT_DISCORD_WEBHOOK`; the existing `GEMINI_KEY` is reused read-only.
+  zod validation with field-path error details. Provider tests
+  (Anthropic via the official SDK, Cloudflare embedding, Gemini model lookup,
+  Discord test post). `withTimeout`/`fetchWithTimeout` and the pipeline time
+  limits. CRM routes `/v1/crm/content-automation` (settings.read/manage),
+  audited without values; Swagger contracts. Dependency `@anthropic-ai/sdk`
+  ^1.17.0 added (npm also pruned two nested mongoose lockfile entries).
+  `enabled` is stored but nothing runs yet (scheduler is phase 2).
+- Files: `src/content/settings.js`, `src/content/lib/timeout.js`,
+  `src/content/providers/{anthropic,cloudflare,gemini,discord,result,index}.js`,
+  `src/controllers/crm/contentAutomation.js`,
+  `src/routes/crm/contentAutomation.js`, `src/docs/contentAutomation.js`,
+  `src/docs/routeGroups.js`, `swagger-autogen.js`, `swagger-output.json`,
+  `app.js`, `package.json`, `package-lock.json`,
+  `test/contentSettings.test.js`, `test/contentProviders.test.js`,
+  `test/contentTimeout.test.js`, `test/support/contentFakes.js`,
+  `docs/CONTENT_AUTOMATION.md`, `docs/README.md`, `docs/PROJECT_MAP.md`.
+- Validation: `node --test test/content*.test.js` 28/28 pass (unit tests with
+  fake model, SDK client and fetch; no real API calls);
+  `test/aquaEnv.test.js` and `test/routeGroups.test.js` pass; `npm run
+swagger` regenerated (three new paths under "CRM / Content Automation").
+  ESLint not used as a gate: the Airbnb config reports quote errors across
+  the existing codebase; files formatted with Prettier. No live provider call
+  or server start was made.
+- Limitations/follow-up: phases 2-6 (models, scheduler, stages, draft step,
+  reliability, CRM board). Phase 3 needs `sharp`, bundled fonts and a
+  Dockerfile change (pending approval).
+
 ## 2026-11-27
 
 ### Easy invoice drafts shared across devices, one editor at a time
