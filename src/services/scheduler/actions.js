@@ -111,6 +111,33 @@ export const ACTIONS = {
     params: [],
     run: ({ signal }) => runContentDispatch({ signal }),
   },
+  "content.watchdog": {
+    label: "Content automation watchdog",
+    description:
+      "Checks the blog job is running, keys are set, slots are on time, nothing is stuck and storage has room; alerts on Discord (at most every 6 hours per problem). Never changes anything.",
+    systemOnly: true,
+    params: [],
+    run: async () =>
+      (await import("../../content/maintenance.js")).runContentWatchdog(),
+  },
+  "content.buffer_refill": {
+    label: "Content automation spare posts",
+    description:
+      "Tops up spare blog posts to the buffer size; they are written and checked but only drafted when a slot fails or misses its deadline.",
+    systemOnly: true,
+    params: [],
+    run: async () =>
+      (await import("../../content/maintenance.js")).runBufferRefill(),
+  },
+  "content.daily_summary": {
+    label: "Content automation daily summary",
+    description:
+      "Posts today's blog slots, drafts, failures and spare posts to Discord.",
+    systemOnly: true,
+    params: [],
+    run: async () =>
+      (await import("../../content/maintenance.js")).runDailySummary(),
+  },
   "whatsapp.send": {
     label: "Send WhatsApp message",
     description: "Sends a fixed WhatsApp message to one or more numbers.",

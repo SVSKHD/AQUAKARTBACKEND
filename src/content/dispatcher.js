@@ -160,6 +160,17 @@ export const createContentDispatcher = ({
       if (outcome.outcome === "waiting" || outcome.outcome === "stopped") break;
     }
 
+    log.log?.(
+      JSON.stringify({
+        scope: "content-automation",
+        event: "dispatch",
+        ...planned,
+        missed: missed.length,
+        buffersUsed: buffersUsed.length,
+        processed: processed.map((p) => `${p.key}:${p.outcome}`),
+        ms: clock() - startedAt,
+      }),
+    );
     return {
       enabled: true,
       ...planned,

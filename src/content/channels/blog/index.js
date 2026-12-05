@@ -23,4 +23,10 @@ export const blogChannel = Object.freeze({
     validate: validateStage,
     draft: draftStage,
   }),
+  // A finished spare post keeps its topic: mark it used so no other job
+  // writes the same topic while it waits.
+  onBuffered: async ({ outputs, deps }) => {
+    if (outputs.plan?.topicId)
+      await deps.repo.markTopicUsed(outputs.plan.topicId);
+  },
 });

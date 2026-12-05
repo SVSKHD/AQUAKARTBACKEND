@@ -1,6 +1,10 @@
 import ContentJob from "../models/content/contentJob.js";
 import ContentOutput from "../models/content/contentOutput.js";
 import ContentAsset from "../models/content/contentAsset.js";
+import ContentWatchdog from "../models/content/contentWatchdog.js";
+import ScheduledJobModel from "../models/crm/scheduledJob.js";
+import { readWatchdogStatus } from "./watchdog.js";
+import { CONTENT_SCHEDULER_KEY } from "./schedulerSync.js";
 import { localDate } from "./lib/time.js";
 import { MAX_ATTEMPTS, RUNNABLE, STEPS } from "./statuses.js";
 
@@ -104,6 +108,8 @@ export const createContentBoard = ({
   Job = ContentJob,
   Output = ContentOutput,
   Asset = ContentAsset,
+  ScheduledJob = ScheduledJobModel,
+  State = ContentWatchdog,
   settingsService,
   clock = Date.now,
 }) => ({
@@ -117,6 +123,8 @@ export const createContentBoard = ({
       $or: [
         { kind: { $ne: "buffer" }, date: day },
         { kind: "buffer", status: { $in: ["buffer", ...RUNNABLE] } },
+        // Spares drafted for one of this day's slots.
+        { kind: "buffer", fillsSlot: { $regex: `^${day}:` } },
       ],
     })
       .sort({ prepareAt: 1, createdAt: 1 })
@@ -152,8 +160,38 @@ export const createContentBoard = ({
       ),
     );
 
+    // Health strip: is the blog job running, and what the watchdog saw.
+    const [dispatcher, watchdog] = await Promise.all([
+      ScheduledJob.findOne({ key: CONTENT_SCHEDULER_KEY })
+        .select("enabled lastRunAt lastStatus lastError nextRunAt")
+        .lean()
+        .catch(() => null),
+      readWatchdogStatus(State).catch(() => null),
+    ]);
+
     return {
       date: day,
+      health: {
+        dispatcher: dispatcher
+          ? {
+              enabled: Boolean(dispatcher.enabled),
+              lastRunAt: iso(dispatcher.lastRunAt),
+              lastStatus: dispatcher.lastStatus || null,
+              lastError: dispatcher.lastError || null,
+              nextRunAt: iso(dispatcher.nextRunAt),
+            }
+          : null,
+        watchdog: watchdog
+          ? {
+              checkedAt: watchdog.checkedAt || null,
+              findings: (watchdog.findings || []).map((f) => ({
+                key: f.key,
+                level: f.level,
+                message: f.message,
+              })),
+            }
+          : null,
+      },
       timezone: settings.timezone,
       enabled: settings.enabled,
       slots: settings.slots,

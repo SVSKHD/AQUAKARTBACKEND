@@ -104,6 +104,32 @@ const systemJobDefinitions = () => [
     // A job may take up to 20 minutes; leave room for bookkeeping.
     timeoutSeconds: 1500,
   },
+  // Content automation maintenance; seeded off and switched together with
+  // "content-automation" by the Content Automation screen.
+  {
+    key: "content-watchdog",
+    name: "Content automation watchdog",
+    action: "content.watchdog",
+    cron: "*/10 * * * *",
+    enabled: false,
+    timeoutSeconds: 120,
+  },
+  {
+    key: "content-buffer-refill",
+    name: "Content automation spare posts (nightly)",
+    action: "content.buffer_refill",
+    cron: "0 1 * * *",
+    enabled: false,
+    timeoutSeconds: 60,
+  },
+  {
+    key: "content-daily-summary",
+    name: "Content automation daily summary",
+    action: "content.daily_summary",
+    cron: "0 18 * * *",
+    enabled: false,
+    timeoutSeconds: 120,
+  },
 ];
 
 export const seedSystemJobs = async (now = new Date()) => {
