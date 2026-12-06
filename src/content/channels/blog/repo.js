@@ -199,7 +199,7 @@ export const createBlogRepo = ({
 
   // An existing blog a banner job works on (null when it is gone).
   async loadBlogForBanner(blogId) {
-    if (!/^[a-fd]{24}$/i.test(String(blogId || ""))) return null;
+    if (!/^[a-f0-9]{24}$/i.test(String(blogId || ""))) return null;
     return Blog.findById(blogId)
       .select(
         "title slug status shortDescription summary description titleImages",

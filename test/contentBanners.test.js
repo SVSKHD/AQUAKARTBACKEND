@@ -13,6 +13,7 @@ import {
 import { createDraftFacade } from "../src/content/channels/blog/deps.js";
 import { CONTENT_CHANNELS } from "../src/content/channels/index.js";
 import { createBannerRequests } from "../src/content/banners.js";
+import { createBlogRepo } from "../src/content/channels/blog/repo.js";
 import {
   createClock,
   createFakeUploader,
@@ -308,4 +309,26 @@ test("banner requests need automation on", async () => {
     requests.request(["a".repeat(24)]),
     (e) => e.code === "AUTOMATION_OFF",
   );
+});
+
+test("the real repo finds a draft by its id (ids contain digits)", async () => {
+  // Production 2026-12-06: the id check rejected every real id, so every
+  // draft was reported "not_found".
+  const asked = [];
+  const Blog = {
+    findById: (id) => {
+      asked.push(id);
+      return {
+        select: () => ({
+          lean: async () => ({ _id: id, title: "Hard water", status: "draft" }),
+        }),
+      };
+    },
+  };
+  const repo = createBlogRepo({ Blog });
+  const blog = await repo.loadBlogForBanner("6b14c8b142d8aabb3e5ed818");
+  assert.equal(blog.title, "Hard water");
+  assert.deepEqual(asked, ["6b14c8b142d8aabb3e5ed818"]);
+  assert.equal(await repo.loadBlogForBanner("not-an-id"), null);
+  assert.equal(asked.length, 1);
 });

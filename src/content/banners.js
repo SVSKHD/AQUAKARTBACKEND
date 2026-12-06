@@ -68,7 +68,7 @@ export const createBannerRequests = ({
     // Queues one banner job per draft. Idempotent: a draft that already has
     // an image, a running banner job or today's job is reported, not queued
     // again.
-    async request(blogIds, { actor } = {}) {
+    async request(blogIds, { userId } = {}) {
       const settings = await settingsService.getContentSettings();
       if (!settings.enabled)
         throw new BoardError(
@@ -137,7 +137,7 @@ export const createBannerRequests = ({
       let run = null;
       if (queued.length && runScheduledJob) {
         try {
-          run = await runScheduledJob(CONTENT_SCHEDULER_KEY, actor);
+          run = await runScheduledJob(CONTENT_SCHEDULER_KEY, userId);
         } catch (error) {
           run = { started: false, reason: String(error?.message || error) };
         }

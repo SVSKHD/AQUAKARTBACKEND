@@ -43,6 +43,7 @@ export const createContentAutomationController = ({
         seenStatus:
           typeof req.body?.status === "string" ? req.body.status : undefined,
         actor: actorOf(req),
+        userId: req.user?._id,
       });
       await audit({
         req,
@@ -188,6 +189,7 @@ export const createContentAutomationController = ({
       try {
         const result = await actions.runScheduled(req.params.name, {
           actor: actorOf(req),
+          userId: req.user?._id,
         });
         await audit({
           req,
@@ -222,6 +224,7 @@ export const createContentAutomationController = ({
       try {
         const result = await banners.request(req.body?.blogIds, {
           actor: actorOf(req),
+          userId: req.user?._id,
         });
         await audit({
           req,
