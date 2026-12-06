@@ -39,6 +39,31 @@ tests, or docs:
 - Follow-up: today's failed slots stay `failed:plan`; they can be retried
   once the phase 6 actions are deployed, or tomorrow's slots run normally.
 
+### Content automation phase 6: job detail and retry/skip/run-now actions
+
+- Problem: the CRM slot board was read-only; a failed or missed slot could
+  only wait for the next day, and the watchdog could only be seen after its
+  first 10-minute run.
+- Behaviour: new `GET /v1/crm/content-automation/jobs/:key` (full job:
+  article, images, checks, draft, history, possible actions) and
+  `POST .../jobs/:key/retry|skip|run-now` plus `POST .../run/watchdog|dispatcher`.
+  Writes are conditional on the status the CRM saw and on the job not being
+  leased (409 `JOB_CHANGED` otherwise); retry is refused when a spare post
+  already took the slot; nothing publishes. New terminal status `skipped`
+  (daily summary lists it). Board `health` gains `watchdogJob` and the
+  watchdog's storage reading.
+- Files: `src/content/jobActions.js` (new), `src/content/statuses.js`,
+  `src/content/board.js`, `src/content/dailySummary.js`,
+  `src/controllers/crm/contentAutomation.js`,
+  `src/routes/crm/contentAutomation.js`, `src/docs/contentAutomation.js`,
+  `swagger-output.json`, `test/contentJobActions.test.js` (new, 11),
+  `docs/CONTENT_AUTOMATION.md`, `docs/PROJECT_MAP.md`.
+- Validation: `node --test test/contentJobActions.test.js` 11/11;
+  `npm test` 611/612 (the one failure, invoiceViews "builds separate admin
+  and customer invoice destinations", also fails on main); `npm run swagger`
+  adds only the five new paths. Not run against production.
+- Follow-up: CRM buttons are in AQUACRM25DEV feat/content-phase6.
+
 ## 2026-12-05
 
 ### Content automation phase 5: watchdog, nightly spare posts, daily summary

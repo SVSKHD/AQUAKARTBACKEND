@@ -5,8 +5,8 @@
 //
 // "drafted" is the last step: the pipeline creates an unpublished draft and
 // never publishes it. Other end states: failed:<stage> (attempts used up),
-// missed (draftBy passed first) and buffer (finished spare content kept for
-// a later slot).
+// missed (draftBy passed first), buffer (finished spare content kept for
+// a later slot) and skipped (staff skipped the slot in the CRM).
 
 export const STAGES = Object.freeze([
   "plan",
@@ -37,6 +37,7 @@ export const STATUSES = Object.freeze([
   "drafted",
   "buffer",
   "missed",
+  "skipped",
   ...FAILED,
 ]);
 export const TERMINAL = Object.freeze(

@@ -12,6 +12,7 @@ import { MAX_ATTEMPTS, RUNNABLE, STEPS } from "./statuses.js";
 // plus the spare (buffer) posts, with a short summary of what each step
 // produced. Never changes anything.
 
+const WATCHDOG_JOB_KEY = "content-watchdog";
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const HISTORY_SHOWN = 10;
 const FLOW = ["planned", ...STEPS.map((step) => step.to)];
@@ -161,26 +162,32 @@ export const createContentBoard = ({
     );
 
     // Health strip: is the blog job running, and what the watchdog saw.
-    const [dispatcher, watchdog] = await Promise.all([
-      ScheduledJob.findOne({ key: CONTENT_SCHEDULER_KEY })
+    const scheduled = (key) =>
+      ScheduledJob.findOne({ key })
         .select("enabled lastRunAt lastStatus lastError nextRunAt")
         .lean()
-        .catch(() => null),
+        .catch(() => null);
+    const [dispatcher, watchdogJob, watchdog] = await Promise.all([
+      scheduled(CONTENT_SCHEDULER_KEY),
+      scheduled(WATCHDOG_JOB_KEY),
       readWatchdogStatus(State).catch(() => null),
     ]);
+    const scheduledView = (job) =>
+      job
+        ? {
+            enabled: Boolean(job.enabled),
+            lastRunAt: iso(job.lastRunAt),
+            lastStatus: job.lastStatus || null,
+            lastError: job.lastError || null,
+            nextRunAt: iso(job.nextRunAt),
+          }
+        : null;
 
     return {
       date: day,
       health: {
-        dispatcher: dispatcher
-          ? {
-              enabled: Boolean(dispatcher.enabled),
-              lastRunAt: iso(dispatcher.lastRunAt),
-              lastStatus: dispatcher.lastStatus || null,
-              lastError: dispatcher.lastError || null,
-              nextRunAt: iso(dispatcher.nextRunAt),
-            }
-          : null,
+        dispatcher: scheduledView(dispatcher),
+        watchdogJob: scheduledView(watchdogJob),
         watchdog: watchdog
           ? {
               checkedAt: watchdog.checkedAt || null,
@@ -189,6 +196,19 @@ export const createContentBoard = ({
                 level: f.level,
                 message: f.message,
               })),
+              storage: watchdog.storage
+                ? {
+                    checkedAt: watchdog.storage.checkedAt || null,
+                    cloudinaryPercent:
+                      typeof watchdog.storage.cloudinaryPercent === "number"
+                        ? watchdog.storage.cloudinaryPercent
+                        : null,
+                    diskFreeBytes:
+                      typeof watchdog.storage.diskFreeBytes === "number"
+                        ? watchdog.storage.diskFreeBytes
+                        : null,
+                  }
+                : null,
             }
           : null,
       },
