@@ -18,6 +18,24 @@ const JOB_FIELDS = new Set(["topic", "blog"]);
 
 class LeaseLostError extends Error {}
 
+// Copy handed to each stage so it can't change the runner's state.
+// structuredClone can't be used: it turns a MongoDB ObjectId into a plain
+// { i0, i1, i2, i3 } object, which Mongoose then refuses as an id
+// (CastError at path "reservedBy"). ObjectIds and other BSON values are
+// immutable, so they are shared as they are.
+export const copyForStage = (value) => {
+  if (value === null || typeof value !== "object") return value;
+  if (value._bsontype) return value;
+  if (value instanceof Date) return new Date(value.getTime());
+  if (Buffer.isBuffer(value)) return Buffer.from(value);
+  if (ArrayBuffer.isView(value)) return value.slice();
+  if (Array.isArray(value)) return value.map(copyForStage);
+  const out = {};
+  for (const [key, item] of Object.entries(value))
+    out[key] = copyForStage(item);
+  return out;
+};
+
 const clip = (value, max = 1000) => String(value ?? "").slice(0, max);
 
 const describeError = (error) => ({
@@ -175,9 +193,9 @@ export const runContentJob = async (
               await withTimeout(
                 Promise.resolve().then(() =>
                   handler({
-                    job: structuredClone(job),
+                    job: copyForStage(job),
                     stage,
-                    outputs: structuredClone(outputs),
+                    outputs: copyForStage(outputs),
                     settings,
                     signal: stageSignal,
                     deps,

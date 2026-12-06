@@ -1,3 +1,4 @@
+import { copyForStage } from "../../src/content/runner.js";
 import { RUNNABLE } from "../../src/content/statuses.js";
 
 // In-memory content queue store with the same rules as
@@ -19,7 +20,7 @@ export const createMemoryStore = () => {
   const assets = new Map();
   let nextId = 1;
   const calls = { transactions: 0, rolledBack: 0 };
-  const find = (id) => jobs.find((job) => job._id === id);
+  const find = (id) => jobs.find((job) => String(job._id) === String(id));
 
   const store = {
     jobs,
@@ -31,7 +32,7 @@ export const createMemoryStore = () => {
     async withTransaction(fn) {
       calls.transactions += 1;
       const snapshot = {
-        jobs: structuredClone(jobs),
+        jobs: copyForStage(jobs),
         outputs: new Map(outputs),
         assets: new Map(assets),
       };
@@ -130,7 +131,7 @@ export const createMemoryStore = () => {
       if (!job) return null;
       Object.assign(job, { lockedBy: owner, lockUntil: leaseUntil });
       if (!job.startedAt) job.startedAt = now;
-      return structuredClone(job);
+      return copyForStage(job);
     },
 
     async renewLease(id, owner, leaseUntil) {
@@ -160,7 +161,7 @@ export const createMemoryStore = () => {
       });
       spare.history.push({ status: "ready", from: "buffer", at: now });
       slot.filledBy = spare.key;
-      return structuredClone(spare);
+      return copyForStage(spare);
     },
 
     async setJobFields({ id, owner, set }) {
@@ -180,14 +181,14 @@ export const createMemoryStore = () => {
       const result = {};
       for (const [key, data] of outputs) {
         const [id, stage] = key.split(":");
-        if (id === jobId) result[stage] = structuredClone(data);
+        if (id === jobId) result[stage] = copyForStage(data);
       }
       return result;
     },
 
     async saveOutput({ jobId, stage, data, asset }) {
-      outputs.set(`${jobId}:${stage}`, structuredClone(data));
-      if (asset) assets.set(`${jobId}:${asset.kind}`, structuredClone(asset));
+      outputs.set(`${jobId}:${stage}`, copyForStage(data));
+      if (asset) assets.set(`${jobId}:${asset.kind}`, copyForStage(asset));
     },
 
     async transition({ id, owner, from, to, set = {}, at, terminal }) {
