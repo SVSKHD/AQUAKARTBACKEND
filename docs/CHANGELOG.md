@@ -18,6 +18,27 @@ tests, or docs:
 - Limitations/follow-up: ... (or None).
 ```
 
+## 2026-12-06
+
+### Content automation: plan step failed with CastError on reservedBy
+
+- Problem: every slot on 2026-12-06 failed at "picking a topic" with
+  `CastError: Cast to ObjectId failed for value "{ i0, i1, i2, i3 }" at path
+"reservedBy"`. The runner handed each stage `structuredClone(job)`, and
+  structuredClone turns a MongoDB ObjectId into a plain object, so
+  `reserveTopic` saved a non-id. The in-memory test store used string ids and
+  structuredClone too, which hid it.
+- Behaviour: the runner now copies with `copyForStage` (deep copy that keeps
+  ObjectIds/BSON values as they are, copies Dates and Buffers). The fake store
+  uses the same copy and compares ids as strings.
+- Files: `src/content/runner.js`, `test/support/contentQueueFakes.js`,
+  `test/contentQueue.test.js` (+1 regression test with a real ObjectId).
+- Validation: the new test fails with structuredClone and passes with the
+  fix; `npm test` 601/602 (the one failure, invoiceViews, also fails on main).
+  Not yet verified in production.
+- Follow-up: today's failed slots stay `failed:plan`; they can be retried
+  once the phase 6 actions are deployed, or tomorrow's slots run normally.
+
 ## 2026-12-05
 
 ### Content automation phase 5: watchdog, nightly spare posts, daily summary

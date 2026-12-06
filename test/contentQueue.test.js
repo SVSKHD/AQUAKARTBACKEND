@@ -437,3 +437,54 @@ test("no content automation code can publish a blog", () => {
     assert.doesNotMatch(code, /status\s*:\s*["']published["']/, file);
   }
 });
+
+test("stages get real ObjectIds, not structuredClone copies", async () => {
+  const { default: mongoose } = await import("mongoose");
+  const { copyForStage } = await import("../src/content/runner.js");
+  const id = new mongoose.Types.ObjectId();
+  const copy = copyForStage({ _id: id, at: new Date(NOW), list: [{ id }] });
+  assert.ok(copy._id instanceof mongoose.Types.ObjectId);
+  assert.equal(String(copy.list[0].id), String(id));
+  assert.equal(copy.at.getTime(), NOW);
+
+  // Production failure (2026-12-06): the plan stage reserved its topic with
+  // a { i0, i1, i2, i3 } object and Mongoose threw a CastError.
+  const store = createMemoryStore();
+  await store.ensureSlotJob(
+    {
+      key: "2026-12-05:afternoon",
+      channel: "blog",
+      kind: "slot",
+      date: "2026-12-05",
+      slot: "afternoon",
+      timezone: "Asia/Kolkata",
+      prepareAt: new Date("2026-12-05T03:30:00Z"),
+      draftBy: new Date("2026-12-05T06:30:00Z"),
+    },
+    new Date(NOW),
+  );
+  store.jobs[0]._id = id;
+  const job = await store.claimNext(
+    new Date(NOW),
+    "me",
+    new Date(NOW + MINUTE),
+  );
+  const seen = [];
+  const stages = okStages();
+  const plan = stages.plan;
+  stages.plan = async (args) => {
+    seen.push(args.job._id);
+    return plan(args);
+  };
+  await runContentJob(job, {
+    store,
+    channel: { stages },
+    settings: fixedSettings(),
+    owner: "me",
+    clock: () => NOW,
+    log: quietLog,
+  });
+  assert.ok(seen.length > 0);
+  assert.ok(seen[0] instanceof mongoose.Types.ObjectId);
+  assert.ok(mongoose.isValidObjectId(seen[0]));
+});
