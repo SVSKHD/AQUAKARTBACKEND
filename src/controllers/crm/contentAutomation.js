@@ -7,7 +7,13 @@ import {
 } from "../../content/settings.js";
 import { PROVIDER_TESTS } from "../../content/providers/index.js";
 import { BoardError, createContentBoard } from "../../content/board.js";
-import { createJobActions } from "../../content/jobActions.js";
+import {
+  createJobActions,
+  runScheduledJobDefault,
+} from "../../content/jobActions.js";
+import { createBannerRequests } from "../../content/banners.js";
+import { createBlogRepo } from "../../content/channels/blog/repo.js";
+import { createMongoContentStore } from "../../content/queue/mongoStore.js";
 
 // CRM "Content Automation" configuration. Secrets are write-only: responses
 // carry masked values, and the audit log records names, never values.
@@ -17,6 +23,12 @@ export const createContentAutomationController = ({
   audit = writeAudit,
   board = createContentBoard({ settingsService: settings }),
   actions = createJobActions({ settingsService: settings }),
+  banners = createBannerRequests({
+    repo: createBlogRepo(),
+    store: createMongoContentStore(),
+    settingsService: settings,
+    runScheduledJob: (key, by) => runScheduledJobDefault(key, by),
+  }),
 } = {}) => {
   const actorOf = (req) =>
     req.user?.name ||
@@ -183,6 +195,43 @@ export const createContentAutomationController = ({
           resourceType: "content-automation",
           resourceId: req.params.name,
           metadata: result,
+        });
+        return res.json({ success: true, data: result });
+      } catch (error) {
+        return fail(res, error);
+      }
+    },
+
+    // Drafts without a title image (for "Add images to drafts").
+    bannerCandidates: async (req, res) => {
+      try {
+        return res.json({
+          success: true,
+          data: await banners.candidates({
+            page: req.query?.page,
+            limit: req.query?.limit,
+          }),
+        });
+      } catch (error) {
+        return fail(res, error);
+      }
+    },
+
+    // Queues a Claude banner for each chosen image-less draft.
+    requestBanners: async (req, res) => {
+      try {
+        const result = await banners.request(req.body?.blogIds, {
+          actor: actorOf(req),
+        });
+        await audit({
+          req,
+          action: "content_automation.banners.request",
+          resourceType: "content-automation",
+          resourceId: "banners",
+          metadata: {
+            queued: result.queued.map((q) => q.blogId),
+            skipped: result.skipped,
+          },
         });
         return res.json({ success: true, data: result });
       } catch (error) {

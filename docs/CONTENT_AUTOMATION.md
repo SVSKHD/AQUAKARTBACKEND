@@ -257,6 +257,36 @@ answer is 409 `JOB_CHANGED`. Nothing here creates or publishes a blog.
 Actions are audited (`content_automation.job.retry|skip|run_now`,
 `content_automation.run`). The daily summary lists skipped slots.
 
+## Banners for existing drafts
+
+Drafts without a title image (for example the older Gemini "AI blog drafts")
+can get a Claude banner through the same queue: channel `blog_banner`, job
+kind `banner`, key `<date>:banner-<blogId>`, `blog` set to the draft
+(`src/content/channels/blog/bannerStages.js`, `src/content/banners.js`).
+
+- plan: loads the blog; stops for good (`NOT_A_DRAFT`, `ALREADY_HAS_IMAGE`,
+  `BLOG_NOT_FOUND`) unless it is a draft without a title image.
+- write: Claude (the configured model, effort low) writes only the banner
+  text, scene and alt text from the title, meta description and the first
+  1,500 characters. The article is not changed.
+- image and brand: the same steps as slots (SVG by Claude by default; the
+  real logo file, never redrawn).
+- validate: banner stored, 1920×1080, logo zone; the blog still needs it.
+- draft: uploads and attaches the banner (`applyBrandLogo: false`) and reads
+  it back. It never creates, deletes or publishes a blog; the blog tools also
+  refuse to change a live blog's image without `blogs:publish`, which the
+  pipeline never has.
+
+`GET /banners/candidates` (`settings.read`, `page`, `limit` ≤ 100) lists
+image-less drafts newest first with any running banner job. `POST /banners`
+(`settings.manage`, `{ blogIds }`, at most 50) queues one job per draft and
+starts the blog job; drafts that are live, already have an image, are
+queued, or had a job today are skipped with a reason (retry today's from the
+slot board). Banner jobs get a 24 h deadline and run after the day's slots
+(the queue takes the earliest deadline first). The slot board lists them
+under `banners.jobs`; they are never filled by spare posts and the watchdog's
+"at risk" check ignores them. Alerts say "Banner added to draft".
+
 ## Tests
 
 `test/contentTimeout.test.js`, `test/contentSettings.test.js`,

@@ -70,6 +70,37 @@ export const articleSchema = z.object({
   editorNote: text(10, 250),
 });
 
+// Banner for an existing blog: the same banner fields the article step
+// writes, plus alt text.
+export const bannerSchema = z.object({
+  imageAlt: text(20, 160),
+  banner: z.object({
+    eyebrow: text(3, 32),
+    headline: text(15, 70),
+    subline: text(20, 90),
+    scene: text(40, 600),
+  }),
+});
+
+export const buildBannerPrompt = ({ title, shortDescription, excerpt }) =>
+  `Write the title banner for this existing Aquakart blog post. Do not change or rewrite the article.
+
+Title: ${title}
+${
+  shortDescription
+    ? `Meta description: ${shortDescription}
+`
+    : ""
+}Opening of the article:
+${excerpt}
+
+Return:
+- imageAlt: describes the banner image for screen readers and names the topic naturally.
+- banner.eyebrow: 1-4 words naming the topic area, e.g. "Water purifier guide".
+- banner.headline: a short form of the title, at most 60 characters.
+- banner.subline: one benefit-led line, at most 80 characters.
+- banner.scene: a description of a simple illustration for the right side of the banner (objects, setting, mood). The illustration must contain no text, letters, numbers, logos or brand names.`;
+
 export const svgSchema = z.object({
   svg: text(200, 150000),
 });

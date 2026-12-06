@@ -122,7 +122,10 @@ export const createContentBoard = ({
 
     const jobs = await Job.find({
       $or: [
-        { kind: { $ne: "buffer" }, date: day },
+        { kind: { $nin: ["buffer", "banner"] }, date: day },
+        // Banners for existing drafts: the day's, plus any still running.
+        { kind: "banner", date: day },
+        { kind: "banner", status: { $in: RUNNABLE } },
         { kind: "buffer", status: { $in: ["buffer", ...RUNNABLE] } },
         // Spares drafted for one of this day's slots.
         { kind: "buffer", fillsSlot: { $regex: `^${day}:` } },
@@ -215,7 +218,8 @@ export const createContentBoard = ({
       timezone: settings.timezone,
       enabled: settings.enabled,
       slots: settings.slots,
-      jobs: views.filter((job) => job.kind !== "buffer"),
+      jobs: views.filter((job) => job.kind === "slot"),
+      banners: { jobs: views.filter((job) => job.kind === "banner") },
       buffer: {
         target: settings.bufferTarget,
         ready: views.filter((j) => j.kind === "buffer" && j.status === "buffer")

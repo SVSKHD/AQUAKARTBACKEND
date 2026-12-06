@@ -6,17 +6,23 @@ import { sendDiscord } from "./providers/discord.js";
 
 const EVENT_TEXT = {
   drafted: (e, link) =>
-    `✅ Blog draft ready for review: **${e.key}**${e.fillsSlot ? ` (spare post for ${e.fillsSlot})` : ""}${link ? `\n${link}` : ""}`,
+    e.kind === "banner"
+      ? `🖼️ Banner added to draft **${e.key}**${link ? `\n${link}` : ""}`
+      : `✅ Blog draft ready for review: **${e.key}**${e.fillsSlot ? ` (spare post for ${e.fillsSlot})` : ""}${link ? `\n${link}` : ""}`,
   failed: (e) =>
-    `❌ Blog slot **${e.key}** failed at ${e.stage}: ${e.error?.code || ""} ${e.error?.message || ""}`.trim() +
-    (e.filledBy
-      ? `\nA spare post (${e.filledBy}) is being drafted instead.`
-      : "\nNo spare post was available."),
+    e.kind === "banner"
+      ? `❌ Banner job **${e.key}** failed at ${e.stage}: ${e.error?.code || ""} ${e.error?.message || ""}`.trim()
+      : `❌ Blog slot **${e.key}** failed at ${e.stage}: ${e.error?.code || ""} ${e.error?.message || ""}`.trim() +
+        (e.filledBy
+          ? `\nA spare post (${e.filledBy}) is being drafted instead.`
+          : "\nNo spare post was available."),
   missed: (e) =>
-    `⏰ Blog slot **${e.key}** missed its deadline (stopped at ${e.from}).` +
-    (e.filledBy
-      ? `\nA spare post (${e.filledBy}) is being drafted instead.`
-      : "\nNo spare post was available."),
+    e.kind === "banner"
+      ? `⏰ Banner job **${e.key}** ran out of time (stopped at ${e.from}).`
+      : `⏰ Blog slot **${e.key}** missed its deadline (stopped at ${e.from}).` +
+        (e.filledBy
+          ? `\nA spare post (${e.filledBy}) is being drafted instead.`
+          : "\nNo spare post was available."),
   buffer_used: (e) => `♻️ Spare post ${e.key} is filling slot ${e.fillsSlot}.`,
 };
 

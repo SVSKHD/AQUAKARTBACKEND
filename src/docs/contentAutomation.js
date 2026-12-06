@@ -431,6 +431,113 @@ export const applyContentAutomationDocs = (doc) => {
       },
     },
   };
+  doc.paths[`${BASE}/banners/candidates`] = {
+    get: {
+      tags: [TAG],
+      summary: "Drafts without a title image (for Claude banners)",
+      description:
+        "Permission settings.read. Newest first. bannerJob is set when a banner job for the draft is still running.",
+      parameters: [
+        auth,
+        { name: "page", in: "query", type: "integer", required: false },
+        {
+          name: "limit",
+          in: "query",
+          type: "integer",
+          required: false,
+          description: "1-100, default 50",
+        },
+      ],
+      responses: {
+        200: {
+          description: "Image-less drafts",
+          schema: ok({
+            type: "object",
+            properties: {
+              page: { type: "integer" },
+              limit: { type: "integer" },
+              total: { type: "integer" },
+              drafts: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    blogId: { type: "string" },
+                    title: { type: "string" },
+                    slug: { type: "string" },
+                    createdAt: { type: "string" },
+                    bannerJob: { type: "object" },
+                  },
+                },
+              },
+            },
+          }),
+        },
+        ...common,
+      },
+    },
+  };
+  doc.paths[`${BASE}/banners`] = {
+    post: {
+      tags: [TAG],
+      summary: "Queue a Claude banner for each chosen image-less draft",
+      description:
+        "Permission settings.manage. One banner job per draft (Claude banner text and illustration, branded banner with the real logo, attached to the draft). Drafts that are live, already have an image, are already queued or had a job today are skipped with a reason. Never rewrites, deletes or publishes a blog. Starts the blog job.",
+      parameters: [
+        auth,
+        {
+          name: "body",
+          in: "body",
+          required: true,
+          schema: {
+            type: "object",
+            required: ["blogIds"],
+            properties: {
+              blogIds: {
+                type: "array",
+                maxItems: 50,
+                items: { type: "string" },
+              },
+            },
+          },
+        },
+      ],
+      responses: {
+        200: {
+          description: "Queued and skipped drafts",
+          schema: ok({
+            type: "object",
+            properties: {
+              queued: { type: "array", items: { type: "object" } },
+              skipped: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    blogId: { type: "string" },
+                    reason: {
+                      type: "string",
+                      enum: [
+                        "not_found",
+                        "not_a_draft",
+                        "has_image",
+                        "already_queued",
+                        "done_today",
+                      ],
+                    },
+                  },
+                },
+              },
+              run: { type: "object" },
+            },
+          }),
+        },
+        400: error("Bad request", ["INVALID_BLOG_IDS", "TOO_MANY"]),
+        409: error("Automation is off", ["AUTOMATION_OFF"]),
+        ...common,
+      },
+    },
+  };
   doc.paths[`${BASE}/secrets/{name}`] = {
     put: {
       tags: [TAG],

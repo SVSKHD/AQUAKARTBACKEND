@@ -33,6 +33,17 @@ router.post(
   ...requirePermission("settings.manage"),
   controller.runScheduled,
 );
+// Claude banners for existing drafts that have no title image.
+router.get(
+  "/banners/candidates",
+  ...requirePermission("settings.read"),
+  controller.bannerCandidates,
+);
+router.post(
+  "/banners",
+  ...requirePermission("settings.manage"),
+  controller.requestBanners,
+);
 router.put(
   "/settings",
   ...requirePermission("settings.manage"),

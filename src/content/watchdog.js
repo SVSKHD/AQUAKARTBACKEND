@@ -113,7 +113,7 @@ export const createContentWatchdog = ({
       const draftBy = new Date(job.draftBy).getTime();
       const prepareAt = new Date(job.prepareAt).getTime();
       if (
-        job.kind !== "buffer" &&
+        (job.kind || "slot") === "slot" &&
         job.status !== "ready" &&
         now < draftBy &&
         draftBy - now <= limits.atRiskMs

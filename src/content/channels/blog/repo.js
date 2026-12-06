@@ -197,6 +197,34 @@ export const createBlogRepo = ({
     );
   },
 
+  // An existing blog a banner job works on (null when it is gone).
+  async loadBlogForBanner(blogId) {
+    if (!/^[a-fd]{24}$/i.test(String(blogId || ""))) return null;
+    return Blog.findById(blogId)
+      .select(
+        "title slug status shortDescription summary description titleImages",
+      )
+      .lean();
+  },
+
+  // Drafts without a title image, newest first.
+  async listImagelessDrafts({ limit = 50, skip = 0 } = {}) {
+    const filter = {
+      status: "draft",
+      $or: [{ titleImages: { $exists: false } }, { titleImages: { $size: 0 } }],
+    };
+    const [rows, total] = await Promise.all([
+      Blog.find(filter)
+        .select("title slug createdAt shortDescription")
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Blog.countDocuments(filter),
+    ]);
+    return { rows, total };
+  },
+
   // True for a draft created by content automation (safe to adopt/delete).
   async isOurDraft(blogId) {
     const blog = await Blog.findById(blogId)

@@ -18568,6 +18568,391 @@
         }
       }
     },
+    "/v1/crm/content-automation/banners/candidates": {
+      "get": {
+        "tags": ["CRM / Content Automation"],
+        "summary": "Drafts without a title image (for Claude banners)",
+        "description": "Permission settings.read. Newest first. bannerJob is set when a banner job for the draft is still running.",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "type": "string",
+            "required": true
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "type": "integer",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "type": "integer",
+            "required": false,
+            "description": "1-100, default 50"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Image-less drafts",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": true
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "page": {
+                      "type": "integer"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "drafts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "blogId": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "slug": {
+                            "type": "string"
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "bannerJob": {
+                            "type": "object"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid staff token",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "AUTH",
+                  "enum": ["AUTH"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "FORBIDDEN",
+                  "enum": ["FORBIDDEN"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "SERVER_ERROR",
+                  "enum": [
+                    "SERVER_ERROR",
+                    "SETTINGS_UNREADABLE",
+                    "SECRET_UNREADABLE"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/crm/content-automation/banners": {
+      "post": {
+        "tags": ["CRM / Content Automation"],
+        "summary": "Queue a Claude banner for each chosen image-less draft",
+        "description": "Permission settings.manage. One banner job per draft (Claude banner text and illustration, branded banner with the real logo, attached to the draft). Drafts that are live, already have an image, are already queued or had a job today are skipped with a reason. Never rewrites, deletes or publishes a blog. Starts the blog job.",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "type": "string",
+            "required": true
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "type": "object",
+              "required": ["blogIds"],
+              "properties": {
+                "blogIds": {
+                  "type": "array",
+                  "maxItems": 50,
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Queued and skipped drafts",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": true
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "queued": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "skipped": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "blogId": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "not_found",
+                              "not_a_draft",
+                              "has_image",
+                              "already_queued",
+                              "done_today"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "run": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "INVALID_BLOG_IDS",
+                  "enum": ["INVALID_BLOG_IDS", "TOO_MANY"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid staff token",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "AUTH",
+                  "enum": ["AUTH"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "FORBIDDEN",
+                  "enum": ["FORBIDDEN"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Automation is off",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "AUTOMATION_OFF",
+                  "enum": ["AUTOMATION_OFF"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "SERVER_ERROR",
+                  "enum": [
+                    "SERVER_ERROR",
+                    "SETTINGS_UNREADABLE",
+                    "SECRET_UNREADABLE"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/crm/content-automation/secrets/{name}": {
       "put": {
         "tags": ["CRM / Content Automation"],

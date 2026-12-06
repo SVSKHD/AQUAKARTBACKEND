@@ -107,7 +107,7 @@ export const createContentDispatcher = ({
     };
     for (const job of missed) {
       const spare =
-        job.kind === "buffer" ? null : await fillFromBuffer(job.key);
+        (job.kind || "slot") === "slot" ? await fillFromBuffer(job.key) : null;
       await emit({ type: "missed", ...job, filledBy: spare?.key || null });
     }
 
