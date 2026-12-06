@@ -17630,6 +17630,944 @@
         }
       }
     },
+    "/v1/crm/content-automation/jobs/{key}": {
+      "get": {
+        "tags": ["CRM / Content Automation"],
+        "summary": "One job in full: plan, article, image, banner, checks, draft, history",
+        "description": "Permission settings.read. Read-only. actions says which of retry/skip/runNow are possible now.",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "type": "string",
+            "required": true,
+            "description": "Job key, e.g. 2026-12-06:morning (URL-encoded)"
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "type": "string",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Job detail",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": true
+                },
+                "data": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid staff token",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "AUTH",
+                  "enum": ["AUTH"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "FORBIDDEN",
+                  "enum": ["FORBIDDEN"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown job",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "JOB_NOT_FOUND",
+                  "enum": ["JOB_NOT_FOUND"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "SERVER_ERROR",
+                  "enum": [
+                    "SERVER_ERROR",
+                    "SETTINGS_UNREADABLE",
+                    "SECRET_UNREADABLE"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/crm/content-automation/jobs/{key}/retry": {
+      "post": {
+        "tags": ["CRM / Content Automation"],
+        "summary": "Retry a failed or missed job, or resume a skipped one",
+        "description": "Permission settings.manage. Restarts at the step that failed (a failed validation restarts at the article). A deadline that has passed or is under 30 min away moves 2 h ahead. Refused when a spare post already took the slot. Starts the blog job straight away. Never publishes.",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "type": "string",
+            "required": true,
+            "description": "Job key, e.g. 2026-12-06:morning (URL-encoded)"
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "type": "string",
+            "required": true
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": false,
+            "schema": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "description": "Status the CRM showed; the action is refused with JOB_CHANGED if the job has moved on"
+                }
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Job queued again",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": true
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "job": {
+                      "type": "object"
+                    },
+                    "resumedAt": {
+                      "type": "string"
+                    },
+                    "deadlineMoved": {
+                      "type": "boolean"
+                    },
+                    "run": {
+                      "type": "object",
+                      "properties": {
+                        "started": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "description": "already_running, not_created or an error message"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid staff token",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "AUTH",
+                  "enum": ["AUTH"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "FORBIDDEN",
+                  "enum": ["FORBIDDEN"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown job",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "JOB_NOT_FOUND",
+                  "enum": ["JOB_NOT_FOUND"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not possible in the job's current state",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "JOB_CHANGED",
+                  "enum": [
+                    "JOB_CHANGED",
+                    "ALREADY_FILLED",
+                    "NOT_RETRYABLE",
+                    "JOB_RUNNING",
+                    "AUTOMATION_OFF"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "SERVER_ERROR",
+                  "enum": [
+                    "SERVER_ERROR",
+                    "SETTINGS_UNREADABLE",
+                    "SECRET_UNREADABLE"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/crm/content-automation/jobs/{key}/skip": {
+      "post": {
+        "tags": ["CRM / Content Automation"],
+        "summary": "Skip a slot that hasn't finished (no draft, no spare post)",
+        "description": "Permission settings.manage. Slot jobs only, not while a worker holds the job. Undo with retry.",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "type": "string",
+            "required": true,
+            "description": "Job key, e.g. 2026-12-06:morning (URL-encoded)"
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "type": "string",
+            "required": true
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": false,
+            "schema": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "description": "Status the CRM showed; the action is refused with JOB_CHANGED if the job has moved on"
+                }
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Skipped",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": true
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "job": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid staff token",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "AUTH",
+                  "enum": ["AUTH"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "FORBIDDEN",
+                  "enum": ["FORBIDDEN"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown job",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "JOB_NOT_FOUND",
+                  "enum": ["JOB_NOT_FOUND"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not possible in the job's current state",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "JOB_CHANGED",
+                  "enum": ["JOB_CHANGED", "NOT_SKIPPABLE", "JOB_RUNNING"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "SERVER_ERROR",
+                  "enum": [
+                    "SERVER_ERROR",
+                    "SETTINGS_UNREADABLE",
+                    "SECRET_UNREADABLE"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/crm/content-automation/jobs/{key}/run-now": {
+      "post": {
+        "tags": ["CRM / Content Automation"],
+        "summary": "Start a waiting job now instead of at its prepare time or next retry",
+        "description": "Permission settings.manage. Starts the blog job straight away.",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "type": "string",
+            "required": true,
+            "description": "Job key, e.g. 2026-12-06:morning (URL-encoded)"
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "type": "string",
+            "required": true
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": false,
+            "schema": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "description": "Status the CRM showed; the action is refused with JOB_CHANGED if the job has moved on"
+                }
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Started",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": true
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "job": {
+                      "type": "object"
+                    },
+                    "run": {
+                      "type": "object",
+                      "properties": {
+                        "started": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "description": "already_running, not_created or an error message"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid staff token",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "AUTH",
+                  "enum": ["AUTH"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "FORBIDDEN",
+                  "enum": ["FORBIDDEN"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown job",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "JOB_NOT_FOUND",
+                  "enum": ["JOB_NOT_FOUND"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not possible in the job's current state",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "JOB_CHANGED",
+                  "enum": ["JOB_CHANGED", "NOT_RUNNABLE", "AUTOMATION_OFF"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "SERVER_ERROR",
+                  "enum": [
+                    "SERVER_ERROR",
+                    "SETTINGS_UNREADABLE",
+                    "SECRET_UNREADABLE"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/crm/content-automation/run/{name}": {
+      "post": {
+        "tags": ["CRM / Content Automation"],
+        "summary": "Run the watchdog or the blog job now",
+        "description": "Permission settings.manage.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "type": "string",
+            "required": true,
+            "enum": ["watchdog", "dispatcher"]
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "type": "string",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Run started (or why not)",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": true
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "started": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "already_running, not_created or an error message"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid staff token",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "AUTH",
+                  "enum": ["AUTH"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "FORBIDDEN",
+                  "enum": ["FORBIDDEN"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown job",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "UNKNOWN_JOB",
+                  "enum": ["UNKNOWN_JOB"]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "example": false
+                },
+                "code": {
+                  "type": "string",
+                  "example": "SERVER_ERROR",
+                  "enum": [
+                    "SERVER_ERROR",
+                    "SETTINGS_UNREADABLE",
+                    "SECRET_UNREADABLE"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "SETTINGS_INVALID only: field path -> message, e.g. { \"slots.0.prepareAt\": \"prepareAt must be earlier than draftBy on the same day\" }",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/crm/content-automation/secrets/{name}": {
       "put": {
         "tags": ["CRM / Content Automation"],

@@ -7,6 +7,32 @@ import { requirePermission } from "../../middleware/permissions.js";
 const router = express.Router();
 router.get("/settings", ...requirePermission("settings.read"), controller.get);
 router.get("/jobs", ...requirePermission("settings.read"), controller.jobs);
+router.get(
+  "/jobs/:key",
+  ...requirePermission("settings.read"),
+  controller.jobDetail,
+);
+// Phase 6 staff actions; each is conditional on the status the CRM saw.
+router.post(
+  "/jobs/:key/retry",
+  ...requirePermission("settings.manage"),
+  controller.retryJob,
+);
+router.post(
+  "/jobs/:key/skip",
+  ...requirePermission("settings.manage"),
+  controller.skipJob,
+);
+router.post(
+  "/jobs/:key/run-now",
+  ...requirePermission("settings.manage"),
+  controller.runJobNow,
+);
+router.post(
+  "/run/:name",
+  ...requirePermission("settings.manage"),
+  controller.runScheduled,
+);
 router.put(
   "/settings",
   ...requirePermission("settings.manage"),

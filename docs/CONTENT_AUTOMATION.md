@@ -220,8 +220,42 @@ default today in the settings time zone; `INVALID_DATE` 400): the day's slot
 jobs and the spare posts, each with status, progress (0-5), times, attempts,
 next retry, last error, topic, title, word count, warnings, image provider,
 raw/banner URLs, draft id/admin URL, `fillsSlot`/`filledBy` and the last 10
-history entries (`src/content/board.js`), plus `health`: the blog job's last
-run/status/next run and the latest watchdog findings. Read-only.
+history entries (`src/content/board.js`), plus `health`: `dispatcher` and
+`watchdogJob` (each scheduled job's enabled flag, last run/status/error, next
+run) and `watchdog` (latest findings and the hourly storage reading:
+Cloudinary % used, free disk bytes). Read-only.
+
+## Job actions (phase 6)
+
+`src/content/jobActions.js`, used by the CRM slot board. Each write is a
+conditional `updateOne` on the job's current status and a free lease, and
+the CRM sends the status it showed (`{ status }`); if the job moved on, the
+answer is 409 `JOB_CHANGED`. Nothing here creates or publishes a blog.
+
+- `GET /jobs/:key` (`settings.read`): the job in full: plan, article (HTML,
+  meta, keywords, model, token usage), illustration, banner, validation
+  checks, draft, up to 50 history entries, and `actions` (which of
+  retry/skip/runNow fit now). 404 `JOB_NOT_FOUND`.
+- `POST /jobs/:key/retry` (`settings.manage`): a `failed:<stage>`,
+  `missed` or `skipped` job goes back to the step it stopped at
+  (`failed:validate` restarts at the article, since validating the same
+  content would fail again), attempts reset. If its deadline has passed or is
+  under 30 min away it moves 2 h ahead. Refused with `ALREADY_FILLED` when a
+  spare post took the slot (that would make two drafts), `AUTOMATION_OFF`,
+  `NOT_RETRYABLE`, `JOB_RUNNING`. Starts the blog job straight away.
+- `POST /jobs/:key/skip` (`settings.manage`): an unfinished slot job (not a
+  spare, not leased) becomes `skipped` (terminal: not drafted, no spare post
+  used, not marked missed). Retry resumes it. A reserved topic frees itself
+  after the normal stale-reservation time.
+- `POST /jobs/:key/run-now` (`settings.manage`): an unfinished job's prepare
+  time and retry wait are cleared and the blog job is started now
+  (`AUTOMATION_OFF`, `NOT_RUNNABLE`).
+- `POST /run/watchdog` and `POST /run/dispatcher` (`settings.manage`): run
+  the watchdog check or the blog job now through the scheduler's
+  `runJobNow` (`{ started, reason }`; `already_running` when it is).
+
+Actions are audited (`content_automation.job.retry|skip|run_now`,
+`content_automation.run`). The daily summary lists skipped slots.
 
 ## Tests
 
@@ -237,6 +271,8 @@ font check, each stage with fakes, Claude/Gemini request shapes, and a job
 run from plan to ready) with fakes in `test/support/contentBlogFakes.js`. `test/contentDraft.test.js`
 (draft step against the real blog tools with their in-memory store, rollback,
 adoption, no publish, alerts, buffer fallback, slot board).
+`test/contentJobActions.test.js` (retry/resume/skip/run now: conditional
+writes, refusals, deadline move, detail view).
 `test/contentWatchdog.test.js` (watchdog findings and alert throttling,
 storage checks, nightly refill, spare jobs stopping at buffer, daily summary,
 switching all four jobs).

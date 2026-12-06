@@ -288,6 +288,149 @@ export const applyContentAutomationDocs = (doc) => {
       },
     },
   };
+  const keyParam = {
+    name: "key",
+    in: "path",
+    type: "string",
+    required: true,
+    description: "Job key, e.g. 2026-12-06:morning (URL-encoded)",
+  };
+  const seenBody = {
+    name: "body",
+    in: "body",
+    required: false,
+    schema: {
+      type: "object",
+      properties: {
+        status: {
+          type: "string",
+          description:
+            "Status the CRM showed; the action is refused with JOB_CHANGED if the job has moved on",
+        },
+      },
+    },
+  };
+  const runResult = {
+    type: "object",
+    properties: {
+      started: { type: "boolean" },
+      reason: {
+        type: "string",
+        description: "already_running, not_created or an error message",
+      },
+    },
+  };
+  const actionErrors = (codes) => ({
+    404: error("Unknown job", ["JOB_NOT_FOUND"]),
+    409: error("Not possible in the job's current state", codes),
+    ...common,
+  });
+  doc.paths[`${BASE}/jobs/{key}`] = {
+    get: {
+      tags: [TAG],
+      summary:
+        "One job in full: plan, article, image, banner, checks, draft, history",
+      description:
+        "Permission settings.read. Read-only. actions says which of retry/skip/runNow are possible now.",
+      parameters: [keyParam, auth],
+      responses: {
+        200: { description: "Job detail", schema: ok({ type: "object" }) },
+        404: error("Unknown job", ["JOB_NOT_FOUND"]),
+        ...common,
+      },
+    },
+  };
+  doc.paths[`${BASE}/jobs/{key}/retry`] = {
+    post: {
+      tags: [TAG],
+      summary: "Retry a failed or missed job, or resume a skipped one",
+      description:
+        "Permission settings.manage. Restarts at the step that failed (a failed validation restarts at the article). A deadline that has passed or is under 30 min away moves 2 h ahead. Refused when a spare post already took the slot. Starts the blog job straight away. Never publishes.",
+      parameters: [keyParam, auth, seenBody],
+      responses: {
+        200: {
+          description: "Job queued again",
+          schema: ok({
+            type: "object",
+            properties: {
+              job: { type: "object" },
+              resumedAt: { type: "string" },
+              deadlineMoved: { type: "boolean" },
+              run: runResult,
+            },
+          }),
+        },
+        ...actionErrors([
+          "JOB_CHANGED",
+          "ALREADY_FILLED",
+          "NOT_RETRYABLE",
+          "JOB_RUNNING",
+          "AUTOMATION_OFF",
+        ]),
+      },
+    },
+  };
+  doc.paths[`${BASE}/jobs/{key}/skip`] = {
+    post: {
+      tags: [TAG],
+      summary: "Skip a slot that hasn't finished (no draft, no spare post)",
+      description:
+        "Permission settings.manage. Slot jobs only, not while a worker holds the job. Undo with retry.",
+      parameters: [keyParam, auth, seenBody],
+      responses: {
+        200: {
+          description: "Skipped",
+          schema: ok({
+            type: "object",
+            properties: { job: { type: "object" } },
+          }),
+        },
+        ...actionErrors(["JOB_CHANGED", "NOT_SKIPPABLE", "JOB_RUNNING"]),
+      },
+    },
+  };
+  doc.paths[`${BASE}/jobs/{key}/run-now`] = {
+    post: {
+      tags: [TAG],
+      summary:
+        "Start a waiting job now instead of at its prepare time or next retry",
+      description:
+        "Permission settings.manage. Starts the blog job straight away.",
+      parameters: [keyParam, auth, seenBody],
+      responses: {
+        200: {
+          description: "Started",
+          schema: ok({
+            type: "object",
+            properties: { job: { type: "object" }, run: runResult },
+          }),
+        },
+        ...actionErrors(["JOB_CHANGED", "NOT_RUNNABLE", "AUTOMATION_OFF"]),
+      },
+    },
+  };
+  doc.paths[`${BASE}/run/{name}`] = {
+    post: {
+      tags: [TAG],
+      summary: "Run the watchdog or the blog job now",
+      description: "Permission settings.manage.",
+      parameters: [
+        {
+          name: "name",
+          in: "path",
+          type: "string",
+          required: true,
+          enum: ["watchdog", "dispatcher"],
+        },
+        auth,
+      ],
+      responses: {
+        200: { description: "Run started (or why not)", schema: ok(runResult) },
+        404: error("Unknown job", ["UNKNOWN_JOB"]),
+        ...common,
+      },
+    },
+  };
   doc.paths[`${BASE}/secrets/{name}`] = {
     put: {
       tags: [TAG],

@@ -11,6 +11,7 @@ const lineFor = (job, settings) => {
     const link = draftLink(settings, job.blogId) || job.adminUrl;
     return `${ICON.drafted} **${job.slot}**: ${job.title || "draft saved"}${link ? ` — ${link}` : ""}`;
   }
+  if (job.status === "skipped") return `⏭️ **${job.slot}**: skipped`;
   if (job.status === "missed")
     return `${ICON.missed} **${job.slot}**: missed its deadline${job.filledBy ? ` (spare ${job.filledBy} used)` : ""}`;
   if (job.status.startsWith("failed:"))

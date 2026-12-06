@@ -7,6 +7,7 @@ import {
 } from "../../content/settings.js";
 import { PROVIDER_TESTS } from "../../content/providers/index.js";
 import { BoardError, createContentBoard } from "../../content/board.js";
+import { createJobActions } from "../../content/jobActions.js";
 
 // CRM "Content Automation" configuration. Secrets are write-only: responses
 // carry masked values, and the audit log records names, never values.
@@ -15,7 +16,35 @@ export const createContentAutomationController = ({
   tests = PROVIDER_TESTS,
   audit = writeAudit,
   board = createContentBoard({ settingsService: settings }),
+  actions = createJobActions({ settingsService: settings }),
 } = {}) => {
+  const actorOf = (req) =>
+    req.user?.name ||
+    req.user?.email ||
+    (req.user?._id ? String(req.user._id) : null);
+
+  // Retry / skip / run now on one job; audited, never publishes.
+  const jobAction = (name, auditAction) => async (req, res) => {
+    try {
+      const key = req.params.key;
+      const result = await actions[name](key, {
+        seenStatus:
+          typeof req.body?.status === "string" ? req.body.status : undefined,
+        actor: actorOf(req),
+      });
+      await audit({
+        req,
+        action: auditAction,
+        resourceType: "content-job",
+        resourceId: key,
+        metadata: { status: result.job?.status, run: result.run || null },
+      });
+      return res.json({ success: true, data: result });
+    } catch (error) {
+      return fail(res, error);
+    }
+  };
+
   const fail = (res, error) => {
     if (
       error instanceof ContentSettingsError ||
@@ -122,6 +151,40 @@ export const createContentAutomationController = ({
           success: true,
           data: await board.list({ date: req.query?.date || undefined }),
         });
+      } catch (error) {
+        return fail(res, error);
+      }
+    },
+
+    jobDetail: async (req, res) => {
+      try {
+        return res.json({
+          success: true,
+          data: await actions.detail(req.params.key),
+        });
+      } catch (error) {
+        return fail(res, error);
+      }
+    },
+
+    retryJob: jobAction("retry", "content_automation.job.retry"),
+    skipJob: jobAction("skip", "content_automation.job.skip"),
+    runJobNow: jobAction("runNow", "content_automation.job.run_now"),
+
+    // "Check now" (watchdog) / "Run blog job now" (dispatcher).
+    runScheduled: async (req, res) => {
+      try {
+        const result = await actions.runScheduled(req.params.name, {
+          actor: actorOf(req),
+        });
+        await audit({
+          req,
+          action: "content_automation.run",
+          resourceType: "content-automation",
+          resourceId: req.params.name,
+          metadata: result,
+        });
+        return res.json({ success: true, data: result });
       } catch (error) {
         return fail(res, error);
       }
