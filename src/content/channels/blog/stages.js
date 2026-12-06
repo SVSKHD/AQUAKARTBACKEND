@@ -460,7 +460,7 @@ const PERMANENT_DRAFT_ERRORS = new Set([
   "INSUFFICIENT_SCOPE",
 ]);
 
-const toStageError = (error, step) =>
+export const toStageError = (error, step) =>
   error instanceof StageError
     ? error
     : new StageError(

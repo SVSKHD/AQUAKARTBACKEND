@@ -212,7 +212,11 @@ export const jobDetail = (job, outputs = {}, assets = {}) => {
   };
 };
 
-const runScheduledJobDefault = async (key, triggeredBy, ScheduledJob) => {
+export const runScheduledJobDefault = async (
+  key,
+  triggeredBy,
+  ScheduledJob = ScheduledJobModel,
+) => {
   const job = await ScheduledJob.findOne({ key }).select("_id").lean();
   if (!job) return { started: false, reason: "not_created" };
   const { runJobNow, JobBusyError } =

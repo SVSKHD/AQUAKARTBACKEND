@@ -20,6 +20,33 @@ tests, or docs:
 
 ## 2026-12-06
 
+### Content automation: Claude banners for existing image-less drafts
+
+- Problem: the older Gemini "AI blog drafts" job saves drafts without
+  images; staff want the content automation to add Claude banners to them.
+- Behaviour: new channel `blog_banner` / job kind `banner` reusing the
+  image and brand steps; Claude writes only the banner text; the draft step
+  attaches the banner to the existing draft and reads it back. Never
+  rewrites, deletes or publishes; only drafts without a title image.
+  `GET /v1/crm/content-automation/banners/candidates` and
+  `POST /v1/crm/content-automation/banners`. The board shows banner jobs
+  separately; spare-post fill and the watchdog's at-risk check apply to slot
+  jobs only; alerts name banner jobs.
+- Files: `src/content/channels/blog/bannerStages.js` (new),
+  `src/content/banners.js` (new), `src/content/channels/index.js`,
+  `src/content/channels/blog/prompts.js`, `src/content/channels/blog/repo.js`,
+  `src/content/channels/blog/stages.js` (export toStageError),
+  `src/content/statuses.js`, `src/content/board.js`,
+  `src/content/dispatcher.js`, `src/content/watchdog.js`,
+  `src/content/alerts.js`, `src/content/jobActions.js`,
+  `src/controllers/crm/contentAutomation.js`,
+  `src/routes/crm/contentAutomation.js`, `src/docs/contentAutomation.js`,
+  `swagger-output.json`, `test/contentBanners.test.js` (new, 6),
+  `docs/CONTENT_AUTOMATION.md`.
+- Validation: `node --test test/contentBanners.test.js` 6/6 (real blog tools
+  in memory; publish/delete booby-trapped); `npm test` 618/619 (invoiceViews
+  failure also on main). Not run against production.
+
 ### Content automation: plan step failed with CastError on reservedBy
 
 - Problem: every slot on 2026-12-06 failed at "picking a topic" with

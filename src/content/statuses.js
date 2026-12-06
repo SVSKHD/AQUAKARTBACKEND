@@ -44,8 +44,9 @@ export const TERMINAL = Object.freeze(
   STATUSES.filter((status) => !RUNNABLE.includes(status)),
 );
 
-export const CHANNELS = Object.freeze(["blog"]);
-export const JOB_KINDS = Object.freeze(["slot", "buffer"]);
+// blog_banner: a Claude banner for an existing image-less draft.
+export const CHANNELS = Object.freeze(["blog", "blog_banner"]);
+export const JOB_KINDS = Object.freeze(["slot", "buffer", "banner"]);
 
 // 3 attempts per step, waiting 60 s, then 120 s, between them.
 export const MAX_ATTEMPTS = 3;
