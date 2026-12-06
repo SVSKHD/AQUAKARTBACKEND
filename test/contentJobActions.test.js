@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   RETRY_WINDOW_MS,
   createJobActions,
+  triggeredByOf,
   jobDetail,
   resumeStatusFor,
 } from "../src/content/jobActions.js";
@@ -72,8 +73,8 @@ const setup = (rows, { enabled = true } = {}) => {
     Asset: emptyModel,
     ScheduledJob: {},
     settingsService: { getContentSettings: async () => ({ enabled }) },
-    runScheduledJob: async (key, actor) => {
-      runs.push({ key, actor });
+    runScheduledJob: async (key, userId) => {
+      runs.push({ key, userId });
       return { started: true };
     },
     clock: () => NOW.getTime(),
@@ -94,6 +95,7 @@ test("retry restarts at the failed step and starts the blog job", async () => {
   const result = await actions.retry("2026-12-06:morning", {
     seenStatus: "failed:image",
     actor: "Ravi",
+    userId: "667919c1c92474df418ff939",
   });
   assert.equal(result.resumedAt, "text_ready");
   assert.equal(result.deadlineMoved, false);
@@ -101,7 +103,10 @@ test("retry restarts at the failed step and starts the blog job", async () => {
   assert.equal(rows[0].attempts, 0);
   assert.equal(rows[0].lastError, null);
   assert.match(rows[0].history.at(-1).note, /retried by Ravi/);
-  assert.deepEqual(runs, [{ key: "content-automation", actor: "Ravi" }]);
+  // The scheduler gets the admin user id, never the name/email.
+  assert.deepEqual(runs, [
+    { key: "content-automation", userId: "667919c1c92474df418ff939" },
+  ]);
 });
 
 test("retry of a missed slot resumes where it stopped and moves the deadline", async () => {
@@ -212,8 +217,12 @@ test("retry and run now need automation on; skip does not", async () => {
 
 test("only the watchdog and the blog job can be run from the CRM", async () => {
   const { actions, runs } = setup([]);
-  await actions.runScheduled("watchdog", { actor: "Ravi" });
-  assert.deepEqual(runs, [{ key: "content-watchdog", actor: "Ravi" }]);
+  await actions.runScheduled("watchdog", {
+    userId: "667919c1c92474df418ff939",
+  });
+  assert.deepEqual(runs, [
+    { key: "content-watchdog", userId: "667919c1c92474df418ff939" },
+  ]);
   await assert.rejects(
     actions.runScheduled("content-daily-summary"),
     (error) => error.code === "UNKNOWN_JOB",
@@ -244,4 +253,15 @@ test("detail shows the article, checks and possible actions", () => {
   assert.equal(detail.article.html, "<p>Hi</p>");
   assert.equal(detail.plan.keyword, "hard water");
   assert.deepEqual(detail.actions, { retry: true, skip: false, runNow: false });
+});
+
+test("only an admin user id is recorded as who started a run", () => {
+  // Production 2026-12-06: an email here made the run record fail after the
+  // blog job was locked, so it stayed "running" for 26 minutes.
+  assert.equal(
+    triggeredByOf("667919c1c92474df418ff939"),
+    "667919c1c92474df418ff939",
+  );
+  assert.equal(triggeredByOf("aquakart@aquakart.co.in"), undefined);
+  assert.equal(triggeredByOf(undefined), undefined);
 });

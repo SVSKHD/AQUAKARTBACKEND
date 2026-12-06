@@ -20,6 +20,26 @@ tests, or docs:
 
 ## 2026-12-06
 
+### Content automation: banner requests said not_found; Retry/Run now locked the blog job
+
+- Problem: (1) `loadBlogForBanner` checked ids with a pattern that had lost
+  its backslash (`[a-fd]{24}`), so every real blog id was rejected and
+  `POST /banners` skipped all drafts as not_found. (2) Retry / Run now /
+  Check now / banners passed the staff name or email as the scheduler's
+  `triggeredBy` (an ObjectId field): `runJobNow` locked the blog job, then
+  creating the run record failed, so the job stayed "running" until its
+  26-minute lock ran out and retried slots waited.
+- Behaviour: ids are checked with `[a-f0-9]{24}`; the controller passes
+  `req.user._id` and `triggeredByOf` drops anything that is not a 24-hex id.
+- Files: `src/content/channels/blog/repo.js`, `src/content/jobActions.js`,
+  `src/content/banners.js`, `src/controllers/crm/contentAutomation.js`,
+  `test/contentBanners.test.js` (+1, real repo),
+  `test/contentJobActions.test.js` (+1).
+- Validation: the repo test fails with the old pattern and passes with the
+  fix; `npm test` 620/621 (invoiceViews failure also on main).
+- Ops (live, user asked): scheduled job `blog-ai-drafts` (Gemini, image-less
+  drafts) paused with `PATCH /v1/crm/jobs/:id { enabled: false }`.
+
 ### Content automation: Claude banners for existing image-less drafts
 
 - Problem: the older Gemini "AI blog drafts" job saves drafts without

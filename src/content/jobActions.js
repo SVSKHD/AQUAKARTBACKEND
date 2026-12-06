@@ -212,9 +212,16 @@ export const jobDetail = (job, outputs = {}, assets = {}) => {
   };
 };
 
+// The scheduler records who started a run as an admin user id
+// (ScheduledJobRun.triggeredBy is an ObjectId). Anything else (a name or an
+// email) is left out: passing one made the run record fail after the job
+// was already locked, leaving the blog job "running" for its whole timeout.
+export const triggeredByOf = (userId) =>
+  userId && /^[a-f0-9]{24}$/i.test(String(userId)) ? userId : undefined;
+
 export const runScheduledJobDefault = async (
   key,
-  triggeredBy,
+  userId,
   ScheduledJob = ScheduledJobModel,
 ) => {
   const job = await ScheduledJob.findOne({ key }).select("_id").lean();
@@ -222,7 +229,7 @@ export const runScheduledJobDefault = async (
   const { runJobNow, JobBusyError } =
     await import("../services/scheduler/index.js");
   try {
-    await runJobNow(job._id, triggeredBy);
+    await runJobNow(job._id, triggeredByOf(userId));
     return { started: true };
   } catch (error) {
     if (error instanceof JobBusyError)
@@ -269,9 +276,9 @@ export const createJobActions = ({
       );
   };
 
-  const kickDispatcher = async (actor) => {
+  const kickDispatcher = async (userId) => {
     try {
-      return await runScheduledJob(CONTENT_SCHEDULER_KEY, actor);
+      return await runScheduledJob(CONTENT_SCHEDULER_KEY, userId);
     } catch (error) {
       return { started: false, reason: String(error?.message || error) };
     }
@@ -304,7 +311,7 @@ export const createJobActions = ({
       return jobDetail(job, byStage, byKind);
     },
 
-    async retry(key, { seenStatus, actor } = {}) {
+    async retry(key, { seenStatus, actor, userId } = {}) {
       await requireEnabled();
       const now = new Date(clock());
       const job = await load(key);
@@ -325,7 +332,7 @@ export const createJobActions = ({
         throw new BoardError("JOB_RUNNING", "The job is running now.", 409);
       const plan = retryUpdate(job, now, actor);
       await apply(job, plan);
-      const run = await kickDispatcher(actor);
+      const run = await kickDispatcher(userId);
       return {
         job: await fresh(job),
         resumedAt: plan.to,
@@ -354,7 +361,7 @@ export const createJobActions = ({
       return { job: await fresh(job) };
     },
 
-    async runNow(key, { seenStatus, actor } = {}) {
+    async runNow(key, { seenStatus, actor, userId } = {}) {
       await requireEnabled();
       const now = new Date(clock());
       const job = await load(key);
@@ -366,17 +373,17 @@ export const createJobActions = ({
           409,
         );
       if (!leased(job, now)) await apply(job, runNowUpdate(job, now, actor));
-      const run = await kickDispatcher(actor);
+      const run = await kickDispatcher(userId);
       return { job: await fresh(job), run };
     },
 
     // "Check now" for the watchdog (and the blog job itself).
-    async runScheduled(name, { actor } = {}) {
+    async runScheduled(name, { userId } = {}) {
       const key = Object.hasOwn(RUNNABLE_SCHEDULED_JOBS, name)
         ? RUNNABLE_SCHEDULED_JOBS[name]
         : null;
       if (!key) throw new BoardError("UNKNOWN_JOB", "Unknown job", 404);
-      return runScheduledJob(key, actor);
+      return runScheduledJob(key, userId);
     },
   };
 };
