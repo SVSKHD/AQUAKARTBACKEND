@@ -10,7 +10,10 @@ import {
   bannerWriteStage,
   blogBannerChannel,
 } from "../src/content/channels/blog/bannerStages.js";
-import { createDraftFacade } from "../src/content/channels/blog/deps.js";
+import {
+  createDraftFacade,
+  createLiveImageFacade,
+} from "../src/content/channels/blog/deps.js";
 import { CONTENT_CHANNELS } from "../src/content/channels/index.js";
 import { createBannerRequests } from "../src/content/banners.js";
 import { createBlogRepo } from "../src/content/channels/blog/repo.js";
@@ -59,7 +62,11 @@ const setupTools = () => {
       return target[prop];
     },
   });
-  return { store, drafts: createDraftFacade(guarded) };
+  return {
+    store,
+    drafts: createDraftFacade(guarded),
+    liveImages: createLiveImageFacade(guarded),
+  };
 };
 
 const bannerRepo = (store) => ({
@@ -280,7 +287,7 @@ test("banner requests queue one job per image-less draft and skip the rest", asy
   );
   assert.deepEqual(
     result.skipped.map((s) => s.reason),
-    ["not_a_draft", "has_image", "not_found"],
+    ["is_published", "has_image", "not_found"],
   );
   const job = store.jobs[0];
   assert.equal(job.kind, "banner");
@@ -331,4 +338,138 @@ test("the real repo finds a draft by its id (ids contain digits)", async () => {
   assert.deepEqual(asked, ["6b14c8b142d8aabb3e5ed818"]);
   assert.equal(await repo.loadBlogForBanner("not-an-id"), null);
   assert.equal(asked.length, 1);
+});
+
+test("a live blog gets a banner only when staff chose it, and stays live and unchanged", async () => {
+  const { store, drafts, liveImages } = setupTools();
+  const blog = await imagelessDraft(store, drafts);
+  blog.status = "published";
+  const before = { title: blog.title, description: blog.description };
+  const outputs = {
+    write: {
+      blog: { title: blog.title, titleImageAlt: "A purifier" },
+      banner: BANNER,
+    },
+    brand: {
+      url: "https://res.cloudinary.com/demo/live.webp",
+      sha256: "d".repeat(64),
+      width: 1920,
+      height: 1080,
+      layout: { logoZone: {} },
+    },
+  };
+  const deps = {
+    drafts,
+    liveImages,
+    repo: bannerRepo(store),
+    download: async () => bannerWebp(),
+  };
+
+  // Not chosen from the Published list: refused, nothing changes.
+  await assert.rejects(
+    bannerDraftStage({
+      job: { key: "k1", blog: blog._id, attempts: 0 },
+      outputs,
+      deps,
+    }),
+    (e) => e.code === "NOT_A_DRAFT" && e.retryable === false,
+  );
+  assert.equal(blog.titleImages.length, 0);
+
+  // Chosen: attached through the live-image client; still published.
+  const result = await bannerDraftStage({
+    job: { key: "k2", blog: blog._id, attempts: 0, liveBlog: true },
+    outputs,
+    deps,
+  });
+  assert.equal(result.output.status, "published");
+  assert.equal(blog.status, "published");
+  assert.equal(blog.titleImages.length, 1);
+  assert.deepEqual(
+    { title: blog.title, description: blog.description },
+    before,
+  );
+});
+
+test("the live-image client can only upload, attach and read", () => {
+  const { liveImages } = setupTools();
+  assert.deepEqual(Object.keys(liveImages).sort(), [
+    "attachBanner",
+    "getDraft",
+    "uploadBanner",
+  ]);
+  assert.ok(Object.isFrozen(liveImages));
+});
+
+test("published blogs are queued only with allowPublished; a missing status counts as published", async () => {
+  const id = (n) => String(n).repeat(24);
+  const blogs = {
+    [id(1)]: {
+      _id: id(1),
+      title: "Live",
+      status: "published",
+      titleImages: [],
+    },
+    [id(2)]: { _id: id(2), title: "Old live", titleImages: [] },
+    [id(3)]: { _id: id(3), title: "Draft", status: "draft", titleImages: [] },
+  };
+  const store = createMemoryStore();
+  const requests = createBannerRequests({
+    Job: { find: () => ({ select: () => ({ lean: async () => [] }) }) },
+    repo: { loadBlogForBanner: async (blogId) => blogs[blogId] || null },
+    store,
+    settingsService: {
+      getContentSettings: async () => ({
+        enabled: true,
+        timezone: "Asia/Kolkata",
+      }),
+    },
+    runScheduledJob: async () => ({ started: true }),
+    clock: () => NOW,
+  });
+  const plain = await requests.request([id(1), id(2), id(3)]);
+  assert.deepEqual(
+    plain.queued.map((q) => q.blogId),
+    [id(3)],
+  );
+  assert.deepEqual(
+    plain.skipped.map((s) => s.reason),
+    ["is_published", "is_published"],
+  );
+  assert.equal(store.jobs[0].liveBlog, false);
+
+  const live = await requests.request([id(1), id(2)], { allowPublished: true });
+  assert.deepEqual(
+    live.queued.map((q) => [q.blogId, q.live]),
+    [
+      [id(1), true],
+      [id(2), true],
+    ],
+  );
+  assert.ok(store.jobs.filter((j) => j.liveBlog).length === 2);
+});
+
+test("the repo lists published blogs including ones without a status", async () => {
+  const seen = [];
+  const Blog = {
+    find: (filter) => {
+      seen.push(filter);
+      return {
+        select: () => ({
+          sort: () => ({
+            skip: () => ({ limit: () => ({ lean: async () => [] }) }),
+          }),
+        }),
+      };
+    },
+    countDocuments: async () => 0,
+  };
+  const repo = createBlogRepo({ Blog });
+  await repo.listImagelessBlogs({ status: "published" });
+  // null also matches blogs saved before the status field existed.
+  assert.deepEqual(seen[0].$and[1], {
+    status: { $in: ["published", null] },
+  });
+  await repo.listImagelessDrafts();
+  assert.deepEqual(seen[1].$and[1], { status: "draft" });
 });

@@ -287,6 +287,22 @@ slot board). Banner jobs get a 24 h deadline and run after the day's slots
 under `banners.jobs`; they are never filled by spare posts and the watchdog's
 "at risk" check ignores them. Alerts say "Banner added to draft".
 
+### Published blogs
+
+Staff can also pick **published** blogs without a title image (CRM drawer,
+"Published" list, after ticking that they understand the blogs are live).
+`GET /banners/candidates?status=published` lists them (old blogs without a
+status count as published); `POST /banners` queues them only with
+`allowPublished: true` (otherwise skipped as `is_published`) and sets
+`liveBlog: true` on the job. Without that flag every banner step refuses a
+live blog (`NOT_A_DRAFT`, no retry). The attach step for a live blog uses
+`deps.liveImages` (`createLiveImageFacade`): the blog tools only let a
+client change a live blog's image with `blogs:publish`, so it carries that
+scope but exposes only upload, attach and read (no create, publish,
+unpublish, edit or delete). The read-back requires the status unchanged;
+only the title image and alt text change. Nothing triggers a site
+revalidation; the storefront shows the banner on its next refresh.
+
 ## Tests
 
 `test/contentTimeout.test.js`, `test/contentSettings.test.js`,

@@ -61,6 +61,10 @@ const ContentJobSchema = new mongoose.Schema(
     // on the slot job; both hold job keys.
     fillsSlot: { type: String, default: null },
     filledBy: { type: String, default: null },
+    // Banner jobs only: staff explicitly allowed a banner for a PUBLISHED
+    // blog (CRM "Published" list). Without it a banner job only touches
+    // drafts.
+    liveBlog: { type: Boolean, default: false },
     history: { type: [HistorySchema], default: [] },
   },
   { timestamps: true },

@@ -64,6 +64,38 @@ const lazyDrafts = () => {
   };
 };
 
+// Banner jobs for PUBLISHED blogs (staff opted in per blog in the CRM).
+// The blog tools only let a client change a live blog's image with
+// blogs:publish, so this facade carries that scope, but it exposes just
+// three operations: upload an image, attach it as the title image, read the
+// blog back. It cannot create, publish, unpublish, edit or delete a blog.
+export const createLiveImageFacade = (blogTools) => {
+  const full = createDraftFacade(blogTools, {
+    scopes: ["blogs:write", "media:upload", "blogs:publish"],
+  });
+  return Object.freeze({
+    uploadBanner: full.uploadBanner,
+    attachBanner: full.attachBanner,
+    getDraft: full.getDraft,
+  });
+};
+
+const lazyLiveImages = () => {
+  let facade;
+  const get = async () => {
+    if (!facade) {
+      const { mcpServices } = await import("../../../routes/mcp.js");
+      facade = createLiveImageFacade(mcpServices.blogTools);
+    }
+    return facade;
+  };
+  return {
+    uploadBanner: async (args) => (await get()).uploadBanner(args),
+    attachBanner: async (args) => (await get()).attachBanner(args),
+    getDraft: async (blogId) => (await get()).getDraft(blogId),
+  };
+};
+
 const toBuffer = (value) =>
   Buffer.isBuffer(value) ? value : value?.buffer || value;
 
@@ -114,5 +146,6 @@ export const createBlogDeps = ({ getSecret, clock = Date.now }) => {
     },
     checkFonts,
     drafts: lazyDrafts(),
+    liveImages: lazyLiveImages(),
   };
 };

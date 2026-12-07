@@ -434,11 +434,18 @@ export const applyContentAutomationDocs = (doc) => {
   doc.paths[`${BASE}/banners/candidates`] = {
     get: {
       tags: [TAG],
-      summary: "Drafts without a title image (for Claude banners)",
+      summary: "Blogs without a title image (for Claude banners)",
       description:
-        "Permission settings.read. Newest first. bannerJob is set when a banner job for the draft is still running.",
+        "Permission settings.read. status=draft (default) or published (includes old blogs with no status). Newest first. bannerJob is set when a banner job for the blog is still running.",
       parameters: [
         auth,
+        {
+          name: "status",
+          in: "query",
+          type: "string",
+          enum: ["draft", "published"],
+          required: false,
+        },
         { name: "page", in: "query", type: "integer", required: false },
         {
           name: "limit",
@@ -454,6 +461,7 @@ export const applyContentAutomationDocs = (doc) => {
           schema: ok({
             type: "object",
             properties: {
+              status: { type: "string", enum: ["draft", "published"] },
               page: { type: "integer" },
               limit: { type: "integer" },
               total: { type: "integer" },
@@ -465,6 +473,7 @@ export const applyContentAutomationDocs = (doc) => {
                     blogId: { type: "string" },
                     title: { type: "string" },
                     slug: { type: "string" },
+                    status: { type: "string" },
                     createdAt: { type: "string" },
                     bannerJob: { type: "object" },
                   },
@@ -480,9 +489,9 @@ export const applyContentAutomationDocs = (doc) => {
   doc.paths[`${BASE}/banners`] = {
     post: {
       tags: [TAG],
-      summary: "Queue a Claude banner for each chosen image-less draft",
+      summary: "Queue a Claude banner for each chosen image-less blog",
       description:
-        "Permission settings.manage. One banner job per draft (Claude banner text and illustration, branded banner with the real logo, attached to the draft). Drafts that are live, already have an image, are already queued or had a job today are skipped with a reason. Never rewrites, deletes or publishes a blog. Starts the blog job.",
+        "Permission settings.manage. One banner job per blog (Claude banner text and illustration, branded banner with the real logo, attached as the title image). Published blogs are only queued with allowPublished: true (otherwise skipped as is_published); their status and article are never changed. Blogs that already have an image, are already queued or had a job today are skipped with a reason. Never rewrites, deletes, publishes or unpublishes a blog. Starts the blog job.",
       parameters: [
         auth,
         {
@@ -497,6 +506,11 @@ export const applyContentAutomationDocs = (doc) => {
                 type: "array",
                 maxItems: 50,
                 items: { type: "string" },
+              },
+              allowPublished: {
+                type: "boolean",
+                description:
+                  "true to include published blogs (CRM Published list, after confirming they are live)",
               },
             },
           },
@@ -520,6 +534,7 @@ export const applyContentAutomationDocs = (doc) => {
                       enum: [
                         "not_found",
                         "not_a_draft",
+                        "is_published",
                         "has_image",
                         "already_queued",
                         "done_today",

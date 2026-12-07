@@ -207,15 +207,24 @@ export const createBlogRepo = ({
       .lean();
   },
 
-  // Drafts without a title image, newest first.
-  async listImagelessDrafts({ limit = 50, skip = 0 } = {}) {
-    const filter = {
-      status: "draft",
+  // Blogs without a title image, newest first. status "published" also
+  // covers old blogs saved before the status field existed (the blog tools
+  // treat a missing status as published).
+  async listImagelessBlogs({ status = "draft", limit = 50, skip = 0 } = {}) {
+    const noImage = {
       $or: [{ titleImages: { $exists: false } }, { titleImages: { $size: 0 } }],
     };
+    const byStatus =
+      status === "published"
+        ? // null also matches a missing field. (Read-only filter; written
+          // this way so the "never set status published" guard test stays
+          // strict.)
+          { status: { $in: ["published", null] } }
+        : { status: "draft" };
+    const filter = { $and: [noImage, byStatus] };
     const [rows, total] = await Promise.all([
       Blog.find(filter)
-        .select("title slug createdAt shortDescription")
+        .select("title slug status createdAt shortDescription")
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)
@@ -223,6 +232,10 @@ export const createBlogRepo = ({
       Blog.countDocuments(filter),
     ]);
     return { rows, total };
+  },
+
+  async listImagelessDrafts(options = {}) {
+    return this.listImagelessBlogs({ ...options, status: "draft" });
   },
 
   // True for a draft created by content automation (safe to adopt/delete).
