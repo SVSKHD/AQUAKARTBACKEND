@@ -71,6 +71,7 @@ export const squarePlanStage = async ({ job, deps }) => {
       },
       illustrationUrl: image.url,
       illustrationProvider: image.provider || null,
+      illustrationModel: image.model || null,
       scheduledFor: source.job.draftBy
         ? new Date(source.job.draftBy).toISOString()
         : null,
@@ -220,6 +221,13 @@ export const squareDraftStage = async ({ job, outputs, deps }) => {
       altText: write.altText,
       notes: `Automated Instagram post for ${plan.sourceJob}${plan.blogId ? ` (blog ${plan.blogId})` : ""}. Review the caption, then approve and publish.`,
       scheduledFor: plan.scheduledFor || undefined,
+      origin: {
+        imageProvider: plan.illustrationProvider || undefined,
+        imageModel: plan.illustrationModel || undefined,
+        captionModel: write.model || undefined,
+        contentJob: plan.sourceJob,
+        blogId: plan.blogId ? String(plan.blogId) : undefined,
+      },
       idempotencyKey: `content:${job.key}:social:${brand.sha256.slice(0, 24)}`,
     }));
   } catch (error) {

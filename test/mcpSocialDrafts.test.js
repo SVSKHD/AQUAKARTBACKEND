@@ -10,6 +10,7 @@ import { createAquakartMcpServer } from "../src/services/mcp/server.js";
 import { GraphError } from "../src/services/mcp/instagramGraph.js";
 import { MCP_SCOPES, SCOPE_PERMISSIONS } from "../src/services/mcp/config.js";
 import { createSocialPostController } from "../src/controllers/crm/socialPosts.js";
+import { createSocialOriginResolver } from "../src/content/socialOrigin.js";
 import { PERMISSIONS } from "../src/constants/permissions.js";
 import {
   createClock,
@@ -216,6 +217,8 @@ test("8:30 automation: a draft is built from the Drive image, caption file and m
     captionFileId: "captionFile00001",
     metadataFileId: "metadataFile0001",
   });
+  assert.equal(post.origin.kind, "google_drive");
+  assert.equal(post.origin.client, "Test client");
   assert.equal(store.media.length, 1);
   assert.equal(store.media[0].source, "google-drive");
   assert.equal(store.media[0].sourceRef.fileId, "posterFile000001");
@@ -741,6 +744,133 @@ test("scope and permission wiring: MCP social scopes map to social.* permissions
   assert.equal(SCOPE_PERMISSIONS["social:write"], "social.manage");
   for (const permission of ["social.read", "social.manage", "social.review"])
     assert.ok(PERMISSIONS.includes(permission), permission);
+});
+
+test("origin: connector uploads, automation squares (stored details) and the lookup for older squares", async () => {
+  const { social, seedMedia, store } = setup();
+  const media = await seedMedia();
+
+  // Through the connector: the client is named, no image provider. An
+  // "origin" argument from an MCP client is ignored.
+  const { post: uploaded } = await social.createSocialDraft(
+    { ...draftArgs(String(media._id)), origin: { imageProvider: "gemini" } },
+    SOCIAL,
+  );
+  assert.deepEqual(uploaded.origin, {
+    kind: "connector",
+    client: "Test client",
+    imageProvider: null,
+    imageModel: null,
+    captionModel: null,
+    contentJob: null,
+    blogId: null,
+  });
+
+  // Blog Automation: the facade passes the origin in the context.
+  const automation = {
+    ...ctxFor(["social:write", "media:upload"], {
+      clientId: "content-automation",
+      clientName: "Content automation",
+      adminUserId: null,
+    }),
+    origin: {
+      imageProvider: "svg",
+      imageModel: "claude-haiku-5-5",
+      captionModel: "claude-haiku-5-5",
+      contentJob: "2026-12-07:morning",
+      blogId: "blog1",
+      secret: "never stored",
+    },
+  };
+  const { post: square } = await social.createSocialDraft(
+    draftArgs(String(media._id), { caption: `${CAPTION} Again.` }),
+    automation,
+  );
+  assert.deepEqual(square.origin, {
+    kind: "automation",
+    client: "Content automation",
+    imageProvider: "svg",
+    imageModel: "claude-haiku-5-5",
+    captionModel: "claude-haiku-5-5",
+    contentJob: "2026-12-07:morning",
+    blogId: "blog1",
+  });
+  const stored = store.socialPosts.find((p) => String(p._id) === square.postId);
+  assert.equal(stored.origin.secret, undefined);
+
+  // An older square without stored details: the CRM list reads them from
+  // the content job outputs (read-only).
+  const older = {
+    postId: "p-old",
+    origin: { ...uploaded.origin, kind: "automation" },
+  };
+  const rows = [
+    { job: "ig1", stage: "draft", data: { postId: "p-old" } },
+    {
+      job: "ig1",
+      stage: "plan",
+      data: {
+        sourceJob: "2026-12-06:evening",
+        illustrationProvider: "cloudflare",
+        blogId: "b9",
+      },
+    },
+    { job: "ig1", stage: "write", data: { model: "claude-haiku-5-5" } },
+    {
+      job: "slot1",
+      stage: "image",
+      data: { model: "@cf/black-forest-labs/flux-1-schnell" },
+    },
+  ];
+  const matches = (row, filter) =>
+    Object.entries(filter).every(([key, cond]) => {
+      const value = key === "data.postId" ? row.data?.postId : row[key];
+      return cond?.$in ? cond.$in.includes(value) : value === cond;
+    });
+  const lean = (value) => ({ lean: async () => value });
+  const resolver = createSocialOriginResolver({
+    Output: { find: (filter) => lean(rows.filter((r) => matches(r, filter))) },
+    Job: {
+      find: (filter) =>
+        lean(
+          filter.key.$in.includes("2026-12-06:evening")
+            ? [{ _id: "slot1", key: "2026-12-06:evening" }]
+            : [],
+        ),
+    },
+  });
+  const controller = createSocialPostController({
+    socialTools: { getSocialDraft: async () => ({ post: older }) },
+    resolveOrigins: resolver,
+  });
+  let body;
+  await controller.get(
+    { params: { id: "p-old" } },
+    { json: (payload) => (body = payload), status: () => ({}) },
+  );
+  assert.deepEqual(body.post.origin, {
+    kind: "automation",
+    client: "Test client",
+    imageProvider: "cloudflare",
+    imageModel: "@cf/black-forest-labs/flux-1-schnell",
+    captionModel: "claude-haiku-5-5",
+    contentJob: "2026-12-06:evening",
+    blogId: "b9",
+  });
+
+  // A failing lookup never fails the request.
+  const broken = createSocialOriginResolver({
+    Output: {
+      find: () => ({
+        lean: async () => {
+          throw new Error("db down");
+        },
+      }),
+    },
+    log: { warn: () => {} },
+  });
+  const views = [{ postId: "x", origin: { kind: "automation" } }];
+  assert.equal(await broken(views), views);
 });
 
 test("CRM controller maps results and errors to HTTP responses", async () => {

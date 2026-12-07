@@ -20,6 +20,31 @@ tests, or docs:
 
 ## 2026-12-07
 
+### Social posts: show where each post's image came from
+
+- Problem: the CRM Social Posts cards didn't say whether a post was made by
+  Blog Automation (and which provider drew the image) or uploaded through the
+  connector (e.g. from ChatGPT).
+- Behaviour: every social post view (CRM routes and MCP tools) now has
+  `origin { kind, client, imageProvider, imageModel, captionModel,
+contentJob, blogId }`. Blog Automation's square stage passes the provider
+  (`svg` = Claude, `cloudflare`, `gemini`), models, slot job and blog id
+  through the social facade's context (MCP clients can't set it; the MCP
+  input schema is strict). New `AquaSocialPost.origin` field. For squares
+  made earlier, the CRM list/get fill the details from the content job
+  outputs (read-only, `src/content/socialOrigin.js`); a failed lookup never
+  fails the request.
+- Files: src/models/socialPost.js, src/services/mcp/socialTools.js
+  (`originView`, `AUTOMATION_CLIENT_ID`), src/services/mcp/socialSchemas.js,
+  src/content/channels/blog/deps.js, src/content/channels/instagram/stages.js,
+  src/content/socialOrigin.js (new), src/controllers/crm/socialPosts.js,
+  src/routes/crm/socialPosts.js, test/mcpSocialDrafts.test.js,
+  test/contentInstagram.test.js, docs/SOCIAL_DRAFTS.md
+- Validation: `node --test test/mcp*.test.js test/content*.test.js
+test/social*.test.js` → 264/264 pass. Not deployed or live-checked.
+- Limitation: nothing is written back to older posts; the lookup runs on
+  each CRM read of an automated post without stored details.
+
 ### Meta OAuth: show Meta's reason when a token can't be checked
 
 - Problem: Test connection reported only "token_invalid: Meta could not

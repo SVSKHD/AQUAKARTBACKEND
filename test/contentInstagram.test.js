@@ -252,8 +252,14 @@ test("draft stores the square and creates an Instagram DRAFT only", async () => 
       blogId: "blog1",
       title: "RO Service Charges Hyderabad",
       scheduledFor: "2026-12-05T06:30:00.000Z",
+      illustrationProvider: "svg",
+      illustrationModel: "claude-haiku-5-5",
     },
-    write: { caption: CAPTION, altText: "A square banner" },
+    write: {
+      caption: CAPTION,
+      altText: "A square banner",
+      model: "claude-haiku-5-5",
+    },
     brand: {
       url: "https://res.cloudinary.com/demo/sq.jpg",
       sha256: "e".repeat(64),
@@ -270,6 +276,13 @@ test("draft stores the square and creates an Instagram DRAFT only", async () => 
   assert.equal(created[0].mediaId, "m1");
   assert.equal(created[0].caption, CAPTION);
   assert.equal(created[0].scheduledFor, "2026-12-05T06:30:00.000Z");
+  assert.deepEqual(created[0].origin, {
+    imageProvider: "svg",
+    imageModel: "claude-haiku-5-5",
+    captionModel: "claude-haiku-5-5",
+    contentJob: "2026-12-05:afternoon",
+    blogId: "blog1",
+  });
 
   deps.social.createDraft = async () => ({
     post: { postId: "p1", status: "published" },
@@ -286,7 +299,7 @@ test("the social client can only create and read drafts", async () => {
     {},
     {
       get: (_t, name) => async (args, ctx) => {
-        calls.push({ name, ctx });
+        calls.push({ name, args, ctx });
         return { post: { postId: "p", status: "draft" } };
       },
     },
@@ -298,4 +311,13 @@ test("the social client can only create and read drafts", async () => {
   assert.equal(calls[0].name, "createSocialDraft");
   assert.equal(calls[0].ctx.auth.clientId, "content-automation");
   assert.ok(!calls[0].ctx.auth.scopes.some((s) => /publish|review/.test(s)));
+  assert.equal(calls[0].ctx.origin, undefined);
+
+  // The origin goes in the context, not the MCP arguments.
+  await facade.createDraft({
+    idempotencyKey: "k2",
+    origin: { imageProvider: "gemini" },
+  });
+  assert.deepEqual(calls[1].ctx.origin, { imageProvider: "gemini" });
+  assert.equal(calls[1].args.origin, undefined);
 });

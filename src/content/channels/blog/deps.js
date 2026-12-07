@@ -110,8 +110,13 @@ export const createSocialDraftFacade = (socialTools) => {
     correlationId,
   });
   return Object.freeze({
-    createDraft: (args) =>
-      socialTools.createSocialDraft(args, ctx(args.idempotencyKey)),
+    // origin (image provider, models, slot job) travels in the context, so
+    // MCP clients, which only send args, can never set it.
+    createDraft: ({ origin, ...args }) =>
+      socialTools.createSocialDraft(args, {
+        ...ctx(args.idempotencyKey),
+        ...(origin ? { origin } : {}),
+      }),
     getDraft: (postId) => socialTools.getSocialDraft({ postId }),
   });
 };

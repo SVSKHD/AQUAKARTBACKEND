@@ -113,6 +113,15 @@ export const socialPostShape = z.object({
     captionFileId: z.string().nullable(),
     metadataFileId: z.string().nullable(),
   }),
+  origin: z.object({
+    kind: z.enum(["automation", "google_drive", "connector", "crm"]),
+    client: z.string().nullable(),
+    imageProvider: z.string().nullable(),
+    imageModel: z.string().nullable(),
+    captionModel: z.string().nullable(),
+    contentJob: z.string().nullable(),
+    blogId: z.string().nullable(),
+  }),
   review: z
     .object({
       decision: z.enum(["approved", "rejected"]),

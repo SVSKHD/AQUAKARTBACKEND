@@ -62,10 +62,24 @@ const sendError = (res, caught, log) => {
   });
 };
 
-export const createSocialPostController = ({ socialTools, log = console }) => {
+export const createSocialPostController = ({
+  socialTools,
+  // Fills origin details (image provider, models) for older automated
+  // posts; read-only and never fails the request.
+  resolveOrigins = async (views) => views,
+  log = console,
+}) => {
+  const withOrigins = async (result) => {
+    const views = [
+      ...(Array.isArray(result?.posts) ? result.posts : []),
+      ...(result?.post ? [result.post] : []),
+    ];
+    if (views.length) await resolveOrigins(views);
+    return result;
+  };
   const handle = (fn) => async (req, res) => {
     try {
-      return res.json({ success: true, ...(await fn(req)) });
+      return res.json({ success: true, ...(await withOrigins(await fn(req))) });
     } catch (caught) {
       return sendError(res, caught, log);
     }
