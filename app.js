@@ -26,6 +26,7 @@ import Subscritions from "./src/routes/subscribe.js";
 import Coupons from "./src/routes/coupon.js";
 import SoftenerHydRoutes from "./src/routes/SoftenersHyd.js";
 import metaWhatsAppWebhookRoutes from "./src/routes/whatsappMetaWebhook.js";
+import socialMetaWebhookRoutes from "./src/routes/socialMetaWebhook.js";
 import invoiceRoutes from "./src/routes/crm/invoice.js";
 import publicInvoiceRoutes from "./src/routes/publicInvoice.js";
 import paymentLinkRoutes from "./src/routes/crm/paymentLink.js";
@@ -102,13 +103,20 @@ app.use(
   express.json({
     limit: "50mb",
     verify: (req, _res, buffer) => {
-      if (req.originalUrl?.startsWith("/v1/whatsapp/webhook/meta")) {
+      if (
+        req.originalUrl?.startsWith("/v1/whatsapp/webhook/meta") ||
+        req.originalUrl?.startsWith("/v1/social/meta/webhook")
+      ) {
         req.rawBody = Buffer.from(buffer);
       }
     },
   }),
 );
 app.use(express.urlencoded({ extended: true, limit: "50mb" }));
+
+// Meta (Instagram) webhook: unauthenticated, signature-checked, and mounted
+// before the request logger because the verify token is in the query string.
+app.use("/v1/social/meta/webhook", socialMetaWebhookRoutes);
 
 const corsOptions = {
   origin: [
