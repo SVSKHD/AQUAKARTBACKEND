@@ -20,6 +20,35 @@ tests, or docs:
 
 ## 2026-12-07
 
+### Content automation: Instagram square drafts after each blog slot
+
+- Problem: the user wants the same banner as a 1000x1000 Instagram post at
+  the blog times, with a Claude caption, approved in the CRM before posting.
+- Behaviour: when a slot (or its spare) is drafted the dispatcher queues an
+  `instagram_square` job (`<date>:ig-<slot>`) if
+  `settings.instagram.squareDrafts` is on (default on). It reuses the
+  slot's illustration and banner text, Claude writes the caption and alt
+  text (checked against Instagram's caption rules), `renderSquareBanner`
+  makes a 1000x1000 JPEG with the real logo, and the last step creates an
+  Instagram post DRAFT through the existing social tools (create/read-only
+  facade). Staff approve and publish in CRM → Social Posts. The guard test
+  now also forbids publishSocialPost / reviewSocialPost / publishInstagram /
+  media_publish anywhere in `src/content`.
+- Files: `src/content/channels/instagram/{prompts,stages}.js` (new),
+  `src/content/lib/banner.js` (`SQUARE`, `computeSquareLayout`,
+  `renderSquareBanner`; the 1920x1080 renderer unchanged),
+  `src/content/channels/index.js`, `src/content/channels/blog/deps.js`
+  (`createSocialDraftFacade`, `sourceJobs`), `src/content/dispatcher.js`
+  (`queueInstagram`), `src/content/statuses.js`, `src/content/settings.js`
+  (`instagram.squareDrafts`), `src/models/content/contentJob.js`
+  (`sourceJob`), `src/content/board.js` (`social.jobs`, `socialPostId`),
+  `src/content/alerts.js`, `swagger-output.json`,
+  `test/contentInstagram.test.js` (new, 10), `test/contentQueue.test.js`
+  (guard), `docs/CONTENT_AUTOMATION.md`.
+- Validation: `node --test test/contentInstagram.test.js` 10/10 (a real
+  square render checked as 1000x1000 JPEG); `npm test` 634/635
+  (invoiceViews failure also on main). Not deployed; no Instagram post made.
+
 ### Content automation: Claude banners for published blogs too (staff opt-in)
 
 - Problem: 6 published blogs (written by staff) have no title image; banners

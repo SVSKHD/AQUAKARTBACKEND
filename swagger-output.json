@@ -16632,6 +16632,9 @@
                         },
                         "links": {
                           "crmDraftUrl": ""
+                        },
+                        "instagram": {
+                          "squareDrafts": true
                         }
                       }
                     },
@@ -16884,6 +16887,9 @@
                         },
                         "links": {
                           "crmDraftUrl": ""
+                        },
+                        "instagram": {
+                          "squareDrafts": true
                         }
                       }
                     },
@@ -19072,6 +19078,9 @@
                         },
                         "links": {
                           "crmDraftUrl": ""
+                        },
+                        "instagram": {
+                          "squareDrafts": true
                         }
                       }
                     },
@@ -19430,6 +19439,9 @@
                         },
                         "links": {
                           "crmDraftUrl": ""
+                        },
+                        "instagram": {
+                          "squareDrafts": true
                         }
                       }
                     },

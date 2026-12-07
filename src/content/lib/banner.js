@@ -315,6 +315,211 @@ export const renderBanner = async ({
   };
 };
 
+// ---------------------------------------------------------------------------
+// Square 1000x1000 version of the same banner for Instagram: same colours,
+// fonts, illustration and real logo file (never redrawn), stacked
+// vertically: logo top-left in its reserved zone, text below it, the
+// illustration under the text. The 1920x1080 blog banner above is untouched.
+
+export const SQUARE = Object.freeze({ width: 1000, height: 1000, margin: 64 });
+
+export const computeSquareLayout = ({
+  logoWidth,
+  logoHeight,
+  clearSpaceRatio,
+}) => {
+  const { width: W, height: H, margin: M } = SQUARE;
+  const clear = Math.ceil(logoHeight * clearSpaceRatio);
+  const offset = Math.max(M, clear);
+  const logo = rect(offset, offset, logoWidth, logoHeight);
+  const logoZone = rect(
+    logo.x - clear,
+    logo.y - clear,
+    logoWidth + 2 * clear,
+    logoHeight + 2 * clear,
+  );
+  const textTop = logoZone.y + logoZone.height + 16;
+  const text = rect(M, textTop, W - 2 * M, 330);
+  const artTop = text.y + text.height + 24;
+  const art = rect(M, artTop, W - 2 * M, H - M - artTop);
+  const canvas = rect(0, 0, W, H);
+
+  const problems = [];
+  if (!inside(logoZone, canvas)) problems.push("logo zone leaves the canvas");
+  if (intersects(logoZone, text)) problems.push("text enters the logo zone");
+  if (intersects(logoZone, art))
+    problems.push("illustration enters the logo zone");
+  if (intersects(text, art)) problems.push("text overlaps the illustration");
+  if (art.height < 320) problems.push("not enough room for the illustration");
+  if (problems.length)
+    throw new BannerError(
+      "LAYOUT_INVALID",
+      `Square layout invalid: ${problems.join("; ")}`,
+    );
+  return { canvas, logo, logoZone, text, art, clear };
+};
+
+const squareBackgroundSvg = ({ art }) => {
+  const { width: W, height: H } = SQUARE;
+  const cx = art.x + art.width / 2;
+  const cy = art.y + art.height / 2;
+  return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="${COLORS.backgroundTop}"/>
+      <stop offset="1" stop-color="${COLORS.backgroundBottom}"/>
+    </linearGradient>
+  </defs>
+  <rect width="${W}" height="${H}" fill="url(#bg)"/>
+  <circle cx="${cx + 220}" cy="${cy - 40}" r="${art.height * 0.6}" fill="${COLORS.accent}" fill-opacity="0.08"/>
+  <circle cx="${cx - 260}" cy="${cy + 120}" r="${art.height * 0.3}" fill="${COLORS.accent}" fill-opacity="0.06"/>
+</svg>`);
+};
+
+export const renderSquareBanner = async ({
+  illustration,
+  logo: logoBuffer,
+  eyebrow,
+  headline,
+  subline,
+  widthPercent,
+  clearSpaceRatio,
+}) => {
+  const logoWidth = Math.round((SQUARE.width * widthPercent) / 100);
+  const { data: logoData, info: logoInfo } = await sharp(logoBuffer)
+    .resize({ width: logoWidth, fit: "inside", withoutEnlargement: false })
+    .png()
+    .toBuffer({ resolveWithObject: true });
+  const layout = computeSquareLayout({
+    logoWidth: logoInfo.width,
+    logoHeight: logoInfo.height,
+    clearSpaceRatio,
+  });
+  const { text } = layout;
+
+  const eyebrowImg = eyebrow
+    ? await fitText({
+        text: eyebrow.toUpperCase(),
+        font: FONTS.eyebrow,
+        color: COLORS.eyebrow,
+        width: text.width,
+        maxHeight: 40,
+        start: 26,
+        min: 18,
+        step: 2,
+      })
+    : null;
+  const subImg = subline
+    ? await fitText({
+        text: subline,
+        font: FONTS.subline,
+        color: COLORS.subline,
+        width: text.width,
+        maxHeight: 90,
+        start: 30,
+        min: 22,
+        step: 2,
+      })
+    : null;
+  const reserved =
+    (eyebrowImg ? eyebrowImg.height + 18 : 0) +
+    (subImg ? subImg.height + 26 : 0) +
+    7 +
+    26 +
+    18;
+  const headImg = await fitText({
+    text: headline,
+    font: FONTS.headline,
+    color: COLORS.headline,
+    width: text.width,
+    maxHeight: Math.max(90, text.height - reserved),
+    start: 66,
+    min: 40,
+    step: 4,
+  });
+
+  let y = text.y;
+  const layers = [];
+  const placed = [];
+  const place = (image) => {
+    const box = rect(text.x, y, image.width, image.height);
+    if (intersects(box, layout.logoZone) || !inside(box, text))
+      throw new BannerError(
+        "TEXT_OVERFLOW",
+        "Text does not fit the square banner",
+      );
+    layers.push({ input: image.data, left: text.x, top: y });
+    placed.push(box);
+    y += image.height;
+  };
+  if (eyebrowImg) {
+    place(eyebrowImg);
+    y += 18;
+  }
+  place(headImg);
+  y += 26;
+  layers.push({
+    input: Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="7"><rect width="100" height="7" rx="3.5" fill="${COLORS.accent}"/></svg>`,
+    ),
+    left: text.x,
+    top: y,
+  });
+  y += 7 + 18;
+  if (subImg) place(subImg);
+
+  const art = await prepareArt(illustration, layout.art);
+  const artBox = rect(art.left, art.top, art.size, art.size);
+  if (intersects(artBox, layout.logoZone) || intersects(artBox, text))
+    throw new BannerError(
+      "LAYOUT_INVALID",
+      "Illustration would enter the text or logo zone",
+    );
+
+  const flat = await sharp(squareBackgroundSvg(layout))
+    .composite([
+      { input: art.data, left: art.left, top: art.top },
+      ...layers,
+      { input: logoData, left: layout.logo.x, top: layout.logo.y },
+    ])
+    .png()
+    .toBuffer();
+  // JPEG: what Instagram's API takes for feed images.
+  let quality = 90;
+  let output = await sharp(flat)
+    .flatten({ background: COLORS.backgroundBottom })
+    .jpeg({ quality, mozjpeg: true })
+    .toBuffer({ resolveWithObject: true });
+  while (output.data.length > MAX_BYTES && quality > 60) {
+    quality -= 10;
+    output = await sharp(flat)
+      .flatten({ background: COLORS.backgroundBottom })
+      .jpeg({ quality, mozjpeg: true })
+      .toBuffer({ resolveWithObject: true });
+  }
+  if (
+    output.info.width !== SQUARE.width ||
+    output.info.height !== SQUARE.height
+  )
+    throw new BannerError("LAYOUT_INVALID", "Square banner has the wrong size");
+
+  return {
+    buffer: output.data,
+    width: output.info.width,
+    height: output.info.height,
+    bytes: output.data.length,
+    quality,
+    format: "jpeg",
+    layout: {
+      logo: layout.logo,
+      logoZone: layout.logoZone,
+      text: placed,
+      art: artBox,
+      headlineSize: headImg.size,
+    },
+  };
+};
+
 // Checks the bundled font files are present; also reports what fontconfig
 // (fc-list) sees, where it exists (the Docker image installs it).
 export const checkFonts = async ({ execFileImpl = execFile } = {}) => {

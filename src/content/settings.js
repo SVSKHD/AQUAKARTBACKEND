@@ -112,6 +112,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   alerts: { discordWebhookSecretKey: "discord_webhook" },
   // CRM link used in alerts; must contain {id}. Empty = no link.
   links: { crmDraftUrl: "" },
+  // After each slot's blog draft: the same banner as a 1000x1000 Instagram
+  // draft with a Claude caption, waiting for approval in CRM → Social Posts.
+  // Nothing is posted automatically.
+  instagram: { squareDrafts: true },
 });
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -188,6 +192,9 @@ export const settingsSchema = z
           "Must contain {id}, e.g. https://admin.example.com/blogs/{id}",
         ),
       ]),
+    }),
+    instagram: z.strictObject({
+      squareDrafts: z.boolean(),
     }),
   })
   .superRefine((settings, ctx) => {

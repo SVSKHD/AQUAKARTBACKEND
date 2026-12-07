@@ -303,6 +303,37 @@ unpublish, edit or delete). The read-back requires the status unchanged;
 only the title image and alt text change. Nothing triggers a site
 revalidation; the storefront shows the banner on its next refresh.
 
+## Instagram square drafts
+
+After each slot's blog draft is saved (or the spare post that replaced the
+slot), the dispatcher queues one job `<date>:ig-<slot>` (channel
+`instagram_square`, kind `social`, `sourceJob` = the slot/spare job, 12 h
+deadline) while `settings.instagram.squareDrafts` is on (default on; CRM
+Settings). Stages (`src/content/channels/instagram/stages.js`):
+
+- plan: loads the source job (must be `drafted`) and reuses its banner text
+  (eyebrow, headline, subline) and illustration; stops for good otherwise.
+- write: Claude (configured model, effort low) writes the caption (first
+  line hook, a couple of tips, a call to action, 5-10 hashtags, no links,
+  prices or claims) and alt text; a caption Instagram would refuse
+  (`validateCaption`: 2,200 characters, 30 hashtags, 20 mentions, no HTML)
+  is retried.
+- image: the slot's illustration, reused (nothing new generated).
+- brand: `renderSquareBanner` (`src/content/lib/banner.js`): 1000x1000 JPEG,
+  same colours and fonts, the real logo file top-left in its reserved zone,
+  text below, illustration under it; uploaded to
+  `aquakart/content/square/<sha>`.
+- validate (`squareCheckStage`): size, logo zone, caption rules.
+- draft: stores the image through the blog media pipeline and creates an
+  Instagram post draft with the existing social tools
+  (`createSocialDraftFacade`: create and read drafts only, client
+  `content-automation`), `scheduledFor` = the slot's draft time. The draft
+  waits in CRM → Social Posts; staff approve and publish it there. Nothing in
+  `src/content` can review or publish a social post (guard test).
+
+The board lists these jobs under `social.jobs` (`socialPostId` on each);
+alerts say "Instagram post ready for approval".
+
 ## Tests
 
 `test/contentTimeout.test.js`, `test/contentSettings.test.js`,

@@ -65,6 +65,9 @@ const ContentJobSchema = new mongoose.Schema(
     // blog (CRM "Published" list). Without it a banner job only touches
     // drafts.
     liveBlog: { type: Boolean, default: false },
+    // Social jobs only: the slot (or spare) job whose banner and blog this
+    // Instagram post is made from.
+    sourceJob: { type: String, default: null },
     history: { type: [HistorySchema], default: [] },
   },
   { timestamps: true },

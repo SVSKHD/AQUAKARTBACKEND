@@ -96,6 +96,61 @@ const lazyLiveImages = () => {
   };
 };
 
+// Instagram square posts: create and read social DRAFTS only, through the
+// existing social tools (same rules and duplicate check as the MCP tool).
+// There is no review, approve or publish here: staff do that in the CRM.
+export const createSocialDraftFacade = (socialTools) => {
+  const ctx = (correlationId) => ({
+    auth: {
+      clientId: CONTENT_CLIENT_ID,
+      clientName: "Content automation",
+      adminUserId: null,
+      scopes: ["social:write", "media:upload"],
+    },
+    correlationId,
+  });
+  return Object.freeze({
+    createDraft: (args) =>
+      socialTools.createSocialDraft(args, ctx(args.idempotencyKey)),
+    getDraft: (postId) => socialTools.getSocialDraft({ postId }),
+  });
+};
+
+const lazySocial = () => {
+  let facade;
+  const get = async () => {
+    if (!facade) {
+      const { mcpServices } = await import("../../../routes/mcp.js");
+      facade = createSocialDraftFacade(mcpServices.socialTools);
+    }
+    return facade;
+  };
+  return {
+    createDraft: async (args) => (await get()).createDraft(args),
+    getDraft: async (postId) => (await get()).getDraft(postId),
+  };
+};
+
+// The slot job an Instagram post is made from, with its stage outputs.
+const sourceJobs = {
+  async load(key) {
+    if (!key) return null;
+    const [{ default: Job }, { default: Output }] = await Promise.all([
+      import("../../../models/content/contentJob.js"),
+      import("../../../models/content/contentOutput.js"),
+    ]);
+    const job = await Job.findOne({ key: String(key) }).lean();
+    if (!job) return null;
+    const rows = await Output.find({ job: job._id })
+      .select("-data.embedding")
+      .lean();
+    return {
+      job,
+      outputs: Object.fromEntries(rows.map((row) => [row.stage, row.data])),
+    };
+  },
+};
+
 const toBuffer = (value) =>
   Buffer.isBuffer(value) ? value : value?.buffer || value;
 
@@ -147,5 +202,7 @@ export const createBlogDeps = ({ getSecret, clock = Date.now }) => {
     checkFonts,
     drafts: lazyDrafts(),
     liveImages: lazyLiveImages(),
+    social: lazySocial(),
+    sourceJobs,
   };
 };

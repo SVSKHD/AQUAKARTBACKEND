@@ -79,6 +79,9 @@ export const jobView = (job, outputs = {}, assets = {}) => {
     bannerUrl: assets.branded?.url || null,
     blogId: draft.blogId || (job.blog ? String(job.blog) : null),
     adminUrl: draft.adminUrl || null,
+    // Instagram jobs: the social draft waiting in CRM → Social Posts.
+    socialPostId: draft.postId || null,
+    sourceJob: job.sourceJob || null,
     fillsSlot: job.fillsSlot || null,
     filledBy: job.filledBy && job.filledBy !== "pending" ? job.filledBy : null,
     history: (job.history || []).slice(-HISTORY_SHOWN).map((entry) => ({
@@ -103,6 +106,7 @@ const OUTPUT_FIELDS = [
   "data.blogId",
   "data.slug",
   "data.adminUrl",
+  "data.postId",
 ].join(" ");
 
 export const createContentBoard = ({
@@ -220,6 +224,7 @@ export const createContentBoard = ({
       slots: settings.slots,
       jobs: views.filter((job) => job.kind === "slot"),
       banners: { jobs: views.filter((job) => job.kind === "banner") },
+      social: { jobs: views.filter((job) => job.kind === "social") },
       buffer: {
         target: settings.bufferTarget,
         ready: views.filter((j) => j.kind === "buffer" && j.status === "buffer")
