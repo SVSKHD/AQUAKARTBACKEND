@@ -37,16 +37,20 @@ export const createBannerRequests = ({
   };
 
   return {
-    // Drafts without a title image, with any banner job already running.
-    async candidates({ page = 1, limit = 50 } = {}) {
+    // Blogs without a title image (status "draft" or "published"), with
+    // any banner job already running.
+    async candidates({ page = 1, limit = 50, status = "draft" } = {}) {
       const size = Math.min(Math.max(Number(limit) || 50, 1), 100);
       const current = Math.max(Number(page) || 1, 1);
-      const { rows, total } = await repo.listImagelessDrafts({
+      const which = status === "published" ? "published" : "draft";
+      const { rows, total } = await repo.listImagelessBlogs({
+        status: which,
         limit: size,
         skip: (current - 1) * size,
       });
       const active = await activeJobsFor(rows.map((row) => row._id));
       return {
+        status: which,
         page: current,
         limit: size,
         total,
@@ -56,6 +60,7 @@ export const createBannerRequests = ({
             blogId: String(row._id),
             title: row.title,
             slug: row.slug || null,
+            status: row.status || "published",
             createdAt: row.createdAt
               ? new Date(row.createdAt).toISOString()
               : null,
@@ -65,10 +70,11 @@ export const createBannerRequests = ({
       };
     },
 
-    // Queues one banner job per draft. Idempotent: a draft that already has
+    // Queues one banner job per blog. Idempotent: a blog that already has
     // an image, a running banner job or today's job is reported, not queued
-    // again.
-    async request(blogIds, { userId } = {}) {
+    // again. Published blogs are only queued with allowPublished (the CRM's
+    // "Published" list, after the staff member confirms they are live).
+    async request(blogIds, { userId, allowPublished = false } = {}) {
       const settings = await settingsService.getContentSettings();
       if (!settings.enabled)
         throw new BoardError(
@@ -101,8 +107,13 @@ export const createBannerRequests = ({
           skipped.push({ blogId, reason: "not_found" });
           continue;
         }
-        if (blog.status !== "draft") {
-          skipped.push({ blogId, reason: "not_a_draft" });
+        const status = blog.status || "published";
+        const live = status === "published";
+        if (status !== "draft" && !(live && allowPublished)) {
+          skipped.push({
+            blogId,
+            reason: live ? "is_published" : "not_a_draft",
+          });
           continue;
         }
         if (blog.titleImages?.length) {
@@ -126,10 +137,11 @@ export const createBannerRequests = ({
             prepareAt: now,
             draftBy: new Date(now.getTime() + BANNER_WINDOW_MS),
             blog: blog._id,
+            liveBlog: live,
           },
           now,
         );
-        if (created) queued.push({ blogId, key });
+        if (created) queued.push({ blogId, key, live });
         // Today's job for this draft ended (e.g. failed): retry it instead.
         else skipped.push({ blogId, reason: "done_today", key });
       }

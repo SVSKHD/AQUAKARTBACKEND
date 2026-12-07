@@ -18571,14 +18571,21 @@
     "/v1/crm/content-automation/banners/candidates": {
       "get": {
         "tags": ["CRM / Content Automation"],
-        "summary": "Drafts without a title image (for Claude banners)",
-        "description": "Permission settings.read. Newest first. bannerJob is set when a banner job for the draft is still running.",
+        "summary": "Blogs without a title image (for Claude banners)",
+        "description": "Permission settings.read. status=draft (default) or published (includes old blogs with no status). Newest first. bannerJob is set when a banner job for the blog is still running.",
         "parameters": [
           {
             "name": "Authorization",
             "in": "header",
             "type": "string",
             "required": true
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "type": "string",
+            "enum": ["draft", "published"],
+            "required": false
           },
           {
             "name": "page",
@@ -18607,6 +18614,10 @@
                 "data": {
                   "type": "object",
                   "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": ["draft", "published"]
+                    },
                     "page": {
                       "type": "integer"
                     },
@@ -18628,6 +18639,9 @@
                             "type": "string"
                           },
                           "slug": {
+                            "type": "string"
+                          },
+                          "status": {
                             "type": "string"
                           },
                           "createdAt": {
@@ -18735,8 +18749,8 @@
     "/v1/crm/content-automation/banners": {
       "post": {
         "tags": ["CRM / Content Automation"],
-        "summary": "Queue a Claude banner for each chosen image-less draft",
-        "description": "Permission settings.manage. One banner job per draft (Claude banner text and illustration, branded banner with the real logo, attached to the draft). Drafts that are live, already have an image, are already queued or had a job today are skipped with a reason. Never rewrites, deletes or publishes a blog. Starts the blog job.",
+        "summary": "Queue a Claude banner for each chosen image-less blog",
+        "description": "Permission settings.manage. One banner job per blog (Claude banner text and illustration, branded banner with the real logo, attached as the title image). Published blogs are only queued with allowPublished: true (otherwise skipped as is_published); their status and article are never changed. Blogs that already have an image, are already queued or had a job today are skipped with a reason. Never rewrites, deletes, publishes or unpublishes a blog. Starts the blog job.",
         "parameters": [
           {
             "name": "Authorization",
@@ -18758,6 +18772,10 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "allowPublished": {
+                  "type": "boolean",
+                  "description": "true to include published blogs (CRM Published list, after confirming they are live)"
                 }
               }
             }
@@ -18795,6 +18813,7 @@
                             "enum": [
                               "not_found",
                               "not_a_draft",
+                              "is_published",
                               "has_image",
                               "already_queued",
                               "done_today"

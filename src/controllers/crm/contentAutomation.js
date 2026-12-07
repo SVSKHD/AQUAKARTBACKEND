@@ -212,6 +212,7 @@ export const createContentAutomationController = ({
           data: await banners.candidates({
             page: req.query?.page,
             limit: req.query?.limit,
+            status: req.query?.status,
           }),
         });
       } catch (error) {
@@ -225,6 +226,8 @@ export const createContentAutomationController = ({
         const result = await banners.request(req.body?.blogIds, {
           actor: actorOf(req),
           userId: req.user?._id,
+          // Only a literal true: banners for live blogs are an explicit choice.
+          allowPublished: req.body?.allowPublished === true,
         });
         await audit({
           req,
@@ -233,6 +236,7 @@ export const createContentAutomationController = ({
           resourceId: "banners",
           metadata: {
             queued: result.queued.map((q) => q.blogId),
+            live: result.queued.filter((q) => q.live).map((q) => q.blogId),
             skipped: result.skipped,
           },
         });

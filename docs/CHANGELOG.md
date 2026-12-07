@@ -18,6 +18,32 @@ tests, or docs:
 - Limitations/follow-up: ... (or None).
 ```
 
+## 2026-12-07
+
+### Content automation: Claude banners for published blogs too (staff opt-in)
+
+- Problem: 6 published blogs (written by staff) have no title image; banners
+  were limited to drafts.
+- Behaviour: `GET /banners/candidates?status=published` lists published blogs
+  without an image (including old ones with no status). `POST /banners`
+  queues them only with `allowPublished: true` (otherwise `is_published`),
+  marking the job `liveBlog`. Banner steps refuse a live blog unless the job
+  has that flag; the attach for a live blog uses a new facade with
+  `blogs:publish` that exposes only upload, attach and read; the read-back
+  requires the status unchanged. Article, title and status never change.
+- Files: `src/content/banners.js`, `src/content/channels/blog/bannerStages.js`,
+  `src/content/channels/blog/deps.js` (`createLiveImageFacade`),
+  `src/content/channels/blog/repo.js` (`listImagelessBlogs`),
+  `src/models/content/contentJob.js` (`liveBlog`),
+  `src/controllers/crm/contentAutomation.js`, `src/docs/contentAutomation.js`,
+  `swagger-output.json`, `test/contentBanners.test.js` (+4),
+  `docs/CONTENT_AUTOMATION.md`.
+- Validation: `node --test test/contentBanners.test.js` 11/11 (a live blog
+  through the real blog tools stays published with the article unchanged;
+  refused without the flag); `npm test` 624/625 (invoiceViews failure also
+  on main); the "no content automation code can publish" guard passes
+  unchanged. Not deployed.
+
 ## 2026-12-06
 
 ### Content automation: banner requests said not_found; Retry/Run now locked the blog job
