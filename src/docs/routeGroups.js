@@ -35,6 +35,7 @@ const labels = {
   offlinePayments: "Payments / Offline Links",
   socialPosts: "Social Posts",
   socialMetaWebhook: "Social / Meta webhook",
+  socialMetaOAuth: "Social / Meta OAuth",
   transit: "Transit",
 };
 const humanize = (name) =>
