@@ -273,8 +273,15 @@ export const createMetaOAuth = ({
 
   // Every check a new token must pass before it may replace the stored one.
   const validateInstagramToken = async (token, { config, instagram }) => {
-    const info = await inspectToken(token, config).catch(() => {
-      throw new MetaOAuthError("token_invalid", "Meta could not check it.");
+    const info = await inspectToken(token, config).catch((error) => {
+      // Meta's own reason (redacted), e.g. "Invalid OAuth access token -
+      // Cannot parse access token" for an Instagram-Login (IGAA…) token.
+      const why = error?.message ? ` Meta: ${redact(error.message)}` : "";
+      const code = error?.graphCode ? ` (code ${error.graphCode})` : "";
+      throw new MetaOAuthError(
+        "token_invalid",
+        `Meta could not check it.${why}${code}`,
+      );
     });
     if (info.is_valid !== true)
       throw new MetaOAuthError("token_invalid", "Meta says it isn't valid.");

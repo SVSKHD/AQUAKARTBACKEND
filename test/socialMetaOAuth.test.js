@@ -612,6 +612,32 @@ test("Test connection checks the stored token and records the result", async () 
   } finally {
     await bad.close();
   }
+  // Meta refuses to inspect the token (e.g. an Instagram-Login token): its
+  // reason is shown, never the token.
+  const unreadable = await setup({
+    meta: metaFake({
+      debug: () => ({
+        status: 400,
+        body: {
+          error: {
+            code: 190,
+            message: "Invalid OAuth access token - Cannot parse access token",
+          },
+        },
+      }),
+    }),
+  });
+  try {
+    const { status } = await (
+      await fetch(`${unreadable.base}/v1/social/meta/test`, { method: "POST" })
+    ).json();
+    assert.equal(status.connection.lastCheckOk, false);
+    assert.match(status.connection.lastError, /Cannot parse access token/);
+    assert.match(status.connection.lastError, /code 190/);
+    assert.ok(!status.connection.lastError.includes(OLD_TOKEN));
+  } finally {
+    await unreadable.close();
+  }
   const none = await setup({ envOverrides: { INSTAGRAM_ACCESS_TOKEN: "" } });
   try {
     const r = await fetch(`${none.base}/v1/social/meta/test`, {
