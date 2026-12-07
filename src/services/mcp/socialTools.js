@@ -79,6 +79,46 @@ const posterProblems = (media, platforms) => {
   return problems;
 };
 
+// Blog Automation's MCP client id (src/content/channels/blog/repo.js).
+export const AUTOMATION_CLIENT_ID = "content-automation";
+const ORIGIN_KEYS = [
+  "imageProvider",
+  "imageModel",
+  "captionModel",
+  "contentJob",
+  "blogId",
+];
+const originFields = (origin) =>
+  Object.fromEntries(
+    ORIGIN_KEYS.filter(
+      (key) => typeof origin?.[key] === "string" && origin[key],
+    ).map((key) => [key, origin[key].slice(0, 120)]),
+  );
+
+// Where a post came from, for the CRM review screen:
+//   automation   - Blog Automation's Instagram square (image/caption models)
+//   google_drive - poster read from the Aquakart Google Drive folder
+//   connector    - poster uploaded through the Aquakart connector (client
+//                  named, e.g. ChatGPT or Claude)
+//   crm          - made in the CRM
+export const originView = (post) => {
+  const integration = post.integration || {};
+  let kind = "connector";
+  if (integration.clientId === AUTOMATION_CLIENT_ID) kind = "automation";
+  else if (integration.source === "crm") kind = "crm";
+  else if (post.source?.type === "google_drive") kind = "google_drive";
+  const stored = post.origin || {};
+  return {
+    kind,
+    client: integration.clientName || null,
+    imageProvider: stored.imageProvider || null,
+    imageModel: stored.imageModel || null,
+    captionModel: stored.captionModel || null,
+    contentJob: stored.contentJob || null,
+    blogId: stored.blogId || null,
+  };
+};
+
 const contentKeyOf = (mediaSha, caption, platforms) =>
   sha256(`${mediaSha}\n${caption}\n${[...platforms].sort().join(",")}`);
 
@@ -245,6 +285,7 @@ export const createSocialTools = ({
       captionFileId: post.source?.captionFileId || null,
       metadataFileId: post.source?.metadataFileId || null,
     },
+    origin: originView(post),
     review: post.review?.decision
       ? {
           decision: post.review.decision,
@@ -535,6 +576,9 @@ export const createSocialTools = ({
                       metadataVersion: drivePart.metadata?.version,
                     }
                   : { type: "media" },
+                // ctx.origin comes only from the in-process automation
+                // facade; MCP clients can't set it.
+                ...(ctx.origin ? { origin: originFields(ctx.origin) } : {}),
                 contentKey,
                 integration: {
                   source: "mcp",

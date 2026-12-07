@@ -22,22 +22,23 @@ Daily flow:
 
 `src/models/socialPost.js`.
 
-| Field                  | Meaning                                                                                                                                    |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `platforms`            | `instagram` and/or `facebook` (at least one)                                                                                               |
-| `title`                | Internal title for reviewers (3-150)                                                                                                       |
-| `caption`              | Plain text. Instagram rules when Instagram is a target (2,200 chars, 30 hashtags, 20 mentions); otherwise max 5,000                        |
-| `altText`, `notes`     | Accessible description; reviewer note (never posted)                                                                                       |
-| `scheduledFor`         | Preferred posting time from the content plan; informational                                                                                |
-| `status`               | `draft`, `approved`, `rejected`, `publishing`, `published`                                                                                 |
-| `media`                | Snapshot of the poster: `mediaId` (`AquaMcpMedia`), `publicId`, `imageUrl`, size, `sha256`                                                 |
-| `source`               | `google_drive` (`folderId`, `imageFileId`/`imageVersion`, `captionFileId`/`captionVersion`, `metadataFileId`/`metadataVersion`) or `media` |
-| `contentKey`           | Unique: SHA-256 of poster bytes + caption + platforms, so the same post is drafted once                                                    |
-| `review`               | `decision`, `by` (staff id), `at`, `note`                                                                                                  |
-| `publishing.instagram` | `status` (`pending`, `published`, `failed`), `assetId` (`AquaInstagramAsset`), `externalId`, `permalink`, `publishedAt`, `lastError`       |
-| `publishing.facebook`  | `{ status: "unsupported" }` when Facebook was a target                                                                                     |
-| `integration`          | MCP client, staff member and operation ids                                                                                                 |
-| `history`              | Last 40 status changes with who and why                                                                                                    |
+| Field                  | Meaning                                                                                                                                                                                                                                 |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `platforms`            | `instagram` and/or `facebook` (at least one)                                                                                                                                                                                            |
+| `title`                | Internal title for reviewers (3-150)                                                                                                                                                                                                    |
+| `caption`              | Plain text. Instagram rules when Instagram is a target (2,200 chars, 30 hashtags, 20 mentions); otherwise max 5,000                                                                                                                     |
+| `altText`, `notes`     | Accessible description; reviewer note (never posted)                                                                                                                                                                                    |
+| `scheduledFor`         | Preferred posting time from the content plan; informational                                                                                                                                                                             |
+| `status`               | `draft`, `approved`, `rejected`, `publishing`, `published`                                                                                                                                                                              |
+| `media`                | Snapshot of the poster: `mediaId` (`AquaMcpMedia`), `publicId`, `imageUrl`, size, `sha256`                                                                                                                                              |
+| `source`               | `google_drive` (`folderId`, `imageFileId`/`imageVersion`, `captionFileId`/`captionVersion`, `metadataFileId`/`metadataVersion`) or `media`                                                                                              |
+| `contentKey`           | Unique: SHA-256 of poster bytes + caption + platforms, so the same post is drafted once                                                                                                                                                 |
+| `review`               | `decision`, `by` (staff id), `at`, `note`                                                                                                                                                                                               |
+| `publishing.instagram` | `status` (`pending`, `published`, `failed`), `assetId` (`AquaInstagramAsset`), `externalId`, `permalink`, `publishedAt`, `lastError`                                                                                                    |
+| `publishing.facebook`  | `{ status: "unsupported" }` when Facebook was a target                                                                                                                                                                                  |
+| `integration`          | MCP client, staff member and operation ids                                                                                                                                                                                              |
+| `origin`               | Blog Automation squares only: `imageProvider` (`svg` = drawn by Claude, `cloudflare`, `gemini`), `imageModel`, `captionModel`, `contentJob`, `blogId`. Set by the server's automation facade (in the context, never from MCP arguments) |
+| `history`              | Last 40 status changes with who and why                                                                                                                                                                                                 |
 
 Revision (`revision` in responses) is `updatedAt`; edits, reviews and
 publishes accept `expectedRevision` and fail with `REVISION_CONFLICT` when
@@ -156,6 +157,14 @@ Staff JWT (`Authorization: Bearer <token>`). Responses are
 | `POST /:id/approve` | `social.review`                       | `note?`, `expectedRevision?`; refused (`SOCIAL_POST_NOT_READY`) while `checks.problems` is not empty                                |
 | `POST /:id/reject`  | `social.review`                       | `note` (required), `expectedRevision?`                                                                                              |
 | `POST /:id/publish` | `social.review` + `instagram.publish` | `expectedRevision?` → `post`, `alreadyPublished`                                                                                    |
+
+Every post view carries `origin { kind, client, imageProvider, imageModel,
+captionModel, contentJob, blogId }`. `kind`: `automation` (Blog Automation's
+Instagram square), `google_drive` (poster from the Drive folder), `connector`
+(uploaded through the Aquakart connector; `client` names it, e.g. ChatGPT or
+Claude), `crm`. For automation squares made before `origin` was stored, the
+CRM routes read the provider and models from the content job outputs
+(`src/content/socialOrigin.js`, read-only; a failed lookup leaves them null).
 
 HTTP status by error code: 404 `SOCIAL_POST_NOT_FOUND`, `MEDIA_NOT_FOUND`;
 400 `VALIDATION_FAILED`; 422 `INVALID_CAPTION`, `INVALID_ASPECT_RATIO`,

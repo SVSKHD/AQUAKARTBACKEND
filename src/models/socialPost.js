@@ -81,6 +81,16 @@ const SocialPostSchema = new mongoose.Schema(
       metadataFileId: String,
       metadataVersion: String,
     },
+    // How an automated post was made (Blog Automation's Instagram squares):
+    // which provider drew the illustration and which model wrote the caption.
+    // Set only by the server's own automation, never from MCP arguments.
+    origin: {
+      imageProvider: String, // svg (Claude) | cloudflare | gemini
+      imageModel: String,
+      captionModel: String,
+      contentJob: String, // the blog slot job the post was made from
+      blogId: String,
+    },
     // sha256(poster sha + caption + platforms): the same post can't be
     // drafted twice.
     contentKey: { type: String, required: true, unique: true },
