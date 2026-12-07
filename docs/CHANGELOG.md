@@ -20,6 +20,36 @@ tests, or docs:
 
 ## 2026-12-07
 
+### Meta OAuth: Connect Instagram from the CRM
+
+- Problem: the Instagram token had to be pasted by hand; the user wants
+  Connect / Reconnect / Test connection in the CRM through Meta's Login for
+  Business (configured system-user token flow) without breaking the webhook.
+- Behaviour: `GET /v1/social/meta/authorize` (settings.manage) returns the
+  Meta URL with a hashed, single-use, 10-minute state stored in
+  `meta_oauth_states`; `GET /v1/social/meta/callback` (public, before the
+  request logger) consumes the state (invalid / expired / replayed refused),
+  handles denial, exchanges the code, checks the token with debug_token
+  (valid, this app, not expiring within a day, instagram_basic +
+  instagram_content_publish) and that it reads INSTAGRAM_USER_ID with the
+  same username, and only then replaces INSTAGRAM_ACCESS_TOKEN in aqua-env
+  (encrypted). Redirects to the CRM with `meta=connected|error&reason=`.
+  `GET /status` (settings.read) and `POST /test` (settings.manage) report
+  and re-check the connection (`social_connections`, no tokens). Real
+  expiry from debug_token; no 60-day assumption.
+- Files: `src/social/meta/oauth.js`, `src/routes/socialMetaOAuth.js`,
+  `src/models/social/metaOAuthState.js`, `src/models/social/socialConnection.js`,
+  `src/docs/socialMetaOAuth.js` (new); `app.js` (mounts),
+  `swagger-autogen.js`, `src/docs/routeGroups.js`, `swagger-output.json`,
+  `docs/SOCIAL_META_OAUTH.md` (new), `docs/PROJECT_MAP.md`,
+  `test/socialMetaOAuth.test.js` (new, 9).
+- Validation: `node --test test/socialMetaOAuth.test.js` 9/9 (fake Meta,
+  in-memory models; includes the webhook still verifying and refusing
+  unsigned posts); `npm test` 656/657 (the invoiceViews failure is also on
+  main).
+- Limitations/follow-up: publishing picks up a new token after a restart
+  (`status.restartRequired`). Meta dashboard must list the redirect URI.
+
 ### Content automation: Instagram square drafts after each blog slot
 
 - Problem: the user wants the same banner as a 1000x1000 Instagram post at

@@ -27,6 +27,9 @@ import Coupons from "./src/routes/coupon.js";
 import SoftenerHydRoutes from "./src/routes/SoftenersHyd.js";
 import metaWhatsAppWebhookRoutes from "./src/routes/whatsappMetaWebhook.js";
 import socialMetaWebhookRoutes from "./src/routes/socialMetaWebhook.js";
+import socialMetaOAuthRoutes, {
+  metaOAuthCallbackRoutes,
+} from "./src/routes/socialMetaOAuth.js";
 import invoiceRoutes from "./src/routes/crm/invoice.js";
 import publicInvoiceRoutes from "./src/routes/publicInvoice.js";
 import paymentLinkRoutes from "./src/routes/crm/paymentLink.js";
@@ -117,6 +120,9 @@ app.use(express.urlencoded({ extended: true, limit: "50mb" }));
 // Meta (Instagram) webhook: unauthenticated, signature-checked, and mounted
 // before the request logger because the verify token is in the query string.
 app.use("/v1/social/meta/webhook", socialMetaWebhookRoutes);
+// Meta OAuth callback (Connect Instagram): public, before the request logger
+// because ?code&state are in the query string. Only /callback is handled.
+app.use("/v1/social/meta", metaOAuthCallbackRoutes);
 
 const corsOptions = {
   origin: [
@@ -156,6 +162,8 @@ app.post("/v1", (req, res) => {
 });
 
 app.use("/v1/whatsapp/webhook/meta", metaWhatsAppWebhookRoutes);
+// Meta OAuth for staff: /authorize, /status, /test (settings.* permissions).
+app.use("/v1/social/meta", socialMetaOAuthRoutes);
 
 app.use("/v1", googleAuthRoutes);
 app.use("/v1", userRoutes);
