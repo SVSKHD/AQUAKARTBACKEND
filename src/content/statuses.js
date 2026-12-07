@@ -44,9 +44,15 @@ export const TERMINAL = Object.freeze(
   STATUSES.filter((status) => !RUNNABLE.includes(status)),
 );
 
-// blog_banner: a Claude banner for an existing image-less draft.
-export const CHANNELS = Object.freeze(["blog", "blog_banner"]);
-export const JOB_KINDS = Object.freeze(["slot", "buffer", "banner"]);
+// blog_banner: a Claude banner for an existing image-less blog.
+// instagram_square: the slot's banner as a 1000x1000 Instagram draft
+// (kind "social"), waiting for staff approval in the CRM.
+export const CHANNELS = Object.freeze([
+  "blog",
+  "blog_banner",
+  "instagram_square",
+]);
+export const JOB_KINDS = Object.freeze(["slot", "buffer", "banner", "social"]);
 
 // 3 attempts per step, waiting 60 s, then 120 s, between them.
 export const MAX_ATTEMPTS = 3;

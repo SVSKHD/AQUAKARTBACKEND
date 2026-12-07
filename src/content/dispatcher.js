@@ -16,6 +16,8 @@ import { jobKey } from "./statuses.js";
 const OWNER = `${os.hostname()}:${process.pid}:content`;
 // A spare promoted for a lost slot gets this long to be drafted.
 const BUFFER_DRAFT_WINDOW_MS = 2 * 60 * 60 * 1000;
+// An Instagram draft for a slot's blog gets this long to be made.
+export const SOCIAL_WINDOW_MS = 12 * 60 * 60 * 1000;
 
 export const createContentDispatcher = ({
   store,
@@ -35,6 +37,50 @@ export const createContentDispatcher = ({
       await hooks.onEvent?.(event);
     } catch (error) {
       log.error?.("content-automation: event hook failed:", error?.message);
+    }
+  };
+
+  // After a slot's blog draft (or the spare that replaced it) is saved:
+  // queue the same banner as a 1000x1000 Instagram draft. One per slot
+  // (unique key); it only ever ends as a draft awaiting approval.
+  const queueInstagram = async (outcome, settings) => {
+    if (!settings.instagram?.squareDrafts) return null;
+    const slotKey =
+      outcome.kind === "slot"
+        ? outcome.key
+        : outcome.kind === "buffer" && outcome.fillsSlot
+          ? outcome.fillsSlot
+          : null;
+    if (!slotKey) return null;
+    const [date, slotName] = slotKey.split(":");
+    if (!date || !slotName) return null;
+    const now = new Date(clock());
+    const slot = `ig-${slotName}`;
+    const key = jobKey(date, slot);
+    try {
+      const { created } = await store.ensureSlotJob(
+        {
+          key,
+          channel: "instagram_square",
+          kind: "social",
+          date,
+          slot,
+          timezone: settings.timezone,
+          prepareAt: now,
+          draftBy: new Date(now.getTime() + SOCIAL_WINDOW_MS),
+          sourceJob: outcome.key,
+          ...(outcome.blog ? { blog: outcome.blog } : {}),
+        },
+        now,
+      );
+      return created ? key : null;
+    } catch (error) {
+      // Never let the Instagram step break the blog run.
+      log.error?.(
+        "content-automation: queueing the Instagram post failed:",
+        error?.message,
+      );
+      return null;
     }
   };
 
@@ -154,8 +200,10 @@ export const createContentDispatcher = ({
           filledBy: spare?.key || null,
         });
       }
-      if (outcome.status === "drafted")
+      if (outcome.status === "drafted") {
         await emit({ type: "drafted", ...outcome });
+        await queueInstagram(outcome, settings);
+      }
       // A missing stage blocks every job the same way; stop until it exists.
       if (outcome.outcome === "waiting" || outcome.outcome === "stopped") break;
     }

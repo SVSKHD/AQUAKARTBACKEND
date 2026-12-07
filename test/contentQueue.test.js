@@ -434,6 +434,12 @@ test("no content automation code can publish a blog", () => {
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .replace(/^\s*\/\/.*$/gm, "");
     assert.doesNotMatch(code, /publishBlog|revalidat/i, file);
+    // Instagram posts only ever end as drafts for staff approval.
+    assert.doesNotMatch(
+      code,
+      /publishSocialPost|reviewSocialPost|publishInstagram|media_publish/i,
+      file,
+    );
     assert.doesNotMatch(code, /status\s*:\s*["']published["']/, file);
   }
 });
