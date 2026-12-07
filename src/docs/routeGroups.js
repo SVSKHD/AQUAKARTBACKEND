@@ -34,6 +34,7 @@ const labels = {
   preInvoice: "Pre-invoices & Payment Links",
   offlinePayments: "Payments / Offline Links",
   socialPosts: "Social Posts",
+  socialMetaWebhook: "Social / Meta webhook",
   transit: "Transit",
 };
 const humanize = (name) =>

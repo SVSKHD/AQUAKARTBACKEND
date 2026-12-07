@@ -73,6 +73,39 @@ tests, or docs:
   on main); the "no content automation code can publish" guard passes
   unchanged. Not deployed.
 
+### Meta Instagram webhook: /v1/social/meta/webhook
+
+- Problem: Aquakart's Meta app needs a webhook callback for the Instagram
+  account (comments, messages, mentions and other subscribed fields), built
+  so Facebook and Threads can follow.
+- Behaviour: `GET /v1/social/meta/webhook` echoes `hub.challenge` when
+  `hub.mode=subscribe` and the token matches `META_WEBHOOK_VERIFY_TOKEN`
+  (constant-time; 403 otherwise or while unset). `POST` checks
+  `X-Hub-Signature-256` over the raw body with `META_APP_SECRET` (401 bad
+  or missing; 503 while the secret is unset), splits the body into events
+  with stable keys, stores each once in `meta_webhook_events` (unique key,
+  30-day TTL; redeliveries acknowledged and skipped), answers
+  `200 EVENT_RECEIVED` (500 if storing fails so Meta retries) and processes
+  after the reply through a `<platform>:<kind>` handler registry. No
+  handlers are registered: events are stored and marked ignored. Logs are
+  JSON lines with counts/kinds/keys only. Mounted before morgan and all
+  auth so Meta can call it and the verify token stays out of access logs.
+  Settings live in aqua-env (CRM → Settings → Environment); none committed.
+- Files: `src/routes/socialMetaWebhook.js` (new),
+  `src/social/meta/{config,signature,events,processor}.js` (new),
+  `src/models/social/metaWebhookEvent.js` (new),
+  `src/docs/socialMetaWebhook.js` (new), `app.js` (raw body for the path,
+  mount), `swagger-autogen.js`, `src/docs/routeGroups.js`,
+  `swagger-output.json` (one new path), `.env.example` (names only),
+  `test/socialMetaWebhook.test.js` (new, 13),
+  `docs/SOCIAL_META_WEBHOOK.md` (new), `docs/PROJECT_MAP.md`.
+- Validation: `node --test test/socialMetaWebhook.test.js` 13/13 (real HTTP
+  server, in-memory event store); `npm test` 633/634 (invoiceViews failure
+  also on main); `npm run swagger` adds only the webhook path. Not deployed
+  or run against Meta yet.
+- Follow-up: set the Meta settings in aqua-env, deploy, verify the callback
+  in the Meta dashboard. `/v1/social/meta/callback` (OAuth) is not built.
+
 ## 2026-12-06
 
 ### Content automation: banner requests said not_found; Retry/Run now locked the blog job
