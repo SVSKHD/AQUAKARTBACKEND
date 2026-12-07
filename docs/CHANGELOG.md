@@ -20,6 +20,19 @@ tests, or docs:
 
 ## 2026-12-07
 
+### Meta OAuth: show Meta's reason when a token can't be checked
+
+- Problem: Test connection reported only "token_invalid: Meta could not
+  check it." when debug_token itself failed, hiding why.
+- Behaviour: the message now carries Meta's error text (redacted for
+  anything token-like) and code, e.g. "Cannot parse access token (code 190)"
+  for an Instagram-Login token. Nothing else changed.
+- Files: `src/social/meta/oauth.js`, `test/socialMetaOAuth.test.js`.
+- Validation: `node --test test/socialMetaOAuth.test.js
+test/socialMetaWebhook.test.js` 22/22 (new assertion in the Test
+  connection test).
+- Limitations/follow-up: None.
+
 ### Meta OAuth: Connect Instagram from the CRM
 
 - Problem: the Instagram token had to be pasted by hand; the user wants
