@@ -18,6 +18,42 @@ tests, or docs:
 - Limitations/follow-up: ... (or None).
 ```
 
+## 2026-12-08
+
+### Instagram: Gemini photo squares, festival greetings, duplicate checks
+
+- Problem: Instagram squares reused the blog's flat illustration; the user
+  wants photo-realistic pictures like ChatGPT / Gemini (Nano Banana), Claude
+  choosing the scene, a greeting post for festivals, and no duplicates.
+- Behaviour: `settings.instagram.imageSource` (`gemini_photo` default,
+  `blog_illustration`) and `photoModel` (default `gemini-2.5-flash-image`).
+  With photos, Claude writes the scene (different from the last 20) and
+  Gemini makes the picture; near-duplicate pictures (difference hash, last
+  180 days) are regenerated with a new angle up to 3 times; Gemini failing
+  on the last attempt falls back to the blog illustration with a warning.
+  New full-bleed photo layout with the white logo file. New
+  `settings.festivals` (calendar seeded Christmas 2026 → Diwali 2027) and
+  channel `instagram_festival`: one greeting DRAFT per festival and date,
+  made `leadDays` before, planned for `postAt` on the day. Post origin gets
+  `festival`; the board also lists running social jobs. The Gemini Test
+  checks the photo model too. Nothing is published automatically.
+- Files: src/content/settings.js, src/content/lib/photo.js (new),
+  src/content/lib/banner.js (`renderPhotoSquare`,
+  `computePhotoSquareLayout`), src/content/channels/instagram/{stages,prompts}.js,
+  src/content/channels/index.js, src/content/channels/blog/deps.js
+  (`recentImages`), src/content/dispatcher.js (`syncFestivals`),
+  src/content/statuses.js, src/content/board.js, src/content/socialOrigin.js,
+  src/content/providers/gemini.js, src/models/content/contentJob.js
+  (`festival`), src/models/socialPost.js, src/services/mcp/{socialTools,socialSchemas}.js,
+  test/contentInstagramPhotos.test.js (new, 11), test/contentInstagram.test.js,
+  test/mcpSocialDrafts.test.js, docs/CONTENT_AUTOMATION.md
+- Validation: `node --test test/mcp*.test.js test/content*.test.js
+test/social*.test.js` → 275/275 pass (Gemini, Claude and Cloudinary
+  faked). No real Gemini image was generated; not deployed.
+- Limitations: Nano Banana needs a Gemini key with image generation
+  (billing) enabled. Festival dates after Diwali 2027 must be added in the
+  CRM. The scene check is textual (trigrams), not semantic.
+
 ## 2026-12-07
 
 ### Social posts: show where each post's image came from

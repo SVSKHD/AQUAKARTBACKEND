@@ -1,26 +1,45 @@
 import { createHash } from "node:crypto";
 import { validateCaption } from "../../../services/mcp/instagramTools.js";
-import { renderSquareBanner, SQUARE } from "../../lib/banner.js";
+import {
+  renderPhotoSquare,
+  renderSquareBanner,
+  SQUARE,
+} from "../../lib/banner.js";
+import { generatePhoto, similarScene } from "../../lib/photo.js";
+import { MAX_ATTEMPTS } from "../../statuses.js";
 import { StageError, toStageError } from "../blog/stages.js";
 import {
+  FESTIVAL_SYSTEM_PROMPT,
   INSTAGRAM_SYSTEM_PROMPT,
   buildCaptionPrompt,
+  buildFestivalPrompt,
   captionSchema,
+  festivalSchema,
+  photoCaptionSchema,
 } from "./prompts.js";
 
-// Instagram square post for a slot's blog (channel "instagram_square", job
-// kind "social"). Queued by the dispatcher once the slot's blog draft is
-// saved. It reuses that slot's illustration and banner text, so the post
-// matches the blog banner, and ends as an UNPUBLISHED Instagram draft in
-// CRM → Social Posts. Staff approve and publish it there; nothing here can
-// post to Instagram (deps.social only creates and reads drafts).
+// Instagram posts made by Blog Automation. Each ends as an UNPUBLISHED
+// Instagram draft in CRM → Social Posts; staff approve and publish it there.
+// Nothing here can post to Instagram (deps.social only creates and reads
+// drafts).
 //
+// instagram_square (job kind "social"): queued once a slot's blog draft is
+// saved, made from that blog.
 //   plan     - load the source slot job: blog, banner text, illustration
-//   write    - Claude writes the caption and alt text
-//   image    - reuse the slot's illustration (no new image)
-//   brand    - render the 1000x1000 square with the real logo file
+//   write    - Claude writes the caption and alt text (and, for a photo,
+//              the scene, different from recent ones)
+//   image    - Gemini photo (settings.instagram.imageSource "gemini_photo";
+//              different from recent pictures) or the slot's illustration;
+//              a failed photo falls back to the illustration
+//   brand    - 1000x1000: full-bleed photo with the WHITE logo, or the
+//              illustration layout with the original logo
 //   validate - size, logo zone, caption within Instagram's rules
 //   draft    - store the image and create the Instagram draft
+//
+// instagram_festival (job kind "social"): one per festival and date from
+// settings.festivals, made leadDays before. Same steps; Claude writes the
+// greeting and the scene, Gemini makes the photo (no illustration to fall
+// back to, so a failure retries and then alerts).
 
 const sha256 = (buffer) => createHash("sha256").update(buffer).digest("hex");
 
@@ -39,83 +58,71 @@ const captionProblem = (caption) => {
   }
 };
 
-export const squarePlanStage = async ({ job, deps }) => {
-  const source = await deps.sourceJobs.load(job.sourceJob);
-  if (!source)
-    throw permanent(
-      "SOURCE_NOT_FOUND",
-      `Job ${job.sourceJob} no longer exists`,
+const usesPhoto = (settings) =>
+  (settings?.instagram?.imageSource || "gemini_photo") === "gemini_photo";
+
+// Recent Instagram pictures (hash + scene), newest first. A failed lookup
+// only weakens the duplicate check; it never stops the post.
+const loadRecent = async (deps, log) => {
+  try {
+    return (await deps.recentImages?.list({ now: deps.clock?.() })) || [];
+  } catch (error) {
+    log?.warn?.(
+      "content-automation: recent images lookup failed:",
+      error?.message,
     );
-  if (source.job.status !== "drafted")
-    throw permanent(
-      "SOURCE_NOT_DRAFTED",
-      `${job.sourceJob} is at "${source.job.status}", not drafted`,
+    return [];
+  }
+};
+const recentScenesOf = (recent, limit = 20) =>
+  recent
+    .map((item) => item.scene)
+    .filter(Boolean)
+    .slice(0, limit);
+
+const checkScene = (scene, recentScenes) => {
+  const similar = similarScene(scene, recentScenes);
+  // Retryable: the next attempt asks Claude again.
+  if (similar)
+    throw new StageError(
+      "DUPLICATE_SCENE",
+      `Scene too close to a recent post (${Math.round(similar.score * 100)}% alike): "${similar.scene.slice(0, 80)}"`,
     );
-  const { write, image } = source.outputs;
-  if (!write?.banner || !write?.blog?.title || !image?.url)
-    throw permanent(
-      "SOURCE_INCOMPLETE",
-      `${job.sourceJob} has no banner text or illustration to reuse`,
-    );
-  return {
-    output: {
-      sourceJob: job.sourceJob,
-      blogId: source.outputs.draft?.blogId || null,
-      title: write.blog.title,
-      shortDescription: write.blog.shortDescription || null,
-      keyword: write.primaryKeyword || null,
-      banner: {
-        eyebrow: write.banner.eyebrow,
-        headline: write.banner.headline,
-        subline: write.banner.subline,
-      },
-      illustrationUrl: image.url,
-      illustrationProvider: image.provider || null,
-      illustrationModel: image.model || null,
-      scheduledFor: source.job.draftBy
-        ? new Date(source.job.draftBy).toISOString()
-        : null,
-    },
-  };
 };
 
-export const squareWriteStage = async ({ outputs, signal, deps }) => {
-  const { plan } = outputs;
-  const { data, model, usage } = await deps.claudeJson({
-    system: INSTAGRAM_SYSTEM_PROMPT,
-    prompt: buildCaptionPrompt(plan),
-    schema: captionSchema,
-    maxTokens: 4000,
-    effort: "low",
-    timeoutMs: 90 * 1000,
-    signal,
+const photoOutput = async ({ scene, settings, signal, deps }) => {
+  const recent = await loadRecent(deps);
+  const generate = deps.images?.gemini;
+  if (!generate)
+    throw new StageError("NOT_CONFIGURED", "Gemini image provider missing");
+  const model = settings.instagram.photoModel;
+  let photo;
+  try {
+    photo = await generatePhoto({ generate, model, scene, recent, signal });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new StageError(
+      error?.code || "PHOTO_FAILED",
+      `Gemini photo failed: ${String(error?.message || error).slice(0, 200)}`,
+      { retryable: error?.retryable !== false },
+    );
+  }
+  const uploaded = await deps.uploader.uploadImage(photo.buffer, {
+    publicId: `aquakart/content/photo/${sha256(photo.buffer).slice(0, 32)}`,
   });
-  // A caption Instagram would refuse is rewritten on the next attempt.
-  const problem = captionProblem(data.caption);
-  if (problem) throw new StageError("INVALID_CAPTION", problem);
   return {
-    output: {
-      // Shaped like the blog write output where later steps read it.
-      blog: { title: plan.title },
-      banner: plan.banner,
-      caption: data.caption.trim(),
-      altText: data.altText.trim(),
-      model,
-      usage,
-    },
+    kind: "photo",
+    provider: "gemini",
+    model: photo.model || model,
+    url: uploaded.secure_url,
+    hash: photo.hash,
+    scene,
+    variation: photo.variation,
+    reused: false,
   };
 };
 
-// Same illustration as the blog banner: nothing new is generated.
-export const squareImageStage = async ({ outputs }) => ({
-  output: {
-    provider: outputs.plan.illustrationProvider,
-    url: outputs.plan.illustrationUrl,
-    reused: true,
-  },
-});
-
-export const squareBrandStage = async ({ outputs, settings, deps }) => {
+const brandOutput = async ({ outputs, settings, deps, text }) => {
   const fonts = await deps.checkFonts();
   if (!fonts.ok)
     throw permanent(
@@ -123,20 +130,23 @@ export const squareBrandStage = async ({ outputs, settings, deps }) => {
       `Banner fonts missing: ${fonts.missing.join(", ")}`,
     );
   const { logo: logoSettings } = settings.images;
-  const [illustration, logo] = await Promise.all([
+  const photo = outputs.image.kind === "photo";
+  const [picture, logo] = await Promise.all([
     deps.download(outputs.image.url),
-    deps.loadLogo(logoSettings.originalUrl),
+    // White logo on the dark photo scrim, original on the light layout.
+    deps.loadLogo(photo ? logoSettings.whiteUrl : logoSettings.originalUrl),
   ]);
-  const text = outputs.write.banner;
-  const square = await renderSquareBanner({
-    illustration,
+  const common = {
     logo,
     eyebrow: text.eyebrow,
     headline: text.headline,
     subline: text.subline,
     widthPercent: logoSettings.widthPercent,
     clearSpaceRatio: logoSettings.clearSpaceRatio,
-  });
+  };
+  const square = photo
+    ? await renderPhotoSquare({ photo: picture, ...common })
+    : await renderSquareBanner({ illustration: picture, ...common });
   const hash = sha256(square.buffer);
   const uploaded = await deps.uploader.uploadImage(square.buffer, {
     publicId: `aquakart/content/square/${hash.slice(0, 32)}`,
@@ -193,18 +203,23 @@ export const squareCheckStage = async ({ outputs }) => {
       "VALIDATION_FAILED",
       `Instagram post not ready: ${failed.map((c) => c.detail).join("; ")}`,
     );
-  return { output: { ok: true, checks, warnings: [] } };
+  const warnings = outputs.image?.fallback
+    ? [
+        `Gemini photo failed, used the blog illustration: ${outputs.image.fallback}`,
+      ]
+    : [];
+  return { output: { ok: true, checks, warnings } };
 };
 
 // Stores the square through the blog media pipeline, then creates the
 // Instagram draft. The social client can only create and read drafts.
-export const squareDraftStage = async ({ job, outputs, deps }) => {
-  const { plan, write, brand } = outputs;
+const createDraft = async ({ job, outputs, deps, title, notes, origin }) => {
+  const { write, brand, image } = outputs;
   let media;
   try {
-    const image = await deps.download(brand.url);
+    const buffer = await deps.download(brand.url);
     ({ media } = await deps.drafts.uploadBanner({
-      buffer: image,
+      buffer,
       idempotencyKey: `content:${job.key}:square:${brand.sha256.slice(0, 24)}`,
     }));
   } catch (error) {
@@ -215,18 +230,17 @@ export const squareDraftStage = async ({ job, outputs, deps }) => {
   try {
     ({ post } = await deps.social.createDraft({
       mediaId: media.mediaId,
-      title: plan.title.slice(0, 150),
+      title: title.slice(0, 150),
       platforms: ["instagram"],
       caption: write.caption,
       altText: write.altText,
-      notes: `Automated Instagram post for ${plan.sourceJob}${plan.blogId ? ` (blog ${plan.blogId})` : ""}. Review the caption, then approve and publish.`,
-      scheduledFor: plan.scheduledFor || undefined,
+      notes,
+      scheduledFor: outputs.plan.scheduledFor || undefined,
       origin: {
-        imageProvider: plan.illustrationProvider || undefined,
-        imageModel: plan.illustrationModel || undefined,
+        imageProvider: image?.provider || undefined,
+        imageModel: image?.model || undefined,
         captionModel: write.model || undefined,
-        contentJob: plan.sourceJob,
-        blogId: plan.blogId ? String(plan.blogId) : undefined,
+        ...origin,
       },
       idempotencyKey: `content:${job.key}:social:${brand.sha256.slice(0, 24)}`,
     }));
@@ -239,7 +253,138 @@ export const squareDraftStage = async ({ job, outputs, deps }) => {
       "READBACK_FAILED",
       `Instagram draft is "${post?.status || "missing"}"`,
     );
+  return { post, media };
+};
 
+// --- instagram_square ------------------------------------------------------
+
+export const squarePlanStage = async ({ job, settings, deps }) => {
+  const source = await deps.sourceJobs.load(job.sourceJob);
+  if (!source)
+    throw permanent(
+      "SOURCE_NOT_FOUND",
+      `Job ${job.sourceJob} no longer exists`,
+    );
+  if (source.job.status !== "drafted")
+    throw permanent(
+      "SOURCE_NOT_DRAFTED",
+      `${job.sourceJob} is at "${source.job.status}", not drafted`,
+    );
+  const { write, image } = source.outputs;
+  if (!write?.banner || !write?.blog?.title || !image?.url)
+    throw permanent(
+      "SOURCE_INCOMPLETE",
+      `${job.sourceJob} has no banner text or illustration to reuse`,
+    );
+  const photo = usesPhoto(settings);
+  return {
+    output: {
+      sourceJob: job.sourceJob,
+      blogId: source.outputs.draft?.blogId || null,
+      title: write.blog.title,
+      shortDescription: write.blog.shortDescription || null,
+      keyword: write.primaryKeyword || null,
+      banner: {
+        eyebrow: write.banner.eyebrow,
+        headline: write.banner.headline,
+        subline: write.banner.subline,
+      },
+      illustrationUrl: image.url,
+      illustrationProvider: image.provider || null,
+      illustrationModel: image.model || null,
+      photo,
+      recentScenes: photo ? recentScenesOf(await loadRecent(deps)) : [],
+      scheduledFor: source.job.draftBy
+        ? new Date(source.job.draftBy).toISOString()
+        : null,
+    },
+  };
+};
+
+export const squareWriteStage = async ({ outputs, signal, deps }) => {
+  const { plan } = outputs;
+  const photo = Boolean(plan.photo);
+  const { data, model, usage } = await deps.claudeJson({
+    system: INSTAGRAM_SYSTEM_PROMPT,
+    prompt: buildCaptionPrompt({ ...plan, photo }),
+    schema: photo ? photoCaptionSchema : captionSchema,
+    maxTokens: 4000,
+    effort: "low",
+    timeoutMs: 90 * 1000,
+    signal,
+  });
+  // A caption Instagram would refuse is rewritten on the next attempt.
+  const problem = captionProblem(data.caption);
+  if (problem) throw new StageError("INVALID_CAPTION", problem);
+  if (photo) checkScene(data.scene, plan.recentScenes || []);
+  return {
+    output: {
+      // Shaped like the blog write output where later steps read it.
+      blog: { title: plan.title },
+      banner: plan.banner,
+      caption: data.caption.trim(),
+      altText: data.altText.trim(),
+      ...(photo ? { scene: data.scene.trim() } : {}),
+      model,
+      usage,
+    },
+  };
+};
+
+const reuseIllustration = (plan, fallback = null) => ({
+  kind: "illustration",
+  provider: plan.illustrationProvider,
+  model: plan.illustrationModel || null,
+  url: plan.illustrationUrl,
+  reused: true,
+  ...(fallback ? { fallback } : {}),
+});
+
+// Gemini photo, or the slot's illustration (setting, or Gemini failing on
+// the last attempt, so the post is never lost).
+export const squareImageStage = async ({
+  job,
+  outputs,
+  settings,
+  signal,
+  deps,
+}) => {
+  const { plan, write = {} } = outputs;
+  if (!plan.photo || !write.scene) return { output: reuseIllustration(plan) };
+  try {
+    return {
+      output: await photoOutput({ scene: write.scene, settings, signal, deps }),
+    };
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    const lastAttempt =
+      error?.retryable === false || (job?.attempts || 0) + 1 >= MAX_ATTEMPTS;
+    if (!lastAttempt) throw error;
+    return {
+      output: reuseIllustration(
+        plan,
+        String(error?.message || error).slice(0, 200),
+      ),
+    };
+  }
+};
+
+export const squareBrandStage = async ({ outputs, settings, deps }) =>
+  brandOutput({ outputs, settings, deps, text: outputs.write.banner });
+
+export const squareDraftStage = async ({ job, outputs, deps }) => {
+  const { plan } = outputs;
+  const { post, media } = await createDraft({
+    job,
+    outputs,
+    deps,
+    title: plan.title,
+    notes: `Automated Instagram post for ${plan.sourceJob}${plan.blogId ? ` (blog ${plan.blogId})` : ""}. Review the caption, then approve and publish.`,
+    origin: {
+      contentJob: plan.sourceJob,
+      blogId: plan.blogId ? String(plan.blogId) : undefined,
+    },
+  });
   return {
     output: {
       postId: post.postId,
@@ -260,5 +405,108 @@ export const instagramSquareChannel = Object.freeze({
     brand: squareBrandStage,
     validate: squareCheckStage,
     draft: squareDraftStage,
+  }),
+});
+
+// --- instagram_festival ----------------------------------------------------
+
+export const festivalPlanStage = async ({ job, deps }) => {
+  const festival = job.festival;
+  if (!festival?.name || !festival?.date)
+    throw permanent("FESTIVAL_MISSING", `${job.key} has no festival details`);
+  const recent = await loadRecent(deps);
+  return {
+    output: {
+      festival: {
+        name: festival.name,
+        date: festival.date,
+        note: festival.note || null,
+      },
+      title: `${festival.name} ${festival.date.slice(0, 4)} greeting`,
+      recentScenes: recentScenesOf(recent),
+      scheduledFor: job.draftBy ? new Date(job.draftBy).toISOString() : null,
+    },
+  };
+};
+
+export const festivalWriteStage = async ({ outputs, signal, deps }) => {
+  const { plan } = outputs;
+  const { data, model, usage } = await deps.claudeJson({
+    system: FESTIVAL_SYSTEM_PROMPT,
+    prompt: buildFestivalPrompt({
+      festival: plan.festival,
+      year: plan.festival.date.slice(0, 4),
+      recentScenes: plan.recentScenes || [],
+    }),
+    schema: festivalSchema,
+    maxTokens: 4000,
+    effort: "low",
+    timeoutMs: 90 * 1000,
+    signal,
+  });
+  const problem = captionProblem(data.caption);
+  if (problem) throw new StageError("INVALID_CAPTION", problem);
+  checkScene(data.scene, plan.recentScenes || []);
+  return {
+    output: {
+      blog: { title: plan.title },
+      banner: {
+        eyebrow: data.eyebrow.trim(),
+        headline: data.headline.trim(),
+        subline: data.subline.trim(),
+      },
+      caption: data.caption.trim(),
+      altText: data.altText.trim(),
+      scene: data.scene.trim(),
+      model,
+      usage,
+    },
+  };
+};
+
+export const festivalImageStage = async ({
+  outputs,
+  settings,
+  signal,
+  deps,
+}) => ({
+  output: await photoOutput({
+    scene: outputs.write.scene,
+    settings,
+    signal,
+    deps,
+  }),
+});
+
+export const festivalDraftStage = async ({ job, outputs, deps }) => {
+  const { plan } = outputs;
+  const { post, media } = await createDraft({
+    job,
+    outputs,
+    deps,
+    title: plan.title,
+    notes: `Festival greeting for ${plan.festival.name} on ${plan.festival.date}. Check the greeting and the photo, then approve and publish on the day.`,
+    origin: { contentJob: job.key, festival: plan.festival.name },
+  });
+  return {
+    output: {
+      postId: post.postId,
+      status: post.status,
+      imageUrl: post.image?.imageUrl || null,
+      mediaId: media.mediaId,
+      festival: plan.festival.name,
+    },
+  };
+};
+
+export const instagramFestivalChannel = Object.freeze({
+  name: "instagram_festival",
+  stages: Object.freeze({
+    plan: festivalPlanStage,
+    write: festivalWriteStage,
+    image: festivalImageStage,
+    brand: squareBrandStage,
+    validate: squareCheckStage,
+    draft: festivalDraftStage,
   }),
 });

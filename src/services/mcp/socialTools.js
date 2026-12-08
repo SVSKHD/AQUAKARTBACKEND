@@ -87,6 +87,7 @@ const ORIGIN_KEYS = [
   "captionModel",
   "contentJob",
   "blogId",
+  "festival",
 ];
 const originFields = (origin) =>
   Object.fromEntries(
@@ -116,6 +117,7 @@ export const originView = (post) => {
     captionModel: stored.captionModel || null,
     contentJob: stored.contentJob || null,
     blogId: stored.blogId || null,
+    festival: stored.festival || null,
   };
 };
 

@@ -75,6 +75,7 @@ export const createSocialOriginResolver = ({
         captionModel: write.model || null,
         contentJob: plan.sourceJob || null,
         blogId: plan.blogId ? String(plan.blogId) : null,
+        festival: plan.festival?.name || null,
       });
     }
   };

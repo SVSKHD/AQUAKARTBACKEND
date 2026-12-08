@@ -51,6 +51,7 @@ export const CHANNELS = Object.freeze([
   "blog",
   "blog_banner",
   "instagram_square",
+  "instagram_festival",
 ]);
 export const JOB_KINDS = Object.freeze(["slot", "buffer", "banner", "social"]);
 

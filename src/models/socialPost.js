@@ -90,6 +90,7 @@ const SocialPostSchema = new mongoose.Schema(
       captionModel: String,
       contentJob: String, // the blog slot job the post was made from
       blogId: String,
+      festival: String, // festival greeting posts: the festival
     },
     // sha256(poster sha + caption + platforms): the same post can't be
     // drafted twice.

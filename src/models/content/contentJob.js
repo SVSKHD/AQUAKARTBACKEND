@@ -22,6 +22,11 @@ const HistorySchema = new mongoose.Schema(
   { _id: false },
 );
 
+const FestivalSchema = new mongoose.Schema(
+  { name: String, date: String, note: String },
+  { _id: false },
+);
+
 const ContentJobSchema = new mongoose.Schema(
   {
     key: { type: String, required: true, unique: true }, // `${date}:${slot}`
@@ -68,6 +73,8 @@ const ContentJobSchema = new mongoose.Schema(
     // Social jobs only: the slot (or spare) job whose banner and blog this
     // Instagram post is made from.
     sourceJob: { type: String, default: null },
+    // instagram_festival jobs: the festival from settings.festivals.
+    festival: { type: FestivalSchema, default: undefined },
     history: { type: [HistorySchema], default: [] },
   },
   { timestamps: true },

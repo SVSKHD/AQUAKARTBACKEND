@@ -121,6 +121,8 @@ test("the square banner renders as a 1000x1000 JPEG with the real logo", async (
     assert.ok(!intersects(box, out.layout.logoZone));
 });
 
+const ILLUSTRATION = { instagram: { imageSource: "blog_illustration" } };
+
 const source = (over = {}) => ({
   job: {
     key: "2026-12-05:afternoon",
@@ -143,6 +145,7 @@ test("plan reuses the slot's banner and stops for good without a drafted source"
   const job = { sourceJob: "2026-12-05:afternoon" };
   const ok = await squarePlanStage({
     job,
+    settings: ILLUSTRATION,
     deps: { sourceJobs: { load: async () => source() } },
   });
   assert.equal(
@@ -170,6 +173,7 @@ test("write asks Claude for a caption and rejects one Instagram would refuse", a
   const plan = (
     await squarePlanStage({
       job: { sourceJob: "k" },
+      settings: ILLUSTRATION,
       deps: { sourceJobs: { load: async () => source() } },
     })
   ).output;
@@ -202,6 +206,7 @@ test("image reuses the slot's illustration; brand and check make a valid square"
   const plan = (
     await squarePlanStage({
       job: { sourceJob: "k" },
+      settings: ILLUSTRATION,
       deps: { sourceJobs: { load: async () => source() } },
     })
   ).output;
@@ -264,6 +269,7 @@ test("draft stores the square and creates an Instagram DRAFT only", async () => 
       url: "https://res.cloudinary.com/demo/sq.jpg",
       sha256: "e".repeat(64),
     },
+    image: { provider: "svg", model: "claude-haiku-5-5" },
   };
   const result = await squareDraftStage({
     job: { key: "2026-12-05:ig-afternoon", attempts: 0 },

@@ -156,6 +156,30 @@ const sourceJobs = {
   },
 };
 
+// Pictures and scenes made for Instagram recently (photo squares and
+// festival greetings), for the duplicate checks. Newest first.
+const RECENT_IMAGE_DAYS = 180;
+const recentImages = {
+  async list({ now = Date.now(), days = RECENT_IMAGE_DAYS, limit = 300 } = {}) {
+    const { default: Output } =
+      await import("../../../models/content/contentOutput.js");
+    const rows = await Output.find({
+      stage: "image",
+      "data.hash": { $type: "string" },
+      savedAt: { $gte: new Date(now - days * 24 * 60 * 60 * 1000) },
+    })
+      .select("job data.hash data.scene savedAt")
+      .sort({ savedAt: -1 })
+      .limit(limit)
+      .lean();
+    return rows.map((row) => ({
+      ref: String(row.job),
+      hash: row.data?.hash || null,
+      scene: row.data?.scene || null,
+    }));
+  },
+};
+
 const toBuffer = (value) =>
   Buffer.isBuffer(value) ? value : value?.buffer || value;
 
@@ -205,6 +229,7 @@ export const createBlogDeps = ({ getSecret, clock = Date.now }) => {
       return buffer;
     },
     checkFonts,
+    recentImages,
     drafts: lazyDrafts(),
     liveImages: lazyLiveImages(),
     social: lazySocial(),

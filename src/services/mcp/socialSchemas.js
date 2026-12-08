@@ -121,6 +121,7 @@ export const socialPostShape = z.object({
     captionModel: z.string().nullable(),
     contentJob: z.string().nullable(),
     blogId: z.string().nullable(),
+    festival: z.string().nullable(),
   }),
   review: z
     .object({

@@ -18,11 +18,24 @@ export const captionSchema = z.object({
   altText: text(20, 300),
 });
 
+// With a Gemini photo: Claude also describes the photo to make.
+export const photoCaptionSchema = captionSchema.extend({
+  scene: text(40, 400),
+});
+
+const SCENE_RULES = (
+  recentScenes,
+) => `- scene: describe ONE photo-realistic photograph for this post in 1-3 sentences: who and what is in it, where (an Indian home, kitchen, balcony, shop or neighbourhood), the light and the mood. Show real situations (a family filling a glass from a wall-mounted RO purifier, a technician servicing a filter, limescale on a tap…). No text, signs, logos or brand names in the scene. Do not show deities or religious figures.
+- The scene must be clearly different from these recent ones (different place, people, objects and angle):
+${recentScenes.length ? recentScenes.map((s) => `  * ${s}`).join("\n") : "  (none yet)"}`;
+
 export const buildCaptionPrompt = ({
   title,
   shortDescription,
   keyword,
   banner,
+  photo = false,
+  recentScenes = [],
 }) =>
   `Write the Instagram caption for a square post that shows this banner. The post promotes a helpful AquaKart blog article.
 
@@ -33,4 +46,42 @@ Rules:
 - caption: a strong first line (it shows before "more"), then 2-4 short lines with one or two practical tips from the topic, then one call to action such as "Follow @aquakart.co.in for more water tips" or "DM us for a free water test". Plain text, a few line breaks, at most 3 emoji.
 - No links or URLs (Instagram captions can't link). No prices, offers or claims you can't support.
 - End with 5-10 relevant hashtags on the last line (e.g. #WaterPurifier #ROWater #Hyderabad #AquaKart), no more than 10.
-- altText: describe the banner image for screen readers in one sentence.`;
+- altText: describe the ${photo ? "photo with its headline" : "banner image"} for screen readers in one sentence.
+${photo ? SCENE_RULES(recentScenes) : ""}`;
+
+// Festival greeting posts.
+export const FESTIVAL_SYSTEM_PROMPT = [
+  INSTAGRAM_SYSTEM_PROMPT,
+  "For festivals you write warm, respectful greetings that suit all",
+  "communities in India. You never mock or misrepresent customs, never show",
+  "deities or religious figures, and never turn a greeting into a sales",
+  "pitch.",
+].join(" ");
+
+export const festivalSchema = z.object({
+  eyebrow: text(3, 32),
+  headline: text(4, 44),
+  subline: text(10, 90),
+  scene: text(40, 400),
+  caption: text(60, 1200),
+  altText: text(20, 300),
+});
+
+export const buildFestivalPrompt = ({
+  festival,
+  year,
+  recentScenes = [],
+  pastGreetings = [],
+}) =>
+  `Write AquaKart's Instagram greeting post for ${festival.name} (${festival.date}).
+${festival.note ? `About it: ${festival.note}\n` : ""}
+Return:
+- eyebrow: a short line above the headline, e.g. "Festival greetings" or "AquaKart wishes you".
+- headline: the greeting itself, e.g. "Happy ${festival.name}" (at most 44 characters).
+- subline: one warm line, optionally with a gentle water/health touch (e.g. "Pure water, happy homes"), no offers or prices.
+- caption: 2-4 short lines of greeting, at most 3 emoji, then 5-8 hashtags on the last line (#Happy${festival.name.replace(/[^A-Za-z0-9]/g, "")} #AquaKart #Hyderabad …). No links, prices, offers or claims.
+- altText: one sentence describing the photo and its greeting for screen readers.
+- scene: ONE photo-realistic photograph that captures ${festival.name} in an Indian home or neighbourhood (typical decorations, lamps, colours, food, family moments of this festival). Where it fits naturally, a clean water element (a glass of water, a wall-mounted water purifier in the background), never forced. No text, signs, logos or brand names. No deities or religious figures.
+- The scene must be clearly different from these recent ones:
+${recentScenes.length ? recentScenes.map((s) => `  * ${s}`).join("\n") : "  (none yet)"}
+${pastGreetings.length ? `- Don't repeat these earlier greeting lines:\n${pastGreetings.map((s) => `  * ${s}`).join("\n")}\n` : ""}This post is for ${year}.`;

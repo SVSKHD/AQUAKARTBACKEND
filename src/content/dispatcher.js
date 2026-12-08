@@ -3,6 +3,7 @@ import { CONTENT_CHANNELS } from "./channels/index.js";
 import { LIMITS } from "./lib/timeout.js";
 import { addDays, localDate, slotInstant } from "./lib/time.js";
 import { runContentJob } from "./runner.js";
+import { festivalSlot } from "./settings.js";
 import { jobKey } from "./statuses.js";
 
 // One dispatch = one run of the "content-automation" scheduler job:
@@ -125,6 +126,56 @@ export const createContentDispatcher = ({
     return counts;
   };
 
+  // Festival greetings: one instagram_festival job per enabled festival and
+  // date (unique key `${date}:fest-<name>`, so never twice), created from
+  // leadDays before the date until its post time. Never breaks a blog run.
+  const syncFestivals = async (settings, now = new Date(clock())) => {
+    const festivals = settings.festivals;
+    const created = [];
+    if (!festivals?.enabled || !festivals.list?.length) return created;
+    const today = localDate(now, settings.timezone);
+    for (const festival of festivals.list) {
+      if (!festival.enabled) continue;
+      const from = addDays(festival.date, -festivals.leadDays);
+      if (today < from || today > festival.date) continue;
+      const draftBy = slotInstant(
+        festival.date,
+        festivals.postAt,
+        settings.timezone,
+      );
+      if (draftBy <= now) continue;
+      const slot = festivalSlot(festival.name);
+      const key = jobKey(festival.date, slot);
+      try {
+        const result = await store.ensureSlotJob(
+          {
+            key,
+            channel: "instagram_festival",
+            kind: "social",
+            date: festival.date,
+            slot,
+            timezone: settings.timezone,
+            prepareAt: now,
+            draftBy,
+            festival: {
+              name: festival.name,
+              date: festival.date,
+              ...(festival.note ? { note: festival.note } : {}),
+            },
+          },
+          now,
+        );
+        if (result.created) created.push(key);
+      } catch (error) {
+        log.error?.(
+          "content-automation: planning a festival post failed:",
+          error?.message,
+        );
+      }
+    }
+    return created;
+  };
+
   // Automation switched off: drop slot jobs that never started.
   const clearUntouched = async (now = new Date(clock())) =>
     store.removeUntouched({ fromDate: "0000-00-00", keepKeys: [] }, now);
@@ -135,6 +186,7 @@ export const createContentDispatcher = ({
 
     const startedAt = clock();
     const planned = await syncSlots(settings, new Date(startedAt));
+    planned.festivals = await syncFestivals(settings, new Date(startedAt));
     const missed = await store.markMissed(new Date(startedAt));
     const buffersUsed = [];
     // Buffer fallback: a spare finished post is drafted for a lost slot.
