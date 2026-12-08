@@ -318,11 +318,26 @@ Settings). Stages (`src/content/channels/instagram/stages.js`):
   prices or claims) and alt text; a caption Instagram would refuse
   (`validateCaption`: 2,200 characters, 30 hashtags, 20 mentions, no HTML)
   is retried.
-- image: the slot's illustration, reused (nothing new generated).
-- brand: `renderSquareBanner` (`src/content/lib/banner.js`): 1000x1000 JPEG,
-  same colours and fonts, the real logo file top-left in its reserved zone,
-  text below, illustration under it; uploaded to
-  `aquakart/content/square/<sha>`.
+- image: depends on `settings.instagram.imageSource`:
+  - `gemini_photo` (default): the write step also has Claude describe ONE
+    photo-realistic scene, different from the last 20 Instagram scenes
+    (listed in the prompt; a scene ≥ 60 % alike by trigrams is retried as
+    `DUPLICATE_SCENE`). Gemini (`settings.instagram.photoModel`, default
+    `gemini-2.5-flash-image` = Nano Banana, key `GEMINI_KEY`) makes the
+    photo (`src/content/lib/photo.js`). Its 64-bit difference hash is
+    compared with Instagram pictures from the last 180 days (image-stage
+    outputs with `data.hash`); a picture closer than 10 bits is asked again
+    with a different angle, up to 3 times (`DUPLICATE_IMAGE` after that).
+    Uploaded to `aquakart/content/photo/<sha>`. If Gemini still fails on the
+    last attempt, the slot's illustration is used and validate records a
+    warning.
+  - `blog_illustration`: the slot's illustration, reused.
+- brand: photo → `renderPhotoSquare`: the photo fills 1000x1000, a dark scrim
+  top-left carries the WHITE logo file (`images.logo.whiteUrl`) in its
+  reserved zone, white text on a navy scrim at the bottom. Illustration →
+  `renderSquareBanner`: same colours and fonts as the blog banner, the
+  original logo file top-left, text below, illustration under it. Both
+  uploaded to `aquakart/content/square/<sha>`.
 - validate (`squareCheckStage`): size, logo zone, caption rules.
 - draft: stores the image through the blog media pipeline and creates an
   Instagram post draft with the existing social tools
@@ -333,6 +348,25 @@ Settings). Stages (`src/content/channels/instagram/stages.js`):
 
 The board lists these jobs under `social.jobs` (`socialPostId` on each);
 alerts say "Instagram post ready for approval".
+
+## Festival greeting drafts
+
+`settings.festivals` (`enabled`, `leadDays` 1-7, `postAt` HH:MM, `list` of
+`{ name, date YYYY-MM-DD, enabled, note? }`, edited in CRM Settings; seeded
+with Christmas 2026 to Diwali 2027; lunar dates must be checked each year).
+Each dispatch (`syncFestivals`) creates one job `<date>:fest-<name>`
+(channel `instagram_festival`, kind `social`, `festival` on the job) for
+each enabled festival from `leadDays` before its date until `postAt` on the
+day (the draft deadline and the post's `scheduledFor`). The unique
+(date, slot) key means one greeting per festival and date; the same name
+twice on a date is refused by settings validation. Stages: plan (festival,
+recent scenes) → write (Claude: eyebrow, headline e.g. "Happy Diwali",
+subline, scene, caption, alt text; respectful, no deities or religious
+figures, no sales pitch; scene duplicate check) → image (Gemini photo with
+the picture duplicate check; no fallback, so failures retry and then alert)
+→ brand (photo square) → validate → draft (post title "<Festival> <year>
+greeting", origin `festival`). The board shows running festival jobs on
+any date.
 
 ## Tests
 

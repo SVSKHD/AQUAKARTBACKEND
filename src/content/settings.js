@@ -115,8 +115,51 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // After each slot's blog draft: the same banner as a 1000x1000 Instagram
   // draft with a Claude caption, waiting for approval in CRM → Social Posts.
   // Nothing is posted automatically.
-  instagram: { squareDrafts: true },
+  // imageSource: "gemini_photo" = Claude describes a photo scene and Gemini
+  // (Nano Banana, photoModel) makes a photo-realistic picture; the text and
+  // the real logo are laid on top. "blog_illustration" = reuse the slot's
+  // blog illustration (the earlier behaviour; also the fallback when Gemini
+  // fails).
+  instagram: {
+    squareDrafts: true,
+    imageSource: "gemini_photo",
+    photoModel: "gemini-2.5-flash-image",
+  },
+  // Festival greeting posts: one Instagram DRAFT per festival, made
+  // leadDays before the date and planned for postAt on the day. Dates move
+  // every year (lunar calendar): check them in the CRM.
+  festivals: {
+    enabled: true,
+    leadDays: 2,
+    postAt: "08:00",
+    list: [
+      { name: "Christmas", date: "2026-12-25", enabled: true },
+      { name: "New Year", date: "2027-01-01", enabled: true },
+      { name: "Makar Sankranti", date: "2027-01-14", enabled: true },
+      { name: "Republic Day", date: "2027-01-26", enabled: true },
+      { name: "World Water Day", date: "2027-03-22", enabled: true },
+      { name: "Holi", date: "2027-03-22", enabled: true },
+      { name: "Ugadi", date: "2027-04-07", enabled: true },
+      { name: "Independence Day", date: "2027-08-15", enabled: true },
+      { name: "Dussehra", date: "2027-10-09", enabled: true },
+      { name: "Diwali", date: "2027-10-29", enabled: true },
+    ],
+  },
 });
+
+const DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const realDate = (value) => {
+  const at = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === value;
+};
+// Festival name -> job slot ("fest-makar-sankranti").
+export const festivalSlot = (name) =>
+  `fest-${String(name)
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40)}`;
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const minutes = (hhmm) => {
@@ -195,9 +238,51 @@ export const settingsSchema = z
     }),
     instagram: z.strictObject({
       squareDrafts: z.boolean(),
+      imageSource: z.enum(["gemini_photo", "blog_illustration"]),
+      photoModel: z.string().trim().min(3).max(120),
+    }),
+    festivals: z.strictObject({
+      enabled: z.boolean(),
+      leadDays: z.number().int().min(1).max(7),
+      postAt: z.string().regex(TIME, "Use HH:MM (24-hour)"),
+      list: z
+        .array(
+          z.strictObject({
+            name: z
+              .string()
+              .trim()
+              .min(2)
+              .max(60)
+              .refine(
+                (value) => festivalSlot(value) !== "fest-",
+                "Use letters or digits in the name",
+              ),
+            date: z
+              .string()
+              .regex(DATE, "Use YYYY-MM-DD")
+              .refine(realDate, "Not a real date"),
+            enabled: z.boolean(),
+            // Optional hint for Claude, e.g. "Telangana harvest festival".
+            note: z.string().trim().max(200).optional(),
+          }),
+        )
+        .max(80),
     }),
   })
   .superRefine((settings, ctx) => {
+    // One greeting per festival and date: the same name twice on one date
+    // would be the same post.
+    const festivals = new Set();
+    settings.festivals.list.forEach((festival, index) => {
+      const key = `${festival.date}:${festivalSlot(festival.name)}`;
+      if (festivals.has(key))
+        ctx.addIssue({
+          code: "custom",
+          path: ["festivals", "list", index, "name"],
+          message: `"${festival.name}" is listed twice on ${festival.date}`,
+        });
+      festivals.add(key);
+    });
     const names = new Set();
     settings.slots.forEach((slot, index) => {
       if (names.has(slot.name))

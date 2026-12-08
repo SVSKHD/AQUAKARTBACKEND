@@ -46,6 +46,8 @@ export const jobView = (job, outputs = {}, assets = {}) => {
     kind: job.kind || "slot",
     date: job.date,
     slot: job.slot,
+    // Festival greeting jobs: which festival.
+    festival: job.festival?.name || null,
     status: job.status,
     progress: progressOf(job),
     steps: FLOW.length - 1,
@@ -130,6 +132,9 @@ export const createContentBoard = ({
         // Banners for existing drafts: the day's, plus any still running.
         { kind: "banner", date: day },
         { kind: "banner", status: { $in: RUNNABLE } },
+        // Festival greetings are made days before their date: show them
+        // while they run.
+        { kind: "social", status: { $in: RUNNABLE } },
         { kind: "buffer", status: { $in: ["buffer", ...RUNNABLE] } },
         // Spares drafted for one of this day's slots.
         { kind: "buffer", fillsSlot: { $regex: `^${day}:` } },

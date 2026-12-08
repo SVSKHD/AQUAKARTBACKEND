@@ -25,34 +25,47 @@ export const testGemini = async ({
     return notConfigured("gemini", startedAt, [
       "GEMINI_KEY in Settings → Environment",
     ]);
-  const { images } = await getContentSettings();
-  const model = images.geminiModel;
+  // The illustration model and the Instagram photo model (Nano Banana).
+  const settings = await getContentSettings();
+  const models = [
+    ...new Set(
+      [settings.images.geminiModel, settings.instagram?.photoModel].filter(
+        Boolean,
+      ),
+    ),
+  ];
   try {
-    const response = await fetchWithTimeout(
-      `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}`,
-      { headers: { "x-goog-api-key": apiKey } },
-      LIMITS.gemini,
-      "Gemini",
-      { fetchImpl },
-    );
-    if (!response.ok) {
-      const message = await readErrorBody(response);
-      throw new ProviderError(
-        "gemini",
-        response.status === 404
-          ? `Gemini model "${model}" was not found`
-          : `Gemini ${response.status}: ${message || response.statusText}`,
-        {
-          status: response.status,
-          code: [400, 401, 403].includes(response.status)
-            ? "AUTH"
-            : "PROVIDER_ERROR",
-        },
+    for (const model of models) {
+      const response = await fetchWithTimeout(
+        `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}`,
+        { headers: { "x-goog-api-key": apiKey } },
+        LIMITS.gemini,
+        "Gemini",
+        { fetchImpl },
       );
+      if (!response.ok) {
+        const message = await readErrorBody(response);
+        throw new ProviderError(
+          "gemini",
+          response.status === 404
+            ? `Gemini model "${model}" was not found`
+            : `Gemini ${response.status}: ${message || response.statusText}`,
+          {
+            status: response.status,
+            code: [400, 401, 403].includes(response.status)
+              ? "AUTH"
+              : "PROVIDER_ERROR",
+          },
+        );
+      }
     }
-    return testResult("gemini", startedAt, true, `Gemini OK (${model})`, {
-      model,
-    });
+    return testResult(
+      "gemini",
+      startedAt,
+      true,
+      `Gemini OK (${models.join(", ")})`,
+      { model: models[0], models },
+    );
   } catch (error) {
     return failure("gemini", startedAt, error);
   }

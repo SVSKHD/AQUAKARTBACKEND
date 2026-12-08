@@ -764,6 +764,7 @@ test("origin: connector uploads, automation squares (stored details) and the loo
     captionModel: null,
     contentJob: null,
     blogId: null,
+    festival: null,
   });
 
   // Blog Automation: the facade passes the origin in the context.
@@ -794,6 +795,7 @@ test("origin: connector uploads, automation squares (stored details) and the loo
     captionModel: "claude-haiku-5-5",
     contentJob: "2026-12-07:morning",
     blogId: "blog1",
+    festival: null,
   });
   const stored = store.socialPosts.find((p) => String(p._id) === square.postId);
   assert.equal(stored.origin.secret, undefined);
@@ -856,6 +858,7 @@ test("origin: connector uploads, automation squares (stored details) and the loo
     captionModel: "claude-haiku-5-5",
     contentJob: "2026-12-06:evening",
     blogId: "b9",
+    festival: null,
   });
 
   // A failing lookup never fails the request.

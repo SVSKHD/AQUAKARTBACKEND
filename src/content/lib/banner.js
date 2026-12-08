@@ -520,6 +520,218 @@ export const renderSquareBanner = async ({
   };
 };
 
+// ---------------------------------------------------------------------------
+// Photo square (1000x1000) for Gemini photos: the photo fills the frame, a
+// dark scrim at the top carries the WHITE logo file (never redrawn) in its
+// reserved zone, and a navy scrim at the bottom carries white text.
+
+const PHOTO_COLORS = Object.freeze({
+  eyebrow: "#7FE3F5",
+  headline: "#FFFFFF",
+  subline: "#E2EEF5",
+  accent: "#22C3E6",
+  scrim: "#04192B",
+});
+const PHOTO_TEXT_HEIGHT = 350;
+
+export const computePhotoSquareLayout = ({
+  logoWidth,
+  logoHeight,
+  clearSpaceRatio,
+}) => {
+  const { width: W, height: H, margin: M } = SQUARE;
+  const clear = Math.ceil(logoHeight * clearSpaceRatio);
+  const offset = Math.max(M, clear);
+  const logo = rect(offset, offset, logoWidth, logoHeight);
+  const logoZone = rect(
+    logo.x - clear,
+    logo.y - clear,
+    logoWidth + 2 * clear,
+    logoHeight + 2 * clear,
+  );
+  const text = rect(M, H - M - PHOTO_TEXT_HEIGHT, W - 2 * M, PHOTO_TEXT_HEIGHT);
+  const canvas = rect(0, 0, W, H);
+  const problems = [];
+  if (!inside(logoZone, canvas)) problems.push("logo zone leaves the canvas");
+  if (intersects(logoZone, text)) problems.push("text enters the logo zone");
+  if (problems.length)
+    throw new BannerError(
+      "LAYOUT_INVALID",
+      `Photo square layout invalid: ${problems.join("; ")}`,
+    );
+  // Top scrim covers the logo zone; the bottom one is sized to the text.
+  const topScrim = logoZone.y + logoZone.height + 120;
+  return { canvas, logo, logoZone, text, clear, topScrim };
+};
+
+const photoScrimSvg = ({ topScrim, bottomScrim }) => {
+  const { width: W, height: H } = SQUARE;
+  return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+  <defs>
+    <linearGradient id="top" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="${PHOTO_COLORS.scrim}" stop-opacity="0.62"/>
+      <stop offset="1" stop-color="${PHOTO_COLORS.scrim}" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="bottom" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="${PHOTO_COLORS.scrim}" stop-opacity="0"/>
+      <stop offset="0.45" stop-color="${PHOTO_COLORS.scrim}" stop-opacity="0.72"/>
+      <stop offset="1" stop-color="${PHOTO_COLORS.scrim}" stop-opacity="0.92"/>
+    </linearGradient>
+  </defs>
+  <rect width="${W}" height="${topScrim}" fill="url(#top)"/>
+  <rect y="${bottomScrim}" width="${W}" height="${H - bottomScrim}" fill="url(#bottom)"/>
+</svg>`);
+};
+
+export const renderPhotoSquare = async ({
+  photo,
+  logo: logoBuffer,
+  eyebrow,
+  headline,
+  subline,
+  widthPercent,
+  clearSpaceRatio,
+}) => {
+  const logoWidth = Math.round((SQUARE.width * widthPercent) / 100);
+  const { data: logoData, info: logoInfo } = await sharp(logoBuffer)
+    .resize({ width: logoWidth, fit: "inside", withoutEnlargement: false })
+    .png()
+    .toBuffer({ resolveWithObject: true });
+  const layout = computePhotoSquareLayout({
+    logoWidth: logoInfo.width,
+    logoHeight: logoInfo.height,
+    clearSpaceRatio,
+  });
+  const { text } = layout;
+
+  const eyebrowImg = eyebrow
+    ? await fitText({
+        text: eyebrow.toUpperCase(),
+        font: FONTS.eyebrow,
+        color: PHOTO_COLORS.eyebrow,
+        width: text.width,
+        maxHeight: 40,
+        start: 26,
+        min: 18,
+        step: 2,
+      })
+    : null;
+  const subImg = subline
+    ? await fitText({
+        text: subline,
+        font: FONTS.subline,
+        color: PHOTO_COLORS.subline,
+        width: text.width,
+        maxHeight: 90,
+        start: 30,
+        min: 22,
+        step: 2,
+      })
+    : null;
+  const reserved =
+    (eyebrowImg ? eyebrowImg.height + 16 : 0) +
+    (subImg ? subImg.height + 22 : 0) +
+    7 +
+    22;
+  const headImg = await fitText({
+    text: headline,
+    font: FONTS.headline,
+    color: PHOTO_COLORS.headline,
+    width: text.width,
+    maxHeight: Math.max(90, text.height - reserved),
+    start: 70,
+    min: 40,
+    step: 4,
+  });
+
+  // Text sits at the bottom of its zone.
+  const total = reserved + headImg.height;
+  const textTop = text.y + text.height - total;
+  let y = textTop;
+  const layers = [];
+  const placed = [];
+  const place = (image) => {
+    const box = rect(text.x, y, image.width, image.height);
+    if (intersects(box, layout.logoZone) || !inside(box, text))
+      throw new BannerError(
+        "TEXT_OVERFLOW",
+        "Text does not fit the photo square",
+      );
+    layers.push({ input: image.data, left: text.x, top: y });
+    placed.push(box);
+    y += image.height;
+  };
+  if (eyebrowImg) {
+    place(eyebrowImg);
+    y += 16;
+  }
+  place(headImg);
+  y += 22;
+  layers.push({
+    input: Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="7"><rect width="100" height="7" rx="3.5" fill="${PHOTO_COLORS.accent}"/></svg>`,
+    ),
+    left: text.x,
+    top: y,
+  });
+  y += 7 + 22;
+  if (subImg) place(subImg);
+
+  const background = await sharp(photo, { limitInputPixels: 50_000_000 })
+    .resize(SQUARE.width, SQUARE.height, {
+      fit: "cover",
+      position: "attention",
+    })
+    .png()
+    .toBuffer();
+  const flat = await sharp(background)
+    .composite([
+      {
+        input: photoScrimSvg({
+          topScrim: layout.topScrim,
+          bottomScrim: Math.max(0, textTop - 170),
+        }),
+      },
+      ...layers,
+      { input: logoData, left: layout.logo.x, top: layout.logo.y },
+    ])
+    .png()
+    .toBuffer();
+  let quality = 90;
+  let output = await sharp(flat)
+    .flatten({ background: PHOTO_COLORS.scrim })
+    .jpeg({ quality, mozjpeg: true })
+    .toBuffer({ resolveWithObject: true });
+  while (output.data.length > MAX_BYTES && quality > 60) {
+    quality -= 10;
+    output = await sharp(flat)
+      .flatten({ background: PHOTO_COLORS.scrim })
+      .jpeg({ quality, mozjpeg: true })
+      .toBuffer({ resolveWithObject: true });
+  }
+  if (
+    output.info.width !== SQUARE.width ||
+    output.info.height !== SQUARE.height
+  )
+    throw new BannerError("LAYOUT_INVALID", "Photo square has the wrong size");
+
+  return {
+    buffer: output.data,
+    width: output.info.width,
+    height: output.info.height,
+    bytes: output.data.length,
+    quality,
+    format: "jpeg",
+    layout: {
+      kind: "photo",
+      logo: layout.logo,
+      logoZone: layout.logoZone,
+      text: placed,
+      headlineSize: headImg.size,
+    },
+  };
+};
+
 // Checks the bundled font files are present; also reports what fontconfig
 // (fc-list) sees, where it exists (the Docker image installs it).
 export const checkFonts = async ({ execFileImpl = execFile } = {}) => {
