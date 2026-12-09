@@ -1,16 +1,17 @@
 import sharp from "sharp";
 import { jaccard, trigrams } from "./dedupe.js";
 
-// Photo-realistic Instagram pictures from Gemini (Nano Banana). Claude
-// writes the scene; Gemini makes the picture; the brand stage adds the text
-// and the real logo file. Two duplicate checks:
+// Photo-realistic Instagram pictures from the image provider (OpenAI GPT
+// Image 2.6 by default; Gemini when switched on). Claude writes the scene;
+// the provider makes the picture; the brand stage adds the text and the real
+// logo file. Two duplicate checks:
 //   - scenes: a new scene must not read like one used recently (trigrams)
 //   - pictures: a new picture must not look like one made recently
 //     (64-bit difference hash, compared by Hamming distance)
 
 export const SCENE_SIMILARITY = 0.6;
 export const IMAGE_DISTANCE = 10; // of 64 bits: below this = same picture
-const MAX_TRIES = 3;
+const MAX_TRIES = 3; // free/legacy providers; paid providers pass maxTries 1
 
 export const buildPhotoPrompt = ({ scene, variation = 0 }) =>
   [
@@ -85,7 +86,7 @@ export class PhotoError extends Error {
   }
 }
 
-// Asks Gemini for the scene up to 3 times, each later try asking for a
+// Asks for the scene up to maxTries times, each later try asking for a
 // different angle, until the picture differs from recent ones.
 export const generatePhoto = async ({
   generate,
@@ -93,12 +94,15 @@ export const generatePhoto = async ({
   scene,
   recent = [],
   signal,
+  maxTries = MAX_TRIES,
+  label = "The image provider",
 }) => {
   const tried = [];
-  for (let variation = 0; variation < MAX_TRIES; variation += 1) {
+  for (let variation = 0; variation < maxTries; variation += 1) {
     const raw = await generate({
       model,
       prompt: buildPhotoPrompt({ scene, variation }),
+      variation,
       signal,
     });
     const hash = await imageHash(raw.buffer);
@@ -109,7 +113,8 @@ export const generatePhoto = async ({
   }
   throw new PhotoError(
     "DUPLICATE_IMAGE",
-    `Gemini made pictures too close to recent posts ${MAX_TRIES} times`,
-    { tried },
+    `${label} made pictures too close to recent posts (${maxTries} ${maxTries === 1 ? "try" : "tries"})`,
+    // A paid provider is not asked again automatically.
+    { tried, retryable: maxTries > 1 },
   );
 };

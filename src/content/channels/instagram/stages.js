@@ -59,7 +59,24 @@ const captionProblem = (caption) => {
 };
 
 const usesPhoto = (settings) =>
-  (settings?.instagram?.imageSource || "gemini_photo") === "gemini_photo";
+  ["photo", "gemini_photo"].includes(
+    settings?.instagram?.imageSource || "photo",
+  );
+
+// Which provider makes Instagram photos for this kind of post, or null when
+// none is available (OpenAI off or not set up, Gemini images off). No
+// automatic switch from one provider to the other.
+export const photoProviderFor = (settings, use) => {
+  const gen = settings?.imageGeneration;
+  if (!gen) return "gemini"; // settings from before image providers existed
+  if (gen.provider === "openai")
+    return gen.openai.enabled && gen.openai.useFor[use] ? "openai" : null;
+  if (gen.provider === "gemini")
+    return gen.geminiImagesEnabled ? "gemini" : null;
+  return null;
+};
+
+const PROVIDER_LABEL = { openai: "OpenAI", gemini: "Gemini" };
 
 // Recent Instagram pictures (hash + scene), newest first. A failed lookup
 // only weakens the duplicate check; it never stops the post.
@@ -90,35 +107,88 @@ const checkScene = (scene, recentScenes) => {
     );
 };
 
-const photoOutput = async ({ scene, settings, signal, deps }) => {
+const photoOutput = async ({ job, scene, use, settings, signal, deps }) => {
+  const provider = photoProviderFor(settings, use);
+  if (!provider)
+    throw permanent(
+      "PENDING_CONFIGURATION",
+      "Image generation is pending configuration: switch on OpenAI images (with a tested key) in Blog Automation → Settings",
+    );
   const recent = await loadRecent(deps);
-  const generate = deps.images?.gemini;
-  if (!generate)
-    throw new StageError("NOT_CONFIGURED", "Gemini image provider missing");
-  const model = settings.instagram.photoModel;
+  let generate;
+  let model;
+  if (provider === "openai") {
+    if (!deps.imageService)
+      throw permanent("NOT_CONFIGURED", "Image service missing");
+    model = settings.imageGeneration.openai.model;
+    // One paid request per job and variation; a retry of this stage gets
+    // the stored picture back from the ledger instead of paying again.
+    generate = ({ prompt, variation, signal: requestSignal }) =>
+      deps.imageService.generate({
+        key: `${job?.key || "job"}:image:v${variation}`,
+        jobKey: job?.key || null,
+        purpose:
+          use === "festivals" ? "instagram_festival" : "instagram_square",
+        prompt,
+        size: "1024x1024",
+        signal: requestSignal,
+      });
+  } else {
+    generate = deps.images?.gemini;
+    model = settings.instagram.photoModel;
+    if (!generate)
+      throw permanent("NOT_CONFIGURED", "Gemini image provider missing");
+  }
   let photo;
   try {
-    photo = await generatePhoto({ generate, model, scene, recent, signal });
+    photo = await generatePhoto({
+      generate,
+      model,
+      scene,
+      recent,
+      signal,
+      maxTries: provider === "openai" ? 1 : undefined,
+      label: PROVIDER_LABEL[provider],
+    });
   } catch (error) {
     if (signal?.aborted) throw error;
     throw new StageError(
       error?.code || "PHOTO_FAILED",
-      `Gemini photo failed: ${String(error?.message || error).slice(0, 200)}`,
-      { retryable: error?.retryable !== false },
+      `${PROVIDER_LABEL[provider]} photo failed: ${String(error?.message || error).slice(0, 200)}`,
+      // A paid request is tried again only when nothing was billed and
+      // waiting can help (rate limit, request already in flight).
+      {
+        retryable:
+          provider === "openai"
+            ? error?.retryable === true
+            : error?.retryable !== false,
+      },
     );
   }
-  const uploaded = await deps.uploader.uploadImage(photo.buffer, {
-    publicId: `aquakart/content/photo/${sha256(photo.buffer).slice(0, 32)}`,
-  });
+  // OpenAI pictures are already stored by the image service.
+  const url =
+    photo.url ||
+    (
+      await deps.uploader.uploadImage(photo.buffer, {
+        publicId: `aquakart/content/photo/${sha256(photo.buffer).slice(0, 32)}`,
+      })
+    ).secure_url;
   return {
     kind: "photo",
-    provider: "gemini",
+    provider,
     model: photo.model || model,
-    url: uploaded.secure_url,
+    url,
     hash: photo.hash,
     scene,
     variation: photo.variation,
     reused: false,
+    ...(provider === "openai"
+      ? {
+          generationKey: photo.key,
+          costUsd: photo.costUsd,
+          fromLedger: Boolean(photo.reused),
+        }
+      : {}),
   };
 };
 
@@ -204,9 +274,7 @@ export const squareCheckStage = async ({ outputs }) => {
       `Instagram post not ready: ${failed.map((c) => c.detail).join("; ")}`,
     );
   const warnings = outputs.image?.fallback
-    ? [
-        `Gemini photo failed, used the blog illustration: ${outputs.image.fallback}`,
-      ]
+    ? [`No photo, used the blog illustration: ${outputs.image.fallback}`]
     : [];
   return { output: { ok: true, checks, warnings } };
 };
@@ -353,7 +421,14 @@ export const squareImageStage = async ({
   if (!plan.photo || !write.scene) return { output: reuseIllustration(plan) };
   try {
     return {
-      output: await photoOutput({ scene: write.scene, settings, signal, deps }),
+      output: await photoOutput({
+        job,
+        scene: write.scene,
+        use: "instagram",
+        settings,
+        signal,
+        deps,
+      }),
     };
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -465,12 +540,15 @@ export const festivalWriteStage = async ({ outputs, signal, deps }) => {
 };
 
 export const festivalImageStage = async ({
+  job,
   outputs,
   settings,
   signal,
   deps,
 }) => ({
   output: await photoOutput({
+    job,
+    use: "festivals",
     scene: outputs.write.scene,
     settings,
     signal,

@@ -8,6 +8,7 @@ import {
   parseEncryptionKey,
 } from "../services/aquaEnv.js";
 import { isValidTimeZone } from "../utils/cron.js";
+import { COMPLEXITIES, OPENAI_MODEL_IDS, QUALITIES } from "./images/pricing.js";
 
 // Settings service for content automation. Everything lives in the existing
 // encrypted "aqua-env" collection (src/services/aquaEnv.js) and is edited from
@@ -67,6 +68,16 @@ export const SECRETS = Object.freeze({
     secret: true,
     shared: true,
   },
+  // Image generation only (GPT Image 2.6). Claude writes all text.
+  openai_api_key: {
+    envKey: "CONTENT_OPENAI_API_KEY",
+    label: "OpenAI API key (images)",
+    provider: "openai",
+    secret: true,
+    validate: (value) =>
+      /^sk-[A-Za-z0-9_-]{20,}$/.test(value) ||
+      "Paste an OpenAI secret key (starts with sk-)",
+  },
   discord_webhook: {
     envKey: "CONTENT_DISCORD_WEBHOOK",
     label: "Discord webhook URL",
@@ -115,15 +126,44 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // After each slot's blog draft: the same banner as a 1000x1000 Instagram
   // draft with a Claude caption, waiting for approval in CRM → Social Posts.
   // Nothing is posted automatically.
-  // imageSource: "gemini_photo" = Claude describes a photo scene and Gemini
-  // (Nano Banana, photoModel) makes a photo-realistic picture; the text and
-  // the real logo are laid on top. "blog_illustration" = reuse the slot's
-  // blog illustration (the earlier behaviour; also the fallback when Gemini
-  // fails).
+  // imageSource: "photo" = Claude describes a photo scene and the image
+  // provider (imageGeneration below) makes a photo-realistic picture; the
+  // text and the real logo are laid on top. "blog_illustration" = reuse the
+  // slot's blog illustration (also the fallback when no photo can be made).
+  // The older value "gemini_photo" is read as "photo". photoModel is the
+  // Gemini model, used only when Gemini images are switched on.
   instagram: {
     squareDrafts: true,
-    imageSource: "gemini_photo",
+    imageSource: "photo",
     photoModel: "gemini-2.5-flash-image",
+  },
+  // Paid image generation. OpenAI GPT Image 2.6 is the provider; it stays
+  // OFF until the key is saved, tested and one smoke-test image approved.
+  // While off (or without a key, or over budget) the pipeline makes
+  // everything else and uses the free paths: Claude SVG for blog banners,
+  // the blog illustration for Instagram posts; festival greetings wait as
+  // "pending configuration".
+  // - no automatic retries of a paid request, no fallback model, no premium
+  //   escalation (premium is used only when a caller asks and it is on)
+  // - budget: capUsd of totalUsd may be spent (application estimate, not the
+  //   OpenAI balance); warning below warnBelowUsd; at most dailyLimit
+  //   requests per day
+  // - Gemini image generation is kept but off (geminiImagesEnabled)
+  imageGeneration: {
+    provider: "openai",
+    openai: {
+      enabled: false,
+      model: "gpt-image-2.6-flare",
+      premiumModel: "gpt-image-2.6-sunburst",
+      premiumEnabled: false,
+      quality: "medium",
+      complexity: "medium",
+      outputFormat: "webp",
+      maxSizeKb: 1024,
+      useFor: { blogBanners: true, instagram: true, festivals: true },
+    },
+    geminiImagesEnabled: false,
+    budget: { totalUsd: 50, capUsd: 48, warnBelowUsd: 5, dailyLimit: 10 },
   },
   // Festival greeting posts: one Instagram DRAFT per festival, made
   // leadDays before the date and planned for postAt on the day. Dates move
@@ -238,8 +278,35 @@ export const settingsSchema = z
     }),
     instagram: z.strictObject({
       squareDrafts: z.boolean(),
-      imageSource: z.enum(["gemini_photo", "blog_illustration"]),
+      imageSource: z
+        .enum(["photo", "gemini_photo", "blog_illustration"])
+        .transform((value) => (value === "gemini_photo" ? "photo" : value)),
       photoModel: z.string().trim().min(3).max(120),
+    }),
+    imageGeneration: z.strictObject({
+      provider: z.enum(["openai", "gemini"]),
+      openai: z.strictObject({
+        enabled: z.boolean(),
+        model: z.enum(OPENAI_MODEL_IDS),
+        premiumModel: z.enum(OPENAI_MODEL_IDS),
+        premiumEnabled: z.boolean(),
+        quality: z.enum(QUALITIES),
+        complexity: z.enum(COMPLEXITIES),
+        outputFormat: z.enum(["webp", "jpeg", "png"]),
+        maxSizeKb: z.number().int().min(200).max(4096),
+        useFor: z.strictObject({
+          blogBanners: z.boolean(),
+          instagram: z.boolean(),
+          festivals: z.boolean(),
+        }),
+      }),
+      geminiImagesEnabled: z.boolean(),
+      budget: z.strictObject({
+        totalUsd: z.number().min(1).max(10000),
+        capUsd: z.number().min(0).max(10000),
+        warnBelowUsd: z.number().min(0).max(10000),
+        dailyLimit: z.number().int().min(0).max(100),
+      }),
     }),
     festivals: z.strictObject({
       enabled: z.boolean(),
@@ -270,6 +337,19 @@ export const settingsSchema = z
     }),
   })
   .superRefine((settings, ctx) => {
+    const { budget } = settings.imageGeneration;
+    if (budget.capUsd > budget.totalUsd)
+      ctx.addIssue({
+        code: "custom",
+        path: ["imageGeneration", "budget", "capUsd"],
+        message: "The spending cap cannot be above the total budget",
+      });
+    if (budget.warnBelowUsd > budget.capUsd)
+      ctx.addIssue({
+        code: "custom",
+        path: ["imageGeneration", "budget", "warnBelowUsd"],
+        message: "The warning level cannot be above the spending cap",
+      });
     // One greeting per festival and date: the same name twice on one date
     // would be the same post.
     const festivals = new Set();

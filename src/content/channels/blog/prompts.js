@@ -188,5 +188,10 @@ Rules:
 - Soft palette: aqua (#0EA5C6, #7DD3FC), navy (#0B3B5C), white, light grey; light background shape filling the canvas.
 - Centered subject, generous negative space, 20-80 shapes.`;
 
+// GPT Image artwork for blog banners: premium editorial look in the brand
+// palette. Text and the real logo are added later by the brand stage.
+export const buildEditorialPrompt = ({ scene }) =>
+  `Premium editorial artwork for a water-care blog banner: ${scene}. Refined, realistic and calm, soft natural light, cream and deep navy palette with subtle gold accents, clean composition with generous negative space, subject centred. If a water softener, RO purifier or filter appears, show it as a plain unbranded appliance without invented labels, badges or certification marks. Absolutely no text, no letters, no numbers, no words, no logos, no watermarks, no brand marks.`;
+
 export const buildIllustrationPrompt = ({ scene }) =>
   `Clean modern flat vector-style illustration, ${scene}. Soft aqua blue and navy palette with white, light plain background, centered subject, generous negative space, minimal and friendly. Absolutely no text, no letters, no numbers, no words, no logos, no watermarks, no brand marks.`;

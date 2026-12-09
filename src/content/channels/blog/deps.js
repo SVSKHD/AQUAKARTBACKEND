@@ -4,6 +4,7 @@ import { createClaudeJson } from "../../providers/claude.js";
 import { embedTexts } from "../../providers/cloudflare.js";
 import { cloudflareImage, geminiImage } from "../../providers/images.js";
 import { checkFonts } from "../../lib/banner.js";
+import { createDefaultImageService } from "../../images/index.js";
 import { ProviderError } from "../../providers/result.js";
 import { CONTENT_CLIENT_ID, createBlogRepo } from "./repo.js";
 
@@ -183,7 +184,11 @@ const recentImages = {
 const toBuffer = (value) =>
   Buffer.isBuffer(value) ? value : value?.buffer || value;
 
-export const createBlogDeps = ({ getSecret, clock = Date.now }) => {
+export const createBlogDeps = ({
+  getSecret,
+  getSettings,
+  clock = Date.now,
+}) => {
   const logoCache = new Map();
   const download = async (url) => {
     try {
@@ -218,6 +223,8 @@ export const createBlogDeps = ({ getSecret, clock = Date.now }) => {
       cloudflare: (options) => cloudflareImage({ getSecret, ...options }),
       gemini: (options) => geminiImage({ getSecret, ...options }),
     },
+    // Paid images (OpenAI GPT Image 2.6): ledger, budget, idempotency.
+    imageService: createDefaultImageService({ getSecret, getSettings }),
     uploader: cloudinaryUploader,
     download,
     // The official logo file; cached for an hour, never generated.

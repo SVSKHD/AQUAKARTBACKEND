@@ -313,7 +313,10 @@ export const getContentDispatcher = async () => {
     defaultDispatcher = createContentDispatcher({
       store: createMongoContentStore(),
       settingsService: contentSettings,
-      deps: createBlogDeps({ getSecret }),
+      deps: createBlogDeps({
+        getSecret,
+        getSettings: () => contentSettings.getContentSettings(),
+      }),
       hooks: createContentAlerts({
         getSecret,
         getContentSettings: () => contentSettings.getContentSettings(),

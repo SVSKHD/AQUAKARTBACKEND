@@ -14,6 +14,8 @@ import {
 import { createBannerRequests } from "../../content/banners.js";
 import { createBlogRepo } from "../../content/channels/blog/repo.js";
 import { createMongoContentStore } from "../../content/queue/mongoStore.js";
+import { createDefaultImageService } from "../../content/images/index.js";
+import { PROVIDER_SIZES, QUALITIES } from "../../content/images/pricing.js";
 
 // CRM "Content Automation" configuration. Secrets are write-only: responses
 // carry masked values, and the audit log records names, never values.
@@ -28,6 +30,10 @@ export const createContentAutomationController = ({
     store: createMongoContentStore(),
     settingsService: settings,
     runScheduledJob: (key, by) => runScheduledJobDefault(key, by),
+  }),
+  images = createDefaultImageService({
+    getSettings: () => settings.getContentSettings(),
+    getSecret: (name) => settings.getSecret(name),
   }),
 } = {}) => {
   const actorOf = (req) =>
@@ -241,6 +247,108 @@ export const createContentAutomationController = ({
           },
         });
         return res.json({ success: true, data: result });
+      } catch (error) {
+        return fail(res, error);
+      }
+    },
+
+    // Paid image generation: provider status, application-side budget (not
+    // the OpenAI balance) and the latest requests. Never returns the key.
+    imageStatus: async (req, res) => {
+      try {
+        const limit = Math.min(Number(req.query.limit) || 30, 100);
+        const [status, usage] = await Promise.all([
+          images.validateConfig(),
+          images.listUsage({ limit }),
+        ]);
+        return res.json({ success: true, data: { ...status, usage } });
+      } catch (error) {
+        return fail(res, error);
+      }
+    },
+
+    imageEstimate: async (req, res) => {
+      const size = String(req.query.size || "1024x1024");
+      const quality = req.query.quality ? String(req.query.quality) : undefined;
+      if (
+        !PROVIDER_SIZES.includes(size) ||
+        (quality && !QUALITIES.includes(quality))
+      )
+        return res.status(400).json({
+          success: false,
+          code: "INVALID_REQUEST",
+          message: `size must be one of ${PROVIDER_SIZES.join(", ")}; quality one of ${QUALITIES.join(", ")}`,
+        });
+      try {
+        const data = await images.estimate({
+          size,
+          quality,
+          premium: req.query.premium === "true",
+          prompt: "x".repeat(
+            Math.min(Number(req.query.promptChars) || 800, 32000),
+          ),
+        });
+        return res.json({ success: true, data });
+      } catch (error) {
+        if (error?.code === "PREMIUM_DISABLED")
+          return res
+            .status(409)
+            .json({ success: false, code: error.code, message: error.message });
+        return fail(res, error);
+      }
+    },
+
+    // An uncertain (maybe billed) request blocks a repeat until a person
+    // checks OpenAI's usage page and resolves it here.
+    resolveImage: async (req, res) => {
+      try {
+        const row = await images.resolve(req.params.key, { by: actorOf(req) });
+        if (!row)
+          return res.status(409).json({
+            success: false,
+            code: "NOT_RESOLVABLE",
+            message:
+              "Only uncertain or unstored image requests can be resolved",
+          });
+        await audit({
+          req,
+          action: "content.image.resolve",
+          resourceType: "content-image",
+          resourceId: req.params.key,
+          metadata: { status: row.status },
+        });
+        return res.json({ success: true, data: row });
+      } catch (error) {
+        return fail(res, error);
+      }
+    },
+
+    // Sets the application's spent figure to what OpenAI's billing shows.
+    reconcileImages: async (req, res) => {
+      const spentUsd = Number(req.body?.spentUsd);
+      const note =
+        typeof req.body?.note === "string" ? req.body.note.slice(0, 300) : "";
+      if (!Number.isFinite(spentUsd) || spentUsd < 0 || spentUsd > 10000)
+        return res.status(400).json({
+          success: false,
+          code: "INVALID_VALUE",
+          message: "spentUsd must be a number between 0 and 10000",
+          details: { spentUsd: "Enter the amount OpenAI shows as used" },
+        });
+      try {
+        const budget = await images.reconcile({
+          spentUsd,
+          note,
+          by: actorOf(req),
+        });
+        await audit({
+          req,
+          action: "content.image.reconcile",
+          resourceType: "content-image-budget",
+          resourceId: "openai",
+          metadata: { spentUsd, note },
+        });
+        return res.json({ success: true, data: budget });
       } catch (error) {
         return fail(res, error);
       }
