@@ -22,6 +22,7 @@ Everything is stored in the existing encrypted `aqua-env` collection
 | `cloudflare_account_id`                | `CONTENT_CLOUDFLARE_ACCOUNT_ID` | yes    | 32 hex characters                                                          |
 | `cloudflare_api_token`                 | `CONTENT_CLOUDFLARE_API_TOKEN`  | yes    | Needs Workers AI permission                                                |
 | `gemini_api_key`                       | `GEMINI_KEY`                    | yes    | Existing shared key; read-only here, managed in CRM Settings → Environment |
+| `openai_api_key`                       | `CONTENT_OPENAI_API_KEY`        | yes    | Image generation only ([IMAGE_GENERATION.md](IMAGE_GENERATION.md))         |
 | `discord_webhook`                      | `CONTENT_DISCORD_WEBHOOK`       | yes    | Must be a `https://discord.com/api/webhooks/…` URL                         |
 
 Pipeline code reads only through the settings service
@@ -40,7 +41,9 @@ embeddingModel}`, `bufferTarget` (0-20), `images {mode: svg|illustration,
 providerOrder, cloudflareModel, geminiModel, logo {originalUrl, whiteUrl,
 widthPercent 15-20, clearSpaceRatio ≥ 0.25}}`, `alerts
 {discordWebhookSecretKey}`, `links {crmDraftUrl}` (https, contains `{id}`, or
-empty). Unknown keys are rejected.
+empty), `instagram`, `festivals`, `imageGeneration` (paid images: OpenAI GPT
+Image 2.6, off by default, budget cap; see
+[IMAGE_GENERATION.md](IMAGE_GENERATION.md)). Unknown keys are rejected.
 
 ## CRM API (`/v1/crm/content-automation`)
 
@@ -64,6 +67,8 @@ Provider tests (`src/content/providers/`):
   the stored model (official `@anthropic-ai/sdk`).
 - `cloudflare`: one short embedding with the configured embedding model.
 - `gemini`: reads the configured image model's metadata (no generation).
+- `openai`: reads the GPT Image model record(s) with the key (no generation;
+  `npm run images:smoke` makes the one real test image).
 - `discord`: posts a test message (`allowed_mentions` empty, no pings).
 
 ## Timeouts
@@ -318,7 +323,10 @@ Settings). Stages (`src/content/channels/instagram/stages.js`):
   prices or claims) and alt text; a caption Instagram would refuse
   (`validateCaption`: 2,200 characters, 30 hashtags, 20 mentions, no HTML)
   is retried.
-- image: depends on `settings.instagram.imageSource`:
+- image (since 2026-12-09 the photo comes from OpenAI GPT Image 2.6 when
+  `imageGeneration` is on; Gemini only when chosen and switched on; one paid
+  try, no re-roll; see [IMAGE_GENERATION.md](IMAGE_GENERATION.md)). The
+  original description: depends on `settings.instagram.imageSource`:
   - `gemini_photo` (default): the write step also has Claude describe ONE
     photo-realistic scene, different from the last 20 Instagram scenes
     (listed in the prompt; a scene ≥ 60 % alike by trigrams is retried as

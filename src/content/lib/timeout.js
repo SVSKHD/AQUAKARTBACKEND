@@ -6,6 +6,8 @@ export const LIMITS = Object.freeze({
   claude: 90 * 1000,
   cloudflare: 60 * 1000,
   gemini: 90 * 1000,
+  // GPT Image can take up to ~2 minutes on complex prompts.
+  openai: 180 * 1000,
   internal: 30 * 1000,
   discord: 15 * 1000,
   stage: Object.freeze({

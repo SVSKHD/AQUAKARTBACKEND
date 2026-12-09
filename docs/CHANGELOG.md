@@ -18,6 +18,53 @@ tests, or docs:
 - Limitations/follow-up: ... (or None).
 ```
 
+## 2026-12-09
+
+### Image generation moves from Gemini to OpenAI GPT Image 2.6 (off until tested)
+
+- Request/problem: switch paid image generation to OpenAI
+  `gpt-image-2.6-flare` (premium `gpt-image-2.6-sunburst`, off), keep Claude
+  for all text and Gemini text features unchanged, protect the $50 prepaid
+  credit, never auto-publish.
+- Changes/result: new image service (`src/content/images/`) with a usage
+  ledger (`content_image_generations`), an atomic budget
+  (`content_image_budget`: $48 cap, $5 warning, 10 requests/day), one paid
+  request per idempotency key (stage retries reuse the stored picture), no
+  automatic paid retries, no fallback model, no premium escalation;
+  uncertain outcomes (timeouts after sending) are charged at the estimate
+  and block a repeat until resolved in the CRM. OpenAI client
+  (`src/content/providers/openai.js`) for generations and edits with
+  billed/not-billed error classes (`AUTH`, `ORG_VERIFICATION_REQUIRED`,
+  `MODEL_ACCESS`, `MODEL_NOT_FOUND`, `QUOTA_EXCEEDED`, `RATE_LIMITED`,
+  `MODERATION_BLOCKED`, `UNCERTAIN`). Key `CONTENT_OPENAI_API_KEY` in
+  aqua-env (CRM Providers & keys), provider Test reads the model record
+  (free). Settings `imageGeneration` (OpenAI off by default, Gemini images
+  off); `instagram.imageSource` `photo` (old `gemini_photo` still read).
+  Blog banners: GPT Image editorial artwork first when on, else/after a
+  failure the free Claude SVG. Instagram squares and festival greetings:
+  OpenAI photo when on; otherwise the blog illustration / "pending
+  configuration". CRM endpoints `GET /images`, `GET /images/estimate`,
+  `POST /images/:key/resolve`, `POST /images/budget/reconcile`. Exact
+  Instagram/banner formats (`formats.js`). `npm run images:smoke` (dry run;
+  `--confirm` = exactly one image + real logo + one Instagram draft, never
+  published).
+- Files: `src/content/images/{pricing,formats,store,service,index}.js`,
+  `src/content/providers/{openai,index}.js`, `src/content/lib/{timeout,photo}.js`,
+  `src/content/settings.js`, `src/content/channels/blog/{stages,prompts,deps}.js`,
+  `src/content/channels/instagram/stages.js`, `src/content/dispatcher.js`,
+  `src/models/content/{imageGeneration,imageBudget}.js`,
+  `src/controllers/crm/contentAutomation.js`, `src/routes/crm/contentAutomation.js`,
+  `src/scripts/openai-image-smoke.js`, `package.json`,
+  `test/contentOpenAIImages.test.js` (new, 23), `docs/IMAGE_GENERATION.md`
+  (new), `docs/CONTENT_AUTOMATION.md`, `.env.example` (comment only).
+- Validation: `npm test` 691/692; the one failure (invoice destinations) also
+  fails on main. All OpenAI calls in tests are fakes; no live OpenAI request
+  has been made. The Mongo reservation is checked by query shape, not
+  against a live database.
+- Limitations/follow-up: MCP tools for paid generation, CRM image studio,
+  product compositing, portrait/story creatives in the pipeline, and a
+  Spasta/Aureon worker client are not built (worker not in this workspace).
+
 ## 2026-12-08
 
 ### Instagram: Gemini photo squares, festival greetings, duplicate checks

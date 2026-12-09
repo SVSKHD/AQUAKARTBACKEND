@@ -8,6 +8,7 @@ import {
   SYSTEM_PROMPT,
   articleSchema,
   buildArticlePrompt,
+  buildEditorialPrompt,
   buildIllustrationPrompt,
   buildSvgPrompt,
   buildTopicsPrompt,
@@ -293,14 +294,56 @@ const svgIllustration = async ({ scene, signal, deps }) => {
   };
 };
 
-// image: the raw illustration (no text, no logo). Illustration mode tries
-// the providers in the configured order, then falls back to SVG.
-export const imageStage = async ({ outputs, settings, signal, deps }) => {
+// Paid OpenAI images for this kind of job? (settings.imageGeneration)
+export const openaiFor = (settings, use) => {
+  const gen = settings.imageGeneration;
+  return Boolean(
+    gen?.provider === "openai" && gen.openai.enabled && gen.openai.useFor[use],
+  );
+};
+
+// image: the raw illustration (no text, no logo). When OpenAI images are on
+// for blog banners, GPT Image makes the artwork first (one paid request per
+// job, reused on retries through the ledger key). Otherwise illustration
+// mode tries the configured providers (Gemini only when its images are
+// switched on), then SVG. After an OpenAI failure only the free SVG path is
+// used: no automatic fallback to another paid provider.
+export const imageStage = async ({ job, outputs, settings, signal, deps }) => {
   const scene = outputs.write.banner.scene;
   const tried = [];
   let raw = null;
-  if (settings.images.mode === "illustration") {
+  let paid = null;
+  if (openaiFor(settings, "blogBanners") && deps.imageService) {
+    try {
+      raw = await deps.imageService.generate({
+        key: `${job?.key || "job"}:image:openai`,
+        jobKey: job?.key || null,
+        purpose: "blog_banner",
+        prompt: buildEditorialPrompt({ scene }),
+        size: "1024x1024",
+        signal,
+      });
+      paid = {
+        generationKey: raw.key,
+        costUsd: raw.costUsd,
+        reused: raw.reused,
+      };
+    } catch (error) {
+      if (signal?.aborted || error?.code === "IN_PROGRESS") throw error;
+      tried.push({
+        provider: "openai",
+        code: error?.code || "ERROR",
+        message: String(error?.message || error).slice(0, 200),
+      });
+    }
+  }
+  if (!raw && !tried.length && settings.images.mode === "illustration") {
+    // Settings from before image providers existed keep Gemini on.
+    const geminiOn = settings.imageGeneration
+      ? settings.imageGeneration.geminiImagesEnabled === true
+      : true;
     for (const provider of settings.images.providerOrder) {
+      if (provider === "gemini" && !geminiOn) continue;
       const generate = deps.images?.[provider];
       if (!generate) continue;
       try {
@@ -347,6 +390,7 @@ export const imageStage = async ({ outputs, settings, signal, deps }) => {
       provider: raw.provider,
       model: raw.model || null,
       tried,
+      ...(paid || {}),
       url: uploaded.secure_url,
       publicId: uploaded.public_id,
       sha256: hash,

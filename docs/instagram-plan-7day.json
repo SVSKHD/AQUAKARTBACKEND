@@ -1,0 +1,194 @@
+{
+  "status": "unpaid-draft-plan",
+  "note": "Text-only plan written by Claude for review. Nothing here has been sent to OpenAI or posted. Generate ONE approved test creative first (npm run images:smoke -- --confirm); only then make these, one at a time, and approve each in CRM → Social Posts. Estimates are upper bounds from src/content/images/pricing.js (gpt-image-2.6-flare, medium quality), not OpenAI's balance. Claims are kept general: no health, price, performance or water-saving figures.",
+  "model": "gpt-image-2.6-flare",
+  "quality": "medium",
+  "totalEstimatedUsd": 0.45,
+  "days": [
+    {
+      "date": "2026-12-11",
+      "time": "08:30",
+      "category": "Hyderabad hard-water problems",
+      "topic": "White spots on taps and glasses",
+      "concept": "Close-up of chalky limescale on a chrome kitchen tap next to a spotless one, morning light; headline asks if the viewer recognises it.",
+      "format": "portrait",
+      "imagePrompt": "Photo-realistic close-up of a chrome kitchen tap in a modern Hyderabad apartment kitchen, the tap's base and aerator covered in white chalky limescale, a clean glass with faint water spots beside it, soft morning window light, shallow depth of field, calm empty top-left corner and lower third. No text, letters, numbers, logos, labels or brand names anywhere.",
+      "overlay": {
+        "eyebrow": "HARD WATER",
+        "headline": "Seen these white spots?",
+        "subline": "That's limescale from hard water"
+      },
+      "caption": "Seen these white spots on your taps and glasses? 💧\n\nThat chalky layer is limescale. It comes from minerals in hard water, which is common in many parts of Hyderabad.\n\nIt builds up on taps, shower heads, tiles and kettles, and it keeps coming back after cleaning.\n\nSave this post and check your taps tonight. Want to know what fits your home? Send us a message.",
+      "hashtags": [
+        "#HardWater",
+        "#Hyderabad",
+        "#Limescale",
+        "#WaterSoftener",
+        "#HomeCare",
+        "#AquaKart"
+      ],
+      "callToAction": "Send us a message",
+      "relatedProduct": "Water softeners",
+      "relatedBlog": null,
+      "estimatedUsd": 0.074
+    },
+    {
+      "date": "2026-12-12",
+      "time": "08:30",
+      "category": "Automatic vs manual water softeners",
+      "topic": "Automatic or manual: what's the difference?",
+      "concept": "Two plain unbranded softener units side by side in a clean utility area; simple comparison of how each regenerates.",
+      "format": "carousel",
+      "imagePrompt": "Photo-realistic utility area of a modern Indian home with two plain, unbranded white cylindrical water softener units standing side by side against a light wall, neat pipework, soft daylight, clean and minimal, calm space at the top and bottom for text. No text, letters, numbers, logos, labels, certification marks or brand names anywhere.",
+      "overlay": {
+        "eyebrow": "SOFTENER BASICS",
+        "headline": "Automatic or manual?",
+        "subline": "How each one regenerates"
+      },
+      "caption": "Automatic or manual softener: which one suits you? 🤔\n\nAutomatic: regenerates on its own on a set schedule or water use. Little day-to-day attention.\n\nManual: you start the regeneration yourself. Simple, with a bit more involvement.\n\nThe right choice depends on your water, your household and how hands-on you want to be. Ask us and we'll help you compare.",
+      "hashtags": [
+        "#WaterSoftener",
+        "#HardWater",
+        "#Hyderabad",
+        "#HomeImprovement",
+        "#AquaKart"
+      ],
+      "callToAction": "Ask us to help you compare",
+      "relatedProduct": "Automatic and manual water softeners",
+      "relatedBlog": null,
+      "estimatedUsd": 0.074,
+      "notes": "Carousel: the pipeline makes one image per post today; slides 2-3 (one per type) need the carousel support that is not built yet. Can run as a single portrait post."
+    },
+    {
+      "date": "2026-12-13",
+      "time": "08:30",
+      "category": "Salt refill education",
+      "topic": "Why your softener needs salt",
+      "concept": "Hands pouring clean white salt pellets into a plain softener brine tank; friendly reminder to check the level.",
+      "format": "square",
+      "imagePrompt": "Photo-realistic close-up of hands pouring clean white salt pellets from a plain unmarked bag into an open, unbranded white brine tank in a tidy utility room, soft natural light, calm uncluttered top-left corner and lower third. No text, letters, numbers, logos, labels or brand names on the bag, tank or anywhere else.",
+      "overlay": {
+        "eyebrow": "SOFTENER CARE",
+        "headline": "Checked the salt lately?",
+        "subline": "Your softener needs it to work"
+      },
+      "caption": "Checked your softener's salt lately? 🧂\n\nA water softener uses salt to clean itself during regeneration. When the salt runs low, it can't do its job properly.\n\nA quick habit: lift the lid once a month and keep the salt level topped up as your manual recommends.\n\nNot sure which salt to use? Ask us.",
+      "hashtags": [
+        "#WaterSoftener",
+        "#SofteningSalt",
+        "#HomeMaintenance",
+        "#HardWater",
+        "#AquaKart"
+      ],
+      "callToAction": "Ask us which salt to use",
+      "relatedProduct": "Softener salt",
+      "relatedBlog": null,
+      "estimatedUsd": 0.05
+    },
+    {
+      "date": "2026-12-14",
+      "time": "08:30",
+      "category": "Product comparisons",
+      "topic": "RO purifier vs water softener",
+      "concept": "Split scene: a glass of drinking water at a kitchen RO tap, and a shower running in a bright bathroom. Different jobs, different machines.",
+      "format": "portrait",
+      "imagePrompt": "Photo-realistic split composition: left half a glass being filled from a slim steel drinking-water tap in a bright modern kitchen, right half a clean bathroom with a running shower and gleaming tiles, consistent warm daylight, calm top and bottom areas for text. No text, letters, numbers, logos, labels or brand names anywhere.",
+      "overlay": {
+        "eyebrow": "KNOW THE DIFFERENCE",
+        "headline": "RO purifier or softener?",
+        "subline": "They do different jobs"
+      },
+      "caption": "RO purifier or water softener? They're not the same thing. 💡\n\n🚰 RO purifier: treats the water you drink and cook with.\n🚿 Water softener: treats the hard water for your whole home: taps, showers, tiles, appliances.\n\nMany homes in Hyderabad use both. Tell us about your water and we'll suggest what fits.",
+      "hashtags": [
+        "#ROPurifier",
+        "#WaterSoftener",
+        "#DrinkingWater",
+        "#HardWater",
+        "#Hyderabad",
+        "#AquaKart"
+      ],
+      "callToAction": "Tell us about your water",
+      "relatedProduct": "RO purifiers and water softeners",
+      "relatedBlog": null,
+      "estimatedUsd": 0.074
+    },
+    {
+      "date": "2026-12-15",
+      "time": "08:30",
+      "category": "Sand filters",
+      "topic": "What a sand filter does",
+      "concept": "A plain pressure sand filter vessel in a clean pump room with water storage in the background.",
+      "format": "square",
+      "imagePrompt": "Photo-realistic clean pump room of an Indian apartment building with a plain, unbranded blue pressure sand filter vessel connected to neat pipework, water storage tanks softly blurred behind, even daylight, calm uncluttered top-left corner and lower third. No text, letters, numbers, gauges with readable markings, logos, labels or brand names anywhere.",
+      "overlay": {
+        "eyebrow": "SAND FILTERS",
+        "headline": "Muddy borewell water?",
+        "subline": "A sand filter catches the dirt first"
+      },
+      "caption": "Muddy or cloudy borewell water? 🪣\n\nA sand filter is often the first step: it traps dirt, silt and suspended particles before the water moves on to your tank, softener or purifier.\n\nIt doesn't replace a purifier, but it helps the rest of your setup work better.\n\nWant to know if your building needs one? Message us.",
+      "hashtags": [
+        "#SandFilter",
+        "#BorewellWater",
+        "#WaterFiltration",
+        "#Hyderabad",
+        "#AquaKart"
+      ],
+      "callToAction": "Message us",
+      "relatedProduct": "Sand filters",
+      "relatedBlog": null,
+      "estimatedUsd": 0.05
+    },
+    {
+      "date": "2026-12-16",
+      "time": "08:30",
+      "category": "Water softener maintenance",
+      "topic": "Three simple softener habits",
+      "concept": "A homeowner glancing at a plain softener in a tidy utility room, notebook in hand. Calm, practical, reassuring.",
+      "format": "portrait",
+      "imagePrompt": "Photo-realistic tidy utility room in a modern Indian home, a person in casual clothes checking a plain, unbranded white water softener unit, holding a small notebook, soft natural light, calm composition with empty space at the top and bottom. No text, letters, numbers, logos, labels or brand names anywhere, including on the notebook.",
+      "overlay": {
+        "eyebrow": "SOFTENER CARE",
+        "headline": "3 habits that help",
+        "subline": "Salt, settings, service"
+      },
+      "caption": "3 simple habits for a happy softener ✅\n\n1️⃣ Keep the salt topped up.\n2️⃣ Check the settings after a power cut.\n3️⃣ Book a routine service as your manual recommends.\n\nSmall checks, fewer surprises. Need a service visit? Send us a message.",
+      "hashtags": [
+        "#WaterSoftener",
+        "#HomeMaintenance",
+        "#HardWater",
+        "#Hyderabad",
+        "#AquaKart"
+      ],
+      "callToAction": "Book a service visit",
+      "relatedProduct": "Softener service",
+      "relatedBlog": null,
+      "estimatedUsd": 0.074
+    },
+    {
+      "date": "2026-12-17",
+      "time": "08:30",
+      "category": "Frequently asked customer questions",
+      "topic": "\"Will a softener change how my water tastes?\"",
+      "concept": "A relaxed family moment at a kitchen counter with glasses of water; answers a common question gently.",
+      "format": "square",
+      "imagePrompt": "Photo-realistic warm kitchen scene in a modern Hyderabad home, two adults at a counter with glasses of clear water and a jug, relaxed and smiling, soft evening light, calm uncluttered top-left corner and lower third. No text, letters, numbers, logos, labels or brand names anywhere.",
+      "overlay": {
+        "eyebrow": "YOU ASKED",
+        "headline": "Softener or drinking water?",
+        "subline": "We answer a common question"
+      },
+      "caption": "\"Is softened water for drinking?\" We hear this a lot. 💬\n\nA softener is meant for your home's hard-water problems: taps, showers, tiles and appliances. For drinking water, most families use a purifier on the kitchen line.\n\nGot a question about your water? Drop it in the comments or send us a message.",
+      "hashtags": [
+        "#WaterFAQ",
+        "#WaterSoftener",
+        "#ROPurifier",
+        "#Hyderabad",
+        "#AquaKart"
+      ],
+      "callToAction": "Ask your question in the comments",
+      "relatedProduct": "Water softeners and RO purifiers",
+      "relatedBlog": null,
+      "estimatedUsd": 0.05
+    }
+  ]
+}

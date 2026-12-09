@@ -44,6 +44,27 @@ router.post(
   ...requirePermission("settings.manage"),
   controller.requestBanners,
 );
+// Paid image generation (OpenAI GPT Image 2.6): status, estimate, ledger.
+router.get(
+  "/images",
+  ...requirePermission("settings.read"),
+  controller.imageStatus,
+);
+router.get(
+  "/images/estimate",
+  ...requirePermission("settings.read"),
+  controller.imageEstimate,
+);
+router.post(
+  "/images/budget/reconcile",
+  ...requirePermission("settings.manage"),
+  controller.reconcileImages,
+);
+router.post(
+  "/images/:key/resolve",
+  ...requirePermission("settings.manage"),
+  controller.resolveImage,
+);
 router.put(
   "/settings",
   ...requirePermission("settings.manage"),
