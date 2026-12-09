@@ -85,3 +85,28 @@ Return:
 - The scene must be clearly different from these recent ones:
 ${recentScenes.length ? recentScenes.map((s) => `  * ${s}`).join("\n") : "  (none yet)"}
 ${pastGreetings.length ? `- Don't repeat these earlier greeting lines:\n${pastGreetings.map((s) => `  * ${s}`).join("\n")}\n` : ""}This post is for ${year}.`;
+
+// Image studio (CRM "Generate"): staff give a topic or a blog; Claude
+// writes the whole concept (headline, scene, caption) and GPT Image makes
+// the photo from that same scene.
+export const studioSchema = festivalSchema;
+
+export const buildStudioPrompt = ({
+  topic,
+  blog = null,
+  note = null,
+  recentScenes = [],
+}) =>
+  `Create the concept for one AquaKart Instagram post (a square photo with a short headline and the AquaKart logo on top).
+
+Topic: ${topic}
+${blog?.title && blog.title !== topic ? `Based on the blog article: ${blog.title}\n` : ""}${blog?.shortDescription ? `Article summary: ${blog.shortDescription}\n` : ""}${note ? `What the team wants: ${note}\n` : ""}
+Return:
+- eyebrow: a short line above the headline (at most 32 characters), e.g. "Water tip" or "Did you know?".
+- headline: the main message (at most 44 characters), clear at a glance.
+- subline: one supporting line (at most 90 characters). No prices, offers or claims you can't support.
+- scene: ONE photo-realistic photograph that shows this topic, in 1-3 sentences: who and what is in it, where (an Indian home, kitchen, balcony, shop or neighbourhood), the light and the mood. Show a real situation that fits the headline. No text, signs, logos or brand names in the scene. Do not show deities or religious figures. Keep the top-left corner and the bottom third calm (the logo and headline go there).
+- caption: a strong first line, then 2-4 short lines with one or two practical points from the topic, then one call to action such as "Follow @aquakart.co.in for more water tips" or "DM us for a free water test". At most 3 emoji. No links. End with 5-10 relevant hashtags on the last line.
+- altText: one sentence describing the photo and its headline for screen readers.
+- The scene must be clearly different from these recent ones:
+${recentScenes.length ? recentScenes.map((s) => `  * ${s}`).join("\n") : "  (none yet)"}`;

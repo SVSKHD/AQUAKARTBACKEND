@@ -13,9 +13,11 @@ import {
   INSTAGRAM_SYSTEM_PROMPT,
   buildCaptionPrompt,
   buildFestivalPrompt,
+  buildStudioPrompt,
   captionSchema,
   festivalSchema,
   photoCaptionSchema,
+  studioSchema,
 } from "./prompts.js";
 
 // Instagram posts made by Blog Automation. Each ends as an UNPUBLISHED
@@ -107,14 +109,36 @@ const checkScene = (scene, recentScenes) => {
     );
 };
 
-const photoOutput = async ({ job, scene, use, settings, signal, deps }) => {
-  const provider = photoProviderFor(settings, use);
+// Image studio pictures always come from OpenAI GPT Image (no Gemini, no
+// automatic switch): OpenAI must be the provider and switched on.
+export const studioProviderFor = (settings) => {
+  const gen = settings?.imageGeneration;
+  return gen?.provider === "openai" && gen.openai?.enabled ? "openai" : null;
+};
+
+const PURPOSE = {
+  festivals: "instagram_festival",
+  studio: "instagram_studio",
+};
+
+const photoOutput = async ({
+  job,
+  scene,
+  use,
+  settings,
+  signal,
+  deps,
+  provider: chosen,
+  recent: givenRecent,
+}) => {
+  const provider =
+    chosen === undefined ? photoProviderFor(settings, use) : chosen;
   if (!provider)
     throw permanent(
       "PENDING_CONFIGURATION",
       "Image generation is pending configuration: switch on OpenAI images (with a tested key) in Blog Automation → Settings",
     );
-  const recent = await loadRecent(deps);
+  const recent = givenRecent || (await loadRecent(deps));
   let generate;
   let model;
   if (provider === "openai") {
@@ -127,8 +151,7 @@ const photoOutput = async ({ job, scene, use, settings, signal, deps }) => {
       deps.imageService.generate({
         key: `${job?.key || "job"}:image:v${variation}`,
         jobKey: job?.key || null,
-        purpose:
-          use === "festivals" ? "instagram_festival" : "instagram_square",
+        purpose: PURPOSE[use] || "instagram_square",
         prompt,
         size: "1024x1024",
         signal: requestSignal,
@@ -586,5 +609,163 @@ export const instagramFestivalChannel = Object.freeze({
     brand: squareBrandStage,
     validate: squareCheckStage,
     draft: festivalDraftStage,
+  }),
+});
+
+// --- instagram_studio ------------------------------------------------------
+// On demand from CRM → Blog Automation → Image studio ("Generate"):
+//   plan     - the topic (or a blog's title and summary) and the staff note
+//   write    - Claude writes the concept: headline, scene, caption, alt text
+//              (a "same concept" requeue reuses the earlier concept as is)
+//   image    - OpenAI GPT Image makes the photo from that same scene (one
+//              paid request per job; a retry reuses the stored picture)
+//   brand    - the real WHITE logo file and the headline on the photo
+//   validate - size, logo zone, caption
+//   draft    - Instagram draft in Social Posts, waiting for approval
+
+const studioConcept = (concept) => ({
+  eyebrow: String(concept.eyebrow || "").trim(),
+  headline: String(concept.headline || "").trim(),
+  subline: String(concept.subline || "").trim(),
+  scene: String(concept.scene || "").trim(),
+  caption: String(concept.caption || "").trim(),
+  altText: String(concept.altText || "").trim(),
+});
+
+export const studioPlanStage = async ({ job, deps }) => {
+  const request = job.studio || {};
+  let blog = null;
+  if (request.blogId) {
+    const row = await deps.repo.loadBlogForBanner(request.blogId);
+    if (!row)
+      throw permanent("BLOG_NOT_FOUND", `Blog ${request.blogId} not found`);
+    blog = {
+      id: String(row._id),
+      title: row.title || null,
+      shortDescription: row.shortDescription || row.summary || null,
+    };
+  }
+  const topic = String(request.topic || blog?.title || "").trim();
+  if (!topic)
+    throw permanent("TOPIC_MISSING", `${job.key} has no topic or blog`);
+  const concept = request.concept?.scene
+    ? studioConcept(request.concept)
+    : null;
+  return {
+    output: {
+      title: (concept?.headline || topic).slice(0, 150),
+      topic,
+      blog,
+      note: request.note || null,
+      fromJob: request.fromJob || null,
+      requestedBy: request.requestedBy || null,
+      concept,
+      recentScenes: concept ? [] : recentScenesOf(await loadRecent(deps)),
+      scheduledFor: null,
+    },
+  };
+};
+
+export const studioWriteStage = async ({ outputs, signal, deps }) => {
+  const { plan } = outputs;
+  let concept = plan.concept;
+  let model = null;
+  let usage = null;
+  if (!concept) {
+    const result = await deps.claudeJson({
+      system: INSTAGRAM_SYSTEM_PROMPT,
+      prompt: buildStudioPrompt({
+        topic: plan.topic,
+        blog: plan.blog,
+        note: plan.note,
+        recentScenes: plan.recentScenes || [],
+      }),
+      schema: studioSchema,
+      maxTokens: 4000,
+      effort: "low",
+      timeoutMs: 90 * 1000,
+      signal,
+    });
+    concept = studioConcept(result.data);
+    ({ model, usage } = result);
+    checkScene(concept.scene, plan.recentScenes || []);
+  }
+  const problem = captionProblem(concept.caption);
+  if (problem)
+    throw plan.concept
+      ? permanent("INVALID_CAPTION", problem)
+      : new StageError("INVALID_CAPTION", problem);
+  return {
+    output: {
+      blog: { title: plan.title },
+      banner: {
+        eyebrow: concept.eyebrow,
+        headline: concept.headline,
+        subline: concept.subline,
+      },
+      caption: concept.caption,
+      altText: concept.altText,
+      scene: concept.scene,
+      conceptReused: Boolean(plan.concept),
+      model: model || (plan.concept ? "reused" : null),
+      usage,
+    },
+  };
+};
+
+export const studioImageStage = async ({
+  job,
+  outputs,
+  settings,
+  signal,
+  deps,
+}) => ({
+  output: await photoOutput({
+    job,
+    use: "studio",
+    scene: outputs.write.scene,
+    settings,
+    signal,
+    deps,
+    provider: studioProviderFor(settings),
+    // Staff asked for this picture: no "too like a recent post" check that
+    // would throw away a picture already paid for.
+    recent: [],
+  }),
+});
+
+export const studioDraftStage = async ({ job, outputs, deps }) => {
+  const { plan } = outputs;
+  const { post, media } = await createDraft({
+    job,
+    outputs,
+    deps,
+    title: plan.title,
+    notes: `Made in Image studio${plan.requestedBy ? ` by ${plan.requestedBy}` : ""} for "${plan.topic}"${plan.blog?.id ? ` (blog ${plan.blog.id})` : ""}. Review the caption and picture, then approve and publish.`,
+    origin: {
+      contentJob: job.key,
+      blogId: plan.blog?.id || undefined,
+    },
+  });
+  return {
+    output: {
+      postId: post.postId,
+      status: post.status,
+      imageUrl: post.image?.imageUrl || null,
+      mediaId: media.mediaId,
+      blogId: plan.blog?.id || null,
+    },
+  };
+};
+
+export const instagramStudioChannel = Object.freeze({
+  name: "instagram_studio",
+  stages: Object.freeze({
+    plan: studioPlanStage,
+    write: studioWriteStage,
+    image: studioImageStage,
+    brand: squareBrandStage,
+    validate: squareCheckStage,
+    draft: studioDraftStage,
   }),
 });

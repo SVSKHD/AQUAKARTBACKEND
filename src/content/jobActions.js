@@ -58,8 +58,10 @@ export const canRetry = (job) =>
     job.status === "skipped") &&
   !job.filledBy;
 
+// Slot jobs can be skipped; Image studio jobs cancelled while they wait.
 export const canSkip = (job) =>
-  (job.kind || "slot") === "slot" && RUNNABLE.includes(job.status);
+  ["slot", "studio"].includes(job.kind || "slot") &&
+  RUNNABLE.includes(job.status);
 
 export const canRunNow = (job) => RUNNABLE.includes(job.status);
 
