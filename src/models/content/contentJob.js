@@ -27,6 +27,31 @@ const FestivalSchema = new mongoose.Schema(
   { _id: false },
 );
 
+// Image studio jobs: what staff asked for. concept is set when a job is
+// requeued with "same concept" (Claude is not asked again).
+const StudioConceptSchema = new mongoose.Schema(
+  {
+    eyebrow: String,
+    headline: String,
+    subline: String,
+    scene: String,
+    caption: String,
+    altText: String,
+  },
+  { _id: false },
+);
+const StudioSchema = new mongoose.Schema(
+  {
+    topic: { type: String, maxlength: 300 },
+    blogId: { type: String, default: null },
+    note: { type: String, maxlength: 500, default: null },
+    requestedBy: { type: String, maxlength: 120, default: null },
+    fromJob: { type: String, default: null },
+    concept: { type: StudioConceptSchema, default: undefined },
+  },
+  { _id: false },
+);
+
 const ContentJobSchema = new mongoose.Schema(
   {
     key: { type: String, required: true, unique: true }, // `${date}:${slot}`
@@ -75,6 +100,8 @@ const ContentJobSchema = new mongoose.Schema(
     sourceJob: { type: String, default: null },
     // instagram_festival jobs: the festival from settings.festivals.
     festival: { type: FestivalSchema, default: undefined },
+    // instagram_studio jobs: the CRM request.
+    studio: { type: StudioSchema, default: undefined },
     history: { type: [HistorySchema], default: [] },
   },
   { timestamps: true },

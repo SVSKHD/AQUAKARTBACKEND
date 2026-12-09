@@ -44,6 +44,23 @@ router.post(
   ...requirePermission("settings.manage"),
   controller.requestBanners,
 );
+// Image studio: Generate (Claude concept -> GPT Image -> logo -> Instagram
+// draft), the queue, and requeue. Retry / cancel / run now use /jobs/:key.
+router.get(
+  "/studio",
+  ...requirePermission("settings.read"),
+  controller.studioJobs,
+);
+router.post(
+  "/studio",
+  ...requirePermission("settings.manage"),
+  controller.studioGenerate,
+);
+router.post(
+  "/studio/:key/requeue",
+  ...requirePermission("settings.manage"),
+  controller.studioRequeue,
+);
 // Paid image generation (OpenAI GPT Image 2.6): status, estimate, ledger.
 router.get(
   "/images",

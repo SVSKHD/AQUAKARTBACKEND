@@ -52,8 +52,17 @@ export const CHANNELS = Object.freeze([
   "blog_banner",
   "instagram_square",
   "instagram_festival",
+  // On-demand from the CRM Image studio (kind "studio"): Claude concept ->
+  // GPT Image photo -> real logo -> Instagram draft for approval.
+  "instagram_studio",
 ]);
-export const JOB_KINDS = Object.freeze(["slot", "buffer", "banner", "social"]);
+export const JOB_KINDS = Object.freeze([
+  "slot",
+  "buffer",
+  "banner",
+  "social",
+  "studio",
+]);
 
 // 3 attempts per step, waiting 60 s, then 120 s, between them.
 export const MAX_ATTEMPTS = 3;

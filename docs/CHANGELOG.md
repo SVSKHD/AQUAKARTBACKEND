@@ -20,6 +20,32 @@ tests, or docs:
 
 ## 2026-12-09
 
+### Image studio: Generate (Claude concept -> GPT Image -> logo -> draft), queue and requeue
+
+- Request/problem: staff want to press Generate, have Claude write a concept,
+  have GPT Image make the picture from that same concept with the Aquakart
+  logo on top, and manage a queue with requeue.
+- Changes/result: new `instagram_studio` channel (job kind `studio`): plan ->
+  Claude concept -> OpenAI photo of the same scene (one paid request per job,
+  ledger-reused on retry, OpenAI only) -> white logo + headline -> Instagram
+  draft for approval. `src/content/studio.js`: `GET/POST /studio`
+  (requestId idempotency; refuses before queueing when automation is off,
+  OpenAI isn't ready, the budget/daily limit is used up or 5 jobs wait) and
+  `POST /studio/:key/requeue` (same concept / new concept). Studio jobs can
+  be cancelled while waiting (`canSkip`). Discord alerts name them as
+  Instagram posts. Nothing publishes.
+- Files: `src/content/studio.js` (new), `src/content/channels/instagram/stages.js`,
+  `src/content/channels/instagram/prompts.js`, `src/content/channels/index.js`,
+  `src/content/statuses.js`, `src/models/content/contentJob.js`,
+  `src/content/jobActions.js`, `src/content/alerts.js`,
+  `src/controllers/crm/contentAutomation.js`, `src/routes/crm/contentAutomation.js`,
+  `test/contentImageStudio.test.js` (new, 10), `docs/IMAGE_GENERATION.md`.
+- Validation: `node --test test/contentImageStudio.test.js` 10/10; `npm test`
+  701/702 (the failing invoice-destinations test also fails on main). No live
+  OpenAI or Claude request was made.
+- Limitations/follow-up: square only; the concept can't be edited before the
+  picture (requeue with a new concept instead).
+
 ### Image generation moves from Gemini to OpenAI GPT Image 2.6 (off until tested)
 
 - Request/problem: switch paid image generation to OpenAI

@@ -206,11 +206,43 @@ Resolve and reconcile are written to the audit log.
 No database migration is needed: new settings get their defaults through the
 merge with `DEFAULT_SETTINGS`; the collections are created on first write.
 
+## Image studio (on demand: Generate, queue, requeue)
+
+CRM → Blog Automation → **Image studio**. Staff enter a topic (or pick a
+blog) and an optional note, press **Generate** and confirm the cost. One
+`instagram_studio` job (kind `studio`, key `<date>:studio-<requestId>`) is
+queued and the normal blog job runs it:
+
+| Step             | What happens                                                                                                                                                                                                                                  |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| plan             | topic, or the blog's title and summary; recent scenes                                                                                                                                                                                         |
+| write            | Claude writes the concept: eyebrow, headline, subline, **scene**, caption, alt text (`buildStudioPrompt`)                                                                                                                                     |
+| image            | OpenAI GPT Image makes the photo from that **same scene** (`purpose: instagram_studio`, ledger key `<job>:image:v0`, 1024x1024). Only OpenAI: no Gemini, no switch. No "too like a recent post" check, so a paid picture is never thrown away |
+| brand            | the real WHITE logo file and the headline on the photo (`renderPhotoSquare`, 1000x1000)                                                                                                                                                       |
+| validate / draft | as the Instagram square: an UNPUBLISHED draft in Social Posts                                                                                                                                                                                 |
+
+Before queueing, `POST /studio` refuses with: `AUTOMATION_OFF`,
+`PENDING_CONFIGURATION` (OpenAI off / no key / cap reached, with
+`details.problems`), `BUDGET_EXCEEDED` (estimate > remaining), `DAILY_LIMIT`,
+`QUEUE_FULL` (5 studio jobs waiting). The CRM sends one `requestId` per
+press; the same id again returns the queued job (`created: false`).
+
+Queue actions:
+
+- **Retry** (failed / missed) and **Run now**: the normal `/jobs/:key`
+  actions. A retry of the image step reuses a picture already paid for.
+- **Cancel**: `/jobs/:key/skip` (studio jobs may be cancelled while waiting).
+- **Requeue** `POST /studio/:key/requeue {mode, requestId}` on a finished
+  job makes a NEW job: `same_concept` keeps Claude's concept (only the
+  picture is made again), `new_concept` asks Claude again. Each is one paid
+  picture.
+
 ## Not built yet
 
 - MCP tools for paid generation (generate / edit / usage / status): needs a
   decision on which scope may spend money.
-- CRM image studio (prompt editor, reference upload, regenerate, calendar).
+- Image studio extras: editing the concept before the picture, reference
+  uploads, portrait/story sizes, a calendar.
 - Product compositing (genuine product photo pasted on a generated
   background) and portrait / story / reel creatives in the pipeline; the
   formats and the edit endpoint exist, the stages still make squares.

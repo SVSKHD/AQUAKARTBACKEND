@@ -3,6 +3,7 @@ import { blogBannerChannel } from "./blog/bannerStages.js";
 import {
   instagramFestivalChannel,
   instagramSquareChannel,
+  instagramStudioChannel,
 } from "./instagram/stages.js";
 
 // Content channels by name. blog: new drafts; blog_banner: a banner for an
@@ -14,4 +15,6 @@ export const CONTENT_CHANNELS = Object.freeze({
   instagram_square: instagramSquareChannel,
   // One greeting DRAFT per festival in settings.festivals.
   instagram_festival: instagramFestivalChannel,
+  // CRM Image studio: Claude concept -> GPT Image photo -> logo -> draft.
+  instagram_studio: instagramStudioChannel,
 });

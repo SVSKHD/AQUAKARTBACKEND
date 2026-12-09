@@ -12,6 +12,7 @@ import {
   runScheduledJobDefault,
 } from "../../content/jobActions.js";
 import { createBannerRequests } from "../../content/banners.js";
+import { createImageStudio } from "../../content/studio.js";
 import { createBlogRepo } from "../../content/channels/blog/repo.js";
 import { createMongoContentStore } from "../../content/queue/mongoStore.js";
 import { createDefaultImageService } from "../../content/images/index.js";
@@ -34,6 +35,12 @@ export const createContentAutomationController = ({
   images = createDefaultImageService({
     getSettings: () => settings.getContentSettings(),
     getSecret: (name) => settings.getSecret(name),
+  }),
+  studio = createImageStudio({
+    store: createMongoContentStore(),
+    settingsService: settings,
+    imageService: images,
+    runScheduledJob: (key, by) => runScheduledJobDefault(key, by),
   }),
 } = {}) => {
   const actorOf = (req) =>
@@ -247,6 +254,84 @@ export const createContentAutomationController = ({
           },
         });
         return res.json({ success: true, data: result });
+      } catch (error) {
+        return fail(res, error);
+      }
+    },
+
+    // Image studio: the queue of on-demand posts, newest first.
+    studioJobs: async (req, res) => {
+      try {
+        return res.json({
+          success: true,
+          data: await studio.list({ limit: req.query?.limit }),
+        });
+      } catch (error) {
+        return fail(res, error);
+      }
+    },
+
+    // "Generate": queues Claude concept -> GPT Image photo -> logo ->
+    // Instagram draft. One paid picture; the same requestId never queues
+    // twice.
+    studioGenerate: async (req, res) => {
+      try {
+        const body = req.body && typeof req.body === "object" ? req.body : {};
+        const result = await studio.request(
+          {
+            requestId: body.requestId,
+            topic: body.topic,
+            blogId: body.blogId,
+            note: body.note,
+          },
+          { actor: actorOf(req), userId: req.user?._id },
+        );
+        if (result.created)
+          await audit({
+            req,
+            action: "content.studio.generate",
+            resourceType: "content-job",
+            resourceId: result.job?.key,
+            metadata: {
+              topic: result.job?.topic || null,
+              blogId: result.job?.blogId || null,
+              estimateUsd: result.estimateUsd ?? null,
+            },
+          });
+        return res.status(result.created ? 201 : 200).json({
+          success: true,
+          data: result,
+        });
+      } catch (error) {
+        return fail(res, error);
+      }
+    },
+
+    // A new job from a finished one (same concept or new concept).
+    studioRequeue: async (req, res) => {
+      try {
+        const body = req.body && typeof req.body === "object" ? req.body : {};
+        const result = await studio.requeue(
+          req.params.key,
+          { mode: body.mode, requestId: body.requestId },
+          { actor: actorOf(req), userId: req.user?._id },
+        );
+        if (result.created)
+          await audit({
+            req,
+            action: "content.studio.requeue",
+            resourceType: "content-job",
+            resourceId: result.job?.key,
+            metadata: {
+              from: req.params.key,
+              mode: body.mode,
+              estimateUsd: result.estimateUsd ?? null,
+            },
+          });
+        return res.status(result.created ? 201 : 200).json({
+          success: true,
+          data: result,
+        });
       } catch (error) {
         return fail(res, error);
       }
