@@ -20,6 +20,25 @@ tests, or docs:
 
 ## 2026-12-10
 
+### Social Media Automation V2 (Aureon audio library, Stories, SEO, cleanup)
+
+- Request/problem: the user's "Social Media Automation V2" and "Audio Source Management" specs. Audio Library playback was broken in the CRM: the player waited for WaveSurfer, so no waveform meant no playback (fixed in the CRM).
+- Changes/result:
+  - permanent Aureon audio store (mounted volume only, atomic, SHA-256 checked);
+  - signed Range streaming at `/v1/social/audio/:id/stream`;
+  - provider order with fallback, import from trusted links, recommendations, dry-run migrate and release of Cloudinary copies;
+  - non-blocking `waiting_audio` Reels, and `AUDIO_REQUIRED` blocks publishing unless silent publishing is allowed;
+  - 1080×1920 automation artwork with the official logo composited;
+  - 10 s still Reels by default, with a non-silent audio check;
+  - Story after the Reel, with idempotent retries and reconciliation;
+  - Social SEO module (authorised Meta APIs, a cache, labelled fallback);
+  - Cloudinary cleanup, plus the weekly `social-media-cleanup` job (dry run by default);
+  - `settings.social`.
+  - See `docs/SOCIAL_V2.md`.
+- Files: `src/social/**`, `src/models/{socialAudio,socialPost,socialSeoCache}.js`, `src/routes/socialAudioStream.js`, `src/routes/crm/socialPosts.js`, `src/controllers/crm/socialReels.js`, `src/services/mcp/{instagramGraph,socialTools,socialSchemas,store}.js`, `src/services/scheduler/{index,actions}.js`, `src/content/{settings.js,lib/banner.js,channels/instagram/stages.js,channels/blog/deps.js}`, `app.js`, `Jenkinsfile`, `src/scripts/reels-selftest.js`, `test/socialV2.test.js`, `test/socialReels.test.js`, `docs/SOCIAL_V2.md`, `docs/SOCIAL_REELS.md`.
+- Validation: `npm test` gave 741 tests, 740 passing. The one failure is the existing `test/invoiceViews.test.js` ("builds separate admin and customer invoice destinations"), which this branch doesn't touch. `test/socialV2.test.js` passes all 20 tests. Not run: the FFmpeg self-test in the container, any live Meta call, any Aureon write. Nothing was published.
+- Limitations/follow-up: create the Aureon host folder before deploying. Meta App Review is needed for Hashtag Search and `pages_read_engagement` for Business Discovery. Keep cleanup in dry run until the first report has been reviewed.
+
 ### Instagram Reels, Audio Library and scheduled publishing
 
 - **Problem:** the user wants Instagram Reels made from a social post's picture plus licensed audio, played with sound in the CRM drawer before approval, then published now or at a set time. Before this change:
