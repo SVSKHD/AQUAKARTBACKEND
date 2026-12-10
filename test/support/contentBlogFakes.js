@@ -1,3 +1,4 @@
+import { matchesGroup } from "../../src/content/channels/blog/topicMix.js";
 import sharp from "sharp";
 import { normalizeTitle, trigrams } from "../../src/content/lib/dedupe.js";
 
@@ -105,11 +106,21 @@ export const fakeRepo = ({ blogs = [], topics = [] } = {}) => {
         ) || null
       );
     },
-    async reserveTopic({ jobId }) {
-      const topic = state.topics.find((t) => t.status === "available");
+    async reserveTopic({ jobId, focus = null }) {
+      state.reserveCalls = [...(state.reserveCalls || []), focus?.id || null];
+      const topic = state.topics.find(
+        (t) =>
+          t.status === "available" &&
+          (!focus ||
+            t.focus === focus.id ||
+            (!t.focus && matchesGroup(focus, t))),
+      );
       if (!topic) return null;
       Object.assign(topic, { status: "reserved", reservedBy: jobId });
       return { ...topic };
+    },
+    async recentTopics() {
+      return state.topics.filter((t) => t.status === "used");
     },
     async blockTopic(id, reason) {
       const topic = state.topics.find((t) => t._id === id);

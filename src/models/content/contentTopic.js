@@ -9,6 +9,9 @@ const ContentTopicSchema = new mongoose.Schema(
     title: { type: String, required: true, trim: true, maxlength: 200 },
     keyword: { type: String, trim: true, maxlength: 120 },
     cluster: { type: String, trim: true, maxlength: 80 },
+    // Topic mix focus (settings.topicMix.groups[].id); older topics have
+    // none and are matched by keywords.
+    focus: { type: String, trim: true, maxlength: 40, default: null },
     status: {
       type: String,
       enum: ["available", "reserved", "used", "blocked"],

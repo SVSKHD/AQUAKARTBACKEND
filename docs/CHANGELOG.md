@@ -20,6 +20,18 @@ tests, or docs:
 
 ## 2026-12-10
 
+### Blog topic mix (70 % softeners/sand/iron filters, 30 % RO) and Story tick for all posts
+
+- Request/problem: the user wants daily blogs focused 70 % on water softeners, sand filters and iron filters and 30 % on RO (3 blogs a day: 2 and 1), and a tick so a post also goes to the Story when it is published.
+- Changes/result:
+  - new `settings.topicMix` (default on, 70/30) and `blog/topicMix.js`: each slot gets a focus (morning and evening softeners/filters, afternoon RO), spare posts take the focus furthest below its share over 30 days;
+  - the plan stage reserves topics of the focus (saved `focus`, or whole-word keyword match for older topics), asks Claude for topics within the focus when none are free, and falls back to any topic with a note;
+  - `content_topics.focus`, `outputs.plan.focus`, board `job.focus` and `topicMix`;
+  - `social_posts.storyOnPublish` and `PUT /v1/crm/social-posts/:id/story-option`; picture posts now post their image as a Story (IMAGE reconcile, `STORY_IMAGE_MISSING`); the direct CRM publish queues the Story after success; cleanup waits for any post's Story.
+- Files: `src/content/channels/blog/{topicMix,repo,prompts,stages}.js`, `src/content/{settings,board}.js`, `src/models/content/contentTopic.js`, `src/models/socialPost.js`, `src/social/{index,storyPublisher,cleanup,views}.js`, `src/services/mcp/{socialTools,socialSchemas,instagramGraph}.js`, `src/controllers/crm/{socialPosts,socialReels}.js`, `src/routes/crm/socialPosts.js`, `swagger-output.json`, `test/contentTopicMix.test.js` (new, 7), `test/support/contentBlogFakes.js`, `test/socialV2.test.js` (+3), `test/mcpSocialDrafts.test.js` (+1), `docs/CONTENT_AUTOMATION.md`, `docs/SOCIAL_V2.md`.
+- Validation: `npm test` 752 tests, 751 pass; the one failure is `test/invoiceViews.test.js` ("builds separate admin and customer invoice destinations from one id"), untouched by this work. `npm run swagger` regenerated. No production writes, nothing published.
+- Limitations/follow-up: applies to slots planned after deploy. Older pool topics without a focus are matched by keywords only. `social.reels.publishStory` now also covers picture posts (on by default): picture posts published after deploy go to the Story unless the tick or the setting is off.
+
 ### Social Media Automation V2 (Aureon audio library, Stories, SEO, cleanup)
 
 - Request/problem: the user's "Social Media Automation V2" and "Audio Source Management" specs. Audio Library playback was broken in the CRM: the player waited for WaveSurfer, so no waveform meant no playback (fixed in the CRM).

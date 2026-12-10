@@ -334,6 +334,8 @@ export const createSocialTools = ({
     reel: reelView(post),
     publishSchedule: scheduleView(post),
     story: storyView(post),
+    storyOnPublish:
+      typeof post.storyOnPublish === "boolean" ? post.storyOnPublish : null,
     seo: seoView(post),
     cleanup: cleanupView(post),
     campaign: campaignView(post),

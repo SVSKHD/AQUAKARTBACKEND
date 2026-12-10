@@ -40,8 +40,11 @@ const inSocialFolder = (publicId) =>
 // Is the post finished on every destination it was going to?
 export const destinationsDone = (post) => {
   if (post?.status !== "published") return false;
-  if (post.format !== "reel") return true;
-  return ["verified", "skipped"].includes(post.story?.state);
+  const story = post.story?.state;
+  // Picture posts without a Story are done once published; Reels and any
+  // post with a Story wait for the Story to be verified (or skipped).
+  if (!story) return post.format !== "reel";
+  return ["verified", "skipped"].includes(story);
 };
 
 export const cloudinaryMedia = {

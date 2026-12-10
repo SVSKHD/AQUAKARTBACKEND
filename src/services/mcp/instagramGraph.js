@@ -135,7 +135,9 @@ export const createInstagramGraph = (
               share_to_feed: shareToFeed === false ? "false" : "true",
             }
           : mediaType === "STORIES"
-            ? { media_type: "STORIES", video_url: videoUrl }
+            ? videoUrl
+              ? { media_type: "STORIES", video_url: videoUrl }
+              : { media_type: "STORIES", image_url: imageUrl }
             : {
                 image_url: imageUrl,
                 caption,

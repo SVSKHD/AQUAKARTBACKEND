@@ -30,8 +30,20 @@ Builds on [SOCIAL_REELS.md](SOCIAL_REELS.md). Nothing in V2 publishes on its own
 | `PUT /:id/reel` with `config.autoAudio: true`                      | social.manage                     |
 | `POST /:id/seo`                                                    | social.manage                     |
 | `POST /:id/story/retry`                                            | social.review + instagram.publish |
+| `PUT /:id/story-option` `{enabled: true                            | false                             | null}` | social.review |
 
 Post views gain `story`, `seo`, `cleanup`, `campaign`, `reel.autoAudio`, `reel.audioPick` and `video.audioMaxDb`. Audio views gain `playbackUrl`, `provider`, `storage`, `tags`, `usageCount` and `lastUsedAt`.
+
+### Story after publishing (all posts)
+
+Every published post, picture or Reel, can also go to the Story. The post's
+`storyOnPublish` (set in the CRM's Publish panel before publishing; refused
+with `ALREADY_PUBLISHED` afterwards) wins; null follows
+`social.reels.publishStory` (on by default). Reels post their video; picture
+posts post their image (`media_type=STORIES` with `image_url`; no image →
+`STORY_IMAGE_MISSING`), reconciled against live IMAGE Stories. Picture posts
+published directly from the CRM queue the Story after the publish succeeds; a
+failure to queue never fails the publish. Cleanup waits for the Story.
 
 ## Settings (`CONTENT_AUTOMATION.social`, edited in Blog Automation → Settings)
 

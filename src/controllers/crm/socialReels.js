@@ -146,6 +146,13 @@ export const createSocialReelController = ({
       const post = await services.researchPost(idParam(req));
       return postResult(services, post);
     }),
+    storyOption: respond(async (req, services) => {
+      const post = await services.setStoryOnPublish(
+        idParam(req),
+        req.body?.enabled === undefined ? null : req.body.enabled,
+      );
+      return postResult(services, post);
+    }),
     retryStory: respond(async (req, services) => {
       const post = await services.stories.retry(idParam(req));
       return postResult(services, post);

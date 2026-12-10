@@ -16,6 +16,7 @@ import {
   topicsSchema,
 } from "./prompts.js";
 import { seoChecks } from "./seo.js";
+import { focusForJob } from "./topicMix.js";
 
 // Blog stage handlers. Each gets { job, outputs, settings, signal, deps } and
 // returns { output, asset?, job? }; the runner saves it. Everything external
@@ -70,7 +71,10 @@ const catalogLines = ({ categories, subCategories, products }) => ({
 });
 
 // plan: reserve a topic that is not a duplicate of an existing blog; ask
-// Claude for new topics when the pool is empty.
+// Claude for new topics when the pool is empty. With a topic mix the job
+// has a focus (e.g. softeners/filters or RO): topics are picked and asked
+// for within it. If none can be found, any topic is used (noted), so the
+// slot still gets a blog.
 export const planStage = async ({ job, settings, signal, deps }) => {
   const { repo, claudeJson, clock = Date.now } = deps;
   const notes = [];
@@ -93,8 +97,11 @@ export const planStage = async ({ job, settings, signal, deps }) => {
     });
   }
   const index = await repo.listIndex();
+  const focus = await focusForJob(job, settings, repo);
+  let useFocus = Boolean(focus);
+  if (focus) notes.push(`focus: ${focus.label}`);
 
-  let generated = 0;
+  let asked = false;
   for (let attempt = 0; attempt < MAX_TOPIC_TRIES; attempt += 1) {
     let topic =
       (await repo.reservedTopicFor(job._id)) ||
@@ -102,9 +109,13 @@ export const planStage = async ({ job, settings, signal, deps }) => {
         jobId: job._id,
         cooldownDays: settings.dedupe.topicCooldownDays,
         now: new Date(clock()),
+        focus: useFocus
+          ? { id: focus.id, keywords: focus.keywords || [] }
+          : null,
       }));
 
-    if (!topic && generated === 0) {
+    if (!topic && !asked) {
+      asked = true;
       const catalog = await repo.loadCatalog();
       const { data } = await claudeJson({
         system: SYSTEM_PROMPT,
@@ -114,6 +125,7 @@ export const planStage = async ({ job, settings, signal, deps }) => {
           existingTitles: index.map((e) => e.title).slice(0, 120),
           existingTopics: (await repo.listTopicTitles()).slice(0, 120),
           count: 10,
+          focus: useFocus ? focus : null,
         }),
         schema: topicsSchema,
         maxTokens: 8000,
@@ -126,6 +138,7 @@ export const planStage = async ({ job, settings, signal, deps }) => {
         cluster: t.cluster,
         slug: slugify(t.title),
         source: "ai",
+        focus: useFocus ? focus.id : null,
       }));
       const vectors = await tryEmbed(
         deps,
@@ -142,8 +155,14 @@ export const planStage = async ({ job, settings, signal, deps }) => {
             settings.dedupe,
           ).duplicate,
       );
-      generated = await repo.insertTopics(fresh, new Date(clock()));
-      notes.push(`generated ${candidates.length} topics, kept ${fresh.length}`);
+      const kept = await repo.insertTopics(fresh, new Date(clock()));
+      notes.push(`generated ${candidates.length} topics, kept ${kept}`);
+      continue;
+    }
+    if (!topic && useFocus) {
+      useFocus = false;
+      asked = false;
+      notes.push(`no usable ${focus.label} topic; using any topic`);
       continue;
     }
     if (!topic)
@@ -166,6 +185,7 @@ export const planStage = async ({ job, settings, signal, deps }) => {
         title: topic.title,
         keyword: topic.keyword || topic.title,
         cluster: topic.cluster || null,
+        focus: focus && useFocus ? focus.id : null,
         avoidTitles: similar.nearest.map((n) => n.title),
         notes,
       },

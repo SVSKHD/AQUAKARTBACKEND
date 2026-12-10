@@ -62,12 +62,14 @@ export const createStoryPublisher = ({
   };
 
   // Matches a published container to the account's live Stories by time.
-  const reconcile = async (story) => {
+  // A Reel's Story is a VIDEO on Instagram, a picture post's an IMAGE.
+  const liveTypeOf = (post) => (post.format === "reel" ? "VIDEO" : "IMAGE");
+  const reconcile = async (story, mediaType = "VIDEO") => {
     const since = new Date(story.containerCreatedAt || 0).getTime() - 60000;
     const live = await graph.recentStories();
     const match = live
       .filter((item) => new Date(item.timestamp).getTime() >= since)
-      .filter((item) => item.media_type === "VIDEO")
+      .filter((item) => item.media_type === mediaType)
       .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
     return match.length === 1 ? match[0].id : null;
   };
@@ -98,7 +100,7 @@ export const createStoryPublisher = ({
           throw error;
         });
       if (status === "PUBLISHED") {
-        const mediaId = await reconcile(story);
+        const mediaId = await reconcile(story, liveTypeOf(post));
         if (mediaId) return verified(postId, mediaId);
         await set(postId, owned, {
           "story.state": "uncertain",
@@ -115,16 +117,21 @@ export const createStoryPublisher = ({
       if (status === "ERROR" || status === "EXPIRED") containerId = null;
     }
 
-    const videoUrl = post.reel?.render?.video?.url;
-    if (!videoUrl)
+    // Reels: the rendered video. Picture posts: the post's picture.
+    const isReel = post.format === "reel";
+    const videoUrl = isReel ? post.reel?.render?.video?.url : null;
+    const imageUrl = isReel ? null : post.media?.imageUrl;
+    if (!videoUrl && !imageUrl)
       throw new BlogToolError(
-        "STORY_VIDEO_MISSING",
-        "The Reel's video is no longer stored, so the Story can't be made",
+        isReel ? "STORY_VIDEO_MISSING" : "STORY_IMAGE_MISSING",
+        isReel
+          ? "The Reel's video is no longer stored, so the Story can't be made"
+          : "The post's picture is no longer stored, so the Story can't be made",
       );
     if (!containerId) {
       containerId = await graph.createContainer({
         mediaType: "STORIES",
-        videoUrl,
+        ...(videoUrl ? { videoUrl } : { imageUrl }),
       });
       await set(postId, owned, {
         "story.containerId": containerId,
@@ -134,7 +141,7 @@ export const createStoryPublisher = ({
     }
     const status = await waitForContainer(containerId);
     if (status === "PUBLISHED") {
-      const mediaId = await reconcile(story);
+      const mediaId = await reconcile(story, liveTypeOf(post));
       if (mediaId) return verified(postId, mediaId);
     }
     if (status === "ERROR" || status === "EXPIRED") {

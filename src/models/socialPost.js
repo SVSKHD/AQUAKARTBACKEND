@@ -320,6 +320,9 @@ const SocialPostSchema = new mongoose.Schema(
     // so older records are never published automatically. Times are UTC.
     publishSchedule: { type: PublishScheduleSchema, default: undefined },
     story: { type: StorySchema, default: undefined },
+    // "Also post it to the Story" tick: true/false set in the CRM, null =
+    // follow Blog Automation → Settings (social.reels.publishStory).
+    storyOnPublish: { type: Boolean, default: null },
     seo: { type: SeoSchema, default: undefined },
     cleanup: { type: CleanupSchema, default: undefined },
     // Campaign: the post id is the campaign id; these link it to the blog,

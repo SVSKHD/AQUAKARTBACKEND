@@ -114,8 +114,15 @@ export const buildTopicsPrompt = ({
   existingTitles,
   existingTopics,
   count,
+  focus = null,
 }) => `Suggest ${count} new blog topics for the AquaKart blog. Today is ${month}.
-
+${
+  focus
+    ? `
+Every topic must be about: ${focus.label}${focus.brief ? ` (${focus.brief})` : ""}. Do not suggest topics outside this focus.
+`
+    : ""
+}
 Each topic must target one specific, realistic Google search by Indian customers (buying guides, comparisons, troubleshooting, maintenance, water quality explainers, seasonal advice, Hyderabad-specific questions). Mix intents; most should be informational or commercial.
 
 Store categories:

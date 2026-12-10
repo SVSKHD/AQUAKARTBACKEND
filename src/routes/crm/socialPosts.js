@@ -25,6 +25,10 @@ export const createSocialPostRouter = (
     socialTools,
     resolveOrigins,
     decorate,
+    // Picture posts' "Publish to Instagram": queue the Story (when ticked)
+    // and the cleanup, same as scheduled publishing.
+    afterPublish: async (postId) =>
+      (await getServices()).afterPublished(postId),
   });
   const reels = createSocialReelController({ getServices, resolveOrigins });
 
@@ -123,6 +127,13 @@ export const createSocialPostRouter = (
     "/:id/seo",
     ...requirePermission("social.manage"),
     reels.researchSeo,
+  );
+  // "Also post to the Story when published" tick (true / false / null =
+  // follow the setting). Only before publishing.
+  router.put(
+    "/:id/story-option",
+    ...requirePermission("social.review"),
+    reels.storyOption,
   );
   router.post(
     "/:id/story/retry",
