@@ -255,8 +255,9 @@ const reelConfig = (overrides = {}) => ({
 test("Reel settings: defaults, limits, and every render parameter changes the hash", () => {
   const plain = normalizeReelConfig({});
   assert.equal(plain.durationSec, DEFAULT_DURATION);
-  assert.equal(plain.durationSec, 15);
-  assert.equal(plain.effect, "zoom_in");
+  assert.equal(plain.durationSec, 10);
+  assert.equal(plain.effect, "none");
+  assert.equal(plain.fadeVideo, false);
   assert.equal(plain.background, "blur");
   assert.equal(plain.audio, null);
   assert.throws(() => normalizeReelConfig({ durationSec: 2 }), /durationSec/);
@@ -284,7 +285,7 @@ test("Reel settings: defaults, limits, and every render parameter changes the ha
     { durationSec: 20 },
     { effect: "none" },
     { background: "dark" },
-    { fadeVideo: false },
+    { fadeVideo: true },
     { audio: { ...reelConfig().audio, volume: 1 } },
     { audio: { ...reelConfig().audio, startSec: 5 } },
     { audio: { ...reelConfig().audio, endSec: 30 } },
@@ -977,6 +978,19 @@ test("Publish blockers explain what's missing", () => {
   };
   assert.deepEqual(
     publishBlockers(view, { instagramConfigured: false }).map((b) => b.code),
+    [
+      "SOCIAL_POST_NOT_APPROVED",
+      "INSTAGRAM_NOT_CONFIGURED",
+      "AUDIO_REQUIRED",
+      "REEL_NOT_READY",
+    ],
+  );
+  // Silent Reels only when an administrator allowed them.
+  assert.deepEqual(
+    publishBlockers(view, {
+      instagramConfigured: false,
+      allowSilentPublish: true,
+    }).map((b) => b.code),
     ["SOCIAL_POST_NOT_APPROVED", "INSTAGRAM_NOT_CONFIGURED", "REEL_NOT_READY"],
   );
   assert.deepEqual(

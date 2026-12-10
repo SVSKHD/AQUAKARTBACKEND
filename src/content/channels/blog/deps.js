@@ -137,6 +137,21 @@ const lazySocial = () => {
   };
 };
 
+// Social media V2 for automated drafts: turn the draft into a 10 s Reel
+// with an auto-picked Audio Library track (or "waiting for audio"), and
+// run the Social SEO research. Neither publishes anything.
+const lazySocialV2 = () => ({
+  prepareReel: async (postId, options) =>
+    (await import("../../../social/index.js")).prepareAutomatedReel(
+      postId,
+      options,
+    ),
+  research: async (postId) =>
+    (
+      await (await import("../../../social/index.js")).socialServices()
+    ).researchPost(postId),
+});
+
 // The slot job an Instagram post is made from, with its stage outputs.
 const sourceJobs = {
   async load(key) {
@@ -240,6 +255,7 @@ export const createBlogDeps = ({
     drafts: lazyDrafts(),
     liveImages: lazyLiveImages(),
     social: lazySocial(),
+    socialV2: lazySocialV2(),
     sourceJobs,
   };
 };

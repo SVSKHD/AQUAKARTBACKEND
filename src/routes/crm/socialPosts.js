@@ -42,6 +42,31 @@ export const createSocialPostRouter = (
     ...requirePermission("social.manage"),
     reels.audioRegister,
   );
+  router.post(
+    "/audio/import",
+    ...requirePermission("social.manage"),
+    reels.audioImport,
+  );
+  router.get(
+    "/audio/recommendations",
+    ...requirePermission("social.read"),
+    reels.audioRecommend,
+  );
+  router.get(
+    "/audio/health",
+    ...requirePermission("social.read"),
+    reels.audioHealth,
+  );
+  router.post(
+    "/audio/migrate",
+    ...requirePermission("social.manage"),
+    reels.audioMigrate,
+  );
+  router.post(
+    "/audio/release-cloudinary",
+    ...requirePermission("social.manage"),
+    reels.audioReleaseCloudinary,
+  );
   router.patch(
     "/audio/:audioId",
     ...requirePermission("social.manage"),
@@ -90,6 +115,19 @@ export const createSocialPostRouter = (
     "/:id/reel",
     ...requirePermission("social.manage"),
     reels.removeReel,
+  );
+
+  // Social SEO research (saved on the post; the caption is only changed
+  // when staff save it) and a retry of a failed/uncertain Story.
+  router.post(
+    "/:id/seo",
+    ...requirePermission("social.manage"),
+    reels.researchSeo,
+  );
+  router.post(
+    "/:id/story/retry",
+    ...requirePermission("social.review", "instagram.publish"),
+    reels.retryStory,
   );
 
   // Publish now (at: null) / Schedule / Reschedule / Cancel.

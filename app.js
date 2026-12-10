@@ -27,6 +27,7 @@ import Coupons from "./src/routes/coupon.js";
 import SoftenerHydRoutes from "./src/routes/SoftenersHyd.js";
 import metaWhatsAppWebhookRoutes from "./src/routes/whatsappMetaWebhook.js";
 import socialMetaWebhookRoutes from "./src/routes/socialMetaWebhook.js";
+import socialAudioStreamRoutes from "./src/routes/socialAudioStream.js";
 import socialMetaOAuthRoutes, {
   metaOAuthCallbackRoutes,
 } from "./src/routes/socialMetaOAuth.js";
@@ -123,6 +124,9 @@ app.use("/v1/social/meta/webhook", socialMetaWebhookRoutes);
 // Meta OAuth callback (Connect Instagram): public, before the request logger
 // because ?code&state are in the query string. Only /callback is handled.
 app.use("/v1/social/meta", metaOAuthCallbackRoutes);
+// Audio Library playback: public with a short-lived signed link (signature in
+// the query string), so it is mounted before the request logger too.
+app.use("/v1/social/audio", socialAudioStreamRoutes);
 
 const corsOptions = {
   origin: [

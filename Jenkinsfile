@@ -25,6 +25,11 @@ pipeline {
     // connect to MongoDB, load aqua-env and start listening.
     HEALTH_TRIES = '45'
     HEALTH_DELAY = '2'
+    // Permanent Audio Library on the Aureon data disk. Mounted only when the
+    // folder already exists on the host (checked with --mount, which never
+    // creates it); otherwise the backend keeps using Cloudinary for audio.
+    AUDIO_LIBRARY_HOST_DIR = '/mnt/spasta-data/ai-storage/social-media/audio-library/aquakart'
+    AUDIO_LIBRARY_CONTAINER_DIR = '/data/aquakart/audio-library'
   }
 
   stages {
@@ -83,8 +88,19 @@ pipeline {
           sh '''
             set +x
             set -e
+            AUDIO_MOUNT=""
+            if docker run --rm --entrypoint true \
+                 --mount type=bind,source="$AUDIO_LIBRARY_HOST_DIR",target=/probe \
+                 "$IMAGE:$BUILD_NUMBER" >/dev/null 2>&1; then
+              AUDIO_MOUNT="--mount type=bind,source=$AUDIO_LIBRARY_HOST_DIR,target=$AUDIO_LIBRARY_CONTAINER_DIR"
+              echo "Audio Library folder found; mounting it."
+            else
+              echo "Audio Library folder not found on the host; audio stays on Cloudinary."
+            fi
+            # AUDIO_MOUNT is intentionally unquoted (empty or two words).
             docker run -d --name "$CONTAINER" --restart unless-stopped \
               -v aquakart_firebase_secrets:/run/secrets/firebase:ro \
+              $AUDIO_MOUNT \
               --env-file "$APP_ENV_FILE" \
               -e NODE_ENV=production \
               -e PORT="$PORT" \

@@ -165,6 +165,55 @@ export const DEFAULT_SETTINGS = Object.freeze({
     geminiImagesEnabled: false,
     budget: { totalUsd: 50, capUsd: 48, warnBelowUsd: 5, dailyLimit: 10 },
   },
+  // Social media V2 (image Reels + Stories). Nothing here publishes on its
+  // own: every post still needs a person's approval in the CRM, and a
+  // scheduled time only applies to a post a person scheduled.
+  // - reels.automatic: automation drafts become 10 s still-image Reels
+  //   (1080x1920) with audio picked from the Audio Library; false keeps the
+  //   older square picture drafts
+  // - reels.allowSilentPublish: a Reel without audio can only be published
+  //   when an administrator switches this on
+  // - publishTimes: suggested publish time (Asia/Kolkata) per blog slot,
+  //   offered by "Approve and schedule"
+  // - audio.providerOrder: where the permanent Audio Library lives; the
+  //   first healthy provider stores new files (aureon = the server's disk)
+  // - audio.importHosts: hosts audio may be imported from by URL (licensed
+  //   sources only, https)
+  // - cleanup: deletes temporary Cloudinary social media after the Reel and
+  //   the Story are both verified; dryRun reports without deleting. The
+  //   weekly reconciliation's schedule is the "social-media-cleanup" job in
+  //   CRM → Jobs (default Sunday 02:00 IST)
+  // - seo.competitors: Instagram business usernames read through Meta's
+  //   Business Discovery API (empty username = not researched)
+  social: {
+    reels: {
+      automatic: true,
+      durationSec: 10,
+      audioFade: true,
+      allowSilentPublish: false,
+      publishStory: true,
+      shareToFeed: true,
+    },
+    publishTimes: { morning: "09:30", afternoon: "13:30", evening: "18:30" },
+    audio: { providerOrder: ["aureon", "cloudinary"], importHosts: [] },
+    cleanup: {
+      enabled: true,
+      dryRun: true,
+      graceDays: 7,
+    },
+    seo: {
+      enabled: true,
+      maxHashtags: 12,
+      location: "Hyderabad",
+      competitors: [
+        { name: "KENT", username: "" },
+        { name: "Pentair", username: "" },
+        { name: "Ion Exchange", username: "" },
+        { name: "ZeroB", username: "" },
+        { name: "Aquaguard", username: "" },
+      ],
+    },
+  },
   // Festival greeting posts: one Instagram DRAFT per festival, made
   // leadDays before the date and planned for postAt on the day. Dates move
   // every year (lunar calendar): check them in the CRM.
@@ -306,6 +355,63 @@ export const settingsSchema = z
         capUsd: z.number().min(0).max(10000),
         warnBelowUsd: z.number().min(0).max(10000),
         dailyLimit: z.number().int().min(0).max(100),
+      }),
+    }),
+    social: z.strictObject({
+      reels: z.strictObject({
+        automatic: z.boolean(),
+        durationSec: z.number().int().min(5).max(90),
+        audioFade: z.boolean(),
+        allowSilentPublish: z.boolean(),
+        publishStory: z.boolean(),
+        shareToFeed: z.boolean(),
+      }),
+      publishTimes: z.record(
+        z.string().regex(/^[a-z][a-z0-9-]{0,40}$/),
+        z.string().regex(TIME, "Use HH:MM (24-hour)"),
+      ),
+      audio: z.strictObject({
+        providerOrder: z
+          .array(z.enum(["aureon", "cloudinary"]))
+          .min(1)
+          .max(2)
+          .refine(
+            (list) => new Set(list).size === list.length,
+            "Providers must not repeat",
+          ),
+        importHosts: z
+          .array(
+            z
+              .string()
+              .trim()
+              .toLowerCase()
+              .regex(
+                /^(?=.{3,253}$)[a-z0-9-]+(\.[a-z0-9-]+)+$/,
+                "Use a host name like cdn.example.com",
+              ),
+          )
+          .max(20),
+      }),
+      cleanup: z.strictObject({
+        enabled: z.boolean(),
+        dryRun: z.boolean(),
+        graceDays: z.number().int().min(1).max(90),
+      }),
+      seo: z.strictObject({
+        enabled: z.boolean(),
+        maxHashtags: z.number().int().min(3).max(30),
+        location: z.string().trim().max(60),
+        competitors: z
+          .array(
+            z.strictObject({
+              name: z.string().trim().min(2).max(60),
+              username: z
+                .string()
+                .trim()
+                .regex(/^$|^[A-Za-z0-9._]{1,30}$/, "Instagram username only"),
+            }),
+          )
+          .max(20),
       }),
     }),
     festivals: z.strictObject({

@@ -82,10 +82,10 @@ The workflow is:
 
 `config` (validated in `src/social/reels/settings.js`):
 
-- `durationSec`: 5–90, default 15.
-- `effect`: `none` | `zoom_in` | `zoom_out`, default `zoom_in` (8% slow zoom).
+- `durationSec`: 5–90, default 10 (V2).
+- `effect`: `none` | `zoom_in` | `zoom_out`, default `none` (V2; zoom is 8% slow zoom).
 - `background`: `blur` | `dark` | `light`, default `blur`.
-- `fadeVideo`: default true; fades in from black and out to black.
+- `fadeVideo`: default false (V2); true fades in from black and out to black.
 - `audio`: null, or:
   - `audioId`;
   - `startSec`, `endSec`: the trimmed part;
@@ -164,7 +164,7 @@ Times are stored in UTC; the CRM shows Asia/Kolkata.
 ## Operations
 
 - **Docker image:** `apk add ffmpeg`, which brings `ffmpeg`, `ffprobe` and libx264. The build checks that libx264 is present.
-- **Self-test after a deploy:** `docker exec aquakart-backend npm run reels:selftest`. It renders a 6 s test Reel from a generated picture and tone into the temp folder and prints the FFprobe summary. Nothing is uploaded or posted.
+- **Self-test after a deploy:** `docker exec aquakartbackend_container npm run reels:selftest`. It renders a test Reel (and the default 10 s still Reel) from a generated picture and tone into the temp folder, checks that a silent track is refused, makes an MP3 preview, reports Aureon health and prints the FFprobe summary; exits 1 if a check fails. Nothing is uploaded or posted.
 - **CPU:** one render at a time, `-threads 2`, `veryfast` preset.
 
 ## Tests
@@ -181,3 +181,5 @@ Times are stored in UTC; the CRM shows Asia/Kolkata.
 - scheduling: old `scheduledFor` is never published, due-only, reschedule, cancel, edit or reject cancels, retry and failure alerts, crash recovery.
 
 No FFmpeg runs in the unit tests.
+
+V2 (Aureon library, Stories, SEO, cleanup, campaigns): see [SOCIAL_V2.md](SOCIAL_V2.md).

@@ -12,9 +12,18 @@ const AUDIO_FIELDS = [
   "artist",
   "licence",
   "notes",
+  "tags",
   "licenceConfirmed",
 ];
-const AUDIO_EDIT_FIELDS = ["title", "category", "artist", "licence", "notes"];
+const AUDIO_EDIT_FIELDS = [
+  "title",
+  "category",
+  "artist",
+  "licence",
+  "notes",
+  "tags",
+];
+const AUDIO_IMPORT_FIELDS = [...AUDIO_FIELDS.slice(1), "url"];
 
 const pick = (body, keys) =>
   Object.fromEntries(
@@ -65,6 +74,33 @@ export const createSocialReelController = ({
         audioLibrary.register(pick(req.body, AUDIO_FIELDS), ctxOf(req)),
       (result) => (result.alreadyExists ? 200 : 201),
     ),
+    audioImport: respond(
+      (req, { audioLibrary }) =>
+        audioLibrary.importFromUrl(
+          pick(req.body, AUDIO_IMPORT_FIELDS),
+          ctxOf(req),
+        ),
+      (result) => (result.alreadyExists ? 200 : 201),
+    ),
+    audioRecommend: respond(async (req, { audioLibrary }) => ({
+      recommendations: await audioLibrary.recommend({
+        topic: String(req.query.topic || "").slice(0, 300),
+        limit: Math.min(10, Math.max(1, Number(req.query.limit) || 5)),
+      }),
+    })),
+    audioHealth: respond((_req, { audioLibrary }) => audioLibrary.health()),
+    audioMigrate: respond((req, { audioLibrary }) =>
+      audioLibrary.migrateToAureon(
+        { dryRun: req.body?.dryRun !== false, limit: req.body?.limit },
+        ctxOf(req),
+      ),
+    ),
+    audioReleaseCloudinary: respond((req, { audioLibrary }) =>
+      audioLibrary.releaseCloudinaryCopies(
+        { dryRun: req.body?.dryRun !== false, limit: req.body?.limit },
+        ctxOf(req),
+      ),
+    ),
     audioUpdate: respond((req, { audioLibrary }) =>
       audioLibrary.update(
         String(req.params.audioId || ""),
@@ -106,6 +142,14 @@ export const createSocialReelController = ({
       return postResult(services, post);
     }),
 
+    researchSeo: respond(async (req, services) => {
+      const post = await services.researchPost(idParam(req));
+      return postResult(services, post);
+    }),
+    retryStory: respond(async (req, services) => {
+      const post = await services.stories.retry(idParam(req));
+      return postResult(services, post);
+    }),
     schedule: respond(async (req, services) => {
       const { post } = await services.scheduler.schedule(
         {

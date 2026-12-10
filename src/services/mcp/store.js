@@ -242,6 +242,34 @@ export const mongoStore = {
       },
       { ...after, sort: { "publishSchedule.nextAttemptAt": 1 } },
     ).lean(),
+  // Reels the server picks audio for that are waiting for a track.
+  findWaitingForAudio: (limit) =>
+    SocialPost.find({
+      format: "reel",
+      status: { $in: ["draft", "approved"] },
+      "reel.render.status": "waiting_audio",
+      "reel.autoAudio": true,
+    })
+      .sort({ "reel.render.queuedAt": 1 })
+      .limit(limit)
+      .lean(),
+  // Instagram Story after a published Reel: a due pending Story, or one
+  // whose lease expired (crash/restart).
+  claimDueStory: (now, lockUntil) =>
+    SocialPost.findOneAndUpdate(
+      {
+        status: "published",
+        $or: [
+          { "story.state": "pending", "story.nextAttemptAt": { $lte: now } },
+          { "story.state": "publishing", "story.lockedUntil": { $lt: now } },
+        ],
+      },
+      {
+        $set: { "story.state": "publishing", "story.lockedUntil": lockUntil },
+        $inc: { "story.attempts": 1 },
+      },
+      { ...after, sort: { "story.nextAttemptAt": 1 } },
+    ).lean(),
   socialPostsUsingMedia: (publicId, excludeId) =>
     SocialPost.exists({
       "media.publicId": publicId,

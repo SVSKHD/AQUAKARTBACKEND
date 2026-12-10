@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { validateCaption } from "../../../services/mcp/instagramTools.js";
 import {
+  PHOTO_FRAMES,
   renderPhotoSquare,
   renderSquareBanner,
   SQUARE,
@@ -59,6 +60,14 @@ const captionProblem = (caption) => {
     return details || "Caption is not valid for Instagram";
   }
 };
+
+// Social media V2: automated drafts become 10 s still-image Reels. The
+// photo is generated portrait (1024x1536) and branded at 1080x1920 with the
+// logo and text inside Instagram's safe areas; the server then picks a
+// licensed Audio Library track and renders the MP4 (src/social). Off →
+// the older square picture drafts.
+export const reelMode = (settings) =>
+  settings?.social?.reels?.automatic === true;
 
 const usesPhoto = (settings) =>
   ["photo", "gemini_photo"].includes(
@@ -153,7 +162,7 @@ const photoOutput = async ({
         jobKey: job?.key || null,
         purpose: PURPOSE[use] || "instagram_square",
         prompt,
-        size: "1024x1024",
+        size: reelMode(settings) ? "1024x1536" : "1024x1024",
         signal: requestSignal,
       });
   } else {
@@ -205,6 +214,7 @@ const photoOutput = async ({
     scene,
     variation: photo.variation,
     reused: false,
+    portrait: provider === "openai" && reelMode(settings),
     ...(provider === "openai"
       ? {
           generationKey: photo.key,
@@ -237,12 +247,19 @@ const brandOutput = async ({ outputs, settings, deps, text }) => {
     widthPercent: logoSettings.widthPercent,
     clearSpaceRatio: logoSettings.clearSpaceRatio,
   };
+  // Reel artwork (9:16) for portrait photos; illustrations keep the square
+  // layout (the Reel renderer fits it whole on a blurred background).
+  const vertical = photo && outputs.image.portrait === true;
   const square = photo
-    ? await renderPhotoSquare({ photo: picture, ...common })
+    ? await renderPhotoSquare({
+        photo: picture,
+        ...common,
+        frame: vertical ? PHOTO_FRAMES.reel : PHOTO_FRAMES.square,
+      })
     : await renderSquareBanner({ illustration: picture, ...common });
   const hash = sha256(square.buffer);
   const uploaded = await deps.uploader.uploadImage(square.buffer, {
-    publicId: `aquakart/content/square/${hash.slice(0, 32)}`,
+    publicId: `aquakart/content/${vertical ? "reel-art" : "square"}/${hash.slice(0, 32)}`,
   });
   return {
     output: {
@@ -274,11 +291,19 @@ export const squareCheckStage = async ({ outputs }) => {
   const problem = captionProblem(outputs.write.caption);
   const checks = [
     { id: "square_url", ok: Boolean(brand.url), detail: "Square image stored" },
-    {
-      id: "square_size",
-      ok: brand.width === SQUARE.width && brand.height === SQUARE.height,
-      detail: `Image is ${SQUARE.width}×${SQUARE.height}`,
-    },
+    brand.layout?.frame === "reel"
+      ? {
+          id: "reel_size",
+          ok:
+            brand.width === PHOTO_FRAMES.reel.width &&
+            brand.height === PHOTO_FRAMES.reel.height,
+          detail: `Image is ${PHOTO_FRAMES.reel.width}×${PHOTO_FRAMES.reel.height} (9:16)`,
+        }
+      : {
+          id: "square_size",
+          ok: brand.width === SQUARE.width && brand.height === SQUARE.height,
+          detail: `Image is ${SQUARE.width}×${SQUARE.height}`,
+        },
     {
       id: "square_logo_zone",
       ok: Boolean(brand.layout?.logoZone),
@@ -304,7 +329,16 @@ export const squareCheckStage = async ({ outputs }) => {
 
 // Stores the square through the blog media pipeline, then creates the
 // Instagram draft. The social client can only create and read drafts.
-const createDraft = async ({ job, outputs, deps, title, notes, origin }) => {
+const createDraft = async ({
+  job,
+  outputs,
+  deps,
+  title,
+  notes,
+  origin,
+  settings,
+  campaign,
+}) => {
   const { write, brand, image } = outputs;
   let media;
   try {
@@ -344,7 +378,29 @@ const createDraft = async ({ job, outputs, deps, title, notes, origin }) => {
       "READBACK_FAILED",
       `Instagram draft is "${post?.status || "missing"}"`,
     );
-  return { post, media };
+  // Reel + Social SEO. Failures here never lose the draft: staff can make
+  // the Reel and refresh the research in the CRM.
+  const warnings = [];
+  if (reelMode(settings) && deps.socialV2) {
+    try {
+      await deps.socialV2.prepareReel(
+        post.postId,
+        campaign || { topic: title },
+      );
+    } catch (error) {
+      warnings.push(
+        `Reel not prepared: ${String(error?.message || error).slice(0, 160)}`,
+      );
+    }
+    try {
+      await deps.socialV2.research(post.postId);
+    } catch (error) {
+      warnings.push(
+        `SEO research failed: ${String(error?.message || error).slice(0, 160)}`,
+      );
+    }
+  }
+  return { post, media, warnings };
 };
 
 // --- instagram_square ------------------------------------------------------
@@ -470,12 +526,21 @@ export const squareImageStage = async ({
 export const squareBrandStage = async ({ outputs, settings, deps }) =>
   brandOutput({ outputs, settings, deps, text: outputs.write.banner });
 
-export const squareDraftStage = async ({ job, outputs, deps }) => {
+export const squareDraftStage = async ({ job, outputs, settings, deps }) => {
   const { plan } = outputs;
-  const { post, media } = await createDraft({
+  const { post, media, warnings } = await createDraft({
     job,
     outputs,
     deps,
+    settings,
+    campaign: {
+      topic: plan.keyword ? `${plan.title} (${plan.keyword})` : plan.title,
+      slot:
+        String(plan.sourceJob || "")
+          .split(":")
+          .pop() || null,
+      blogTitle: plan.title,
+    },
     title: plan.title,
     notes: `Automated Instagram post for ${plan.sourceJob}${plan.blogId ? ` (blog ${plan.blogId})` : ""}. Review the caption, then approve and publish.`,
     origin: {
@@ -490,6 +555,7 @@ export const squareDraftStage = async ({ job, outputs, deps }) => {
       imageUrl: post.image?.imageUrl || null,
       mediaId: media.mediaId,
       blogId: plan.blogId,
+      ...(warnings.length ? { warnings } : {}),
     },
   };
 };
@@ -579,12 +645,18 @@ export const festivalImageStage = async ({
   }),
 });
 
-export const festivalDraftStage = async ({ job, outputs, deps }) => {
+export const festivalDraftStage = async ({ job, outputs, settings, deps }) => {
   const { plan } = outputs;
   const { post, media } = await createDraft({
     job,
     outputs,
     deps,
+    settings,
+    campaign: {
+      topic: `${plan.festival.name} greeting`,
+      slot: "festival",
+      blogTitle: null,
+    },
     title: plan.title,
     notes: `Festival greeting for ${plan.festival.name} on ${plan.festival.date}. Check the greeting and the photo, then approve and publish on the day.`,
     origin: { contentJob: job.key, festival: plan.festival.name },
@@ -734,12 +806,18 @@ export const studioImageStage = async ({
   }),
 });
 
-export const studioDraftStage = async ({ job, outputs, deps }) => {
+export const studioDraftStage = async ({ job, outputs, settings, deps }) => {
   const { plan } = outputs;
   const { post, media } = await createDraft({
     job,
     outputs,
     deps,
+    settings,
+    campaign: {
+      topic: plan.topic || plan.title,
+      slot: "studio",
+      blogTitle: plan.blog?.title || null,
+    },
     title: plan.title,
     notes: `Made in Image studio${plan.requestedBy ? ` by ${plan.requestedBy}` : ""} for "${plan.topic}"${plan.blog?.id ? ` (blog ${plan.blog.id})` : ""}. Review the caption and picture, then approve and publish.`,
     origin: {

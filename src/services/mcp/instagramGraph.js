@@ -115,7 +115,15 @@ export const createInstagramGraph = (
   return {
     // IMAGE (default): image_url + alt_text. REELS: media_type=REELS with
     // video_url; share_to_feed shows the Reel in the main grid too.
-    createContainer: ({ imageUrl, videoUrl, mediaType, caption, altText }) =>
+    // STORIES: media_type=STORIES with video_url (no caption on Stories).
+    createContainer: ({
+      imageUrl,
+      videoUrl,
+      mediaType,
+      caption,
+      altText,
+      shareToFeed,
+    }) =>
       call(
         "POST",
         `${config.userId}/media`,
@@ -124,13 +132,15 @@ export const createInstagramGraph = (
               media_type: "REELS",
               video_url: videoUrl,
               caption,
-              share_to_feed: "true",
+              share_to_feed: shareToFeed === false ? "false" : "true",
             }
-          : {
-              image_url: imageUrl,
-              caption,
-              alt_text: altText,
-            },
+          : mediaType === "STORIES"
+            ? { media_type: "STORIES", video_url: videoUrl }
+            : {
+                image_url: imageUrl,
+                caption,
+                alt_text: altText,
+              },
       ).then((d) => d.id),
     getContainer: (containerId) =>
       call("GET", containerId, { fields: "status_code,status" }),
@@ -140,8 +150,32 @@ export const createInstagramGraph = (
       }).then((d) => d.id),
     getMedia: (mediaId) =>
       call("GET", mediaId, {
-        fields: "id,permalink,timestamp,media_type,caption",
+        fields: "id,permalink,timestamp,media_type,media_product_type,caption",
       }),
+    // Stories live for 24 hours (reconciliation after an unclear publish).
+    recentStories: () =>
+      call("GET", `${config.userId}/stories`, {
+        fields: "id,timestamp,media_type,media_product_type,permalink",
+      }).then((d) => d.data || []),
+    // Social SEO (read-only). Hashtag search needs Meta's "Instagram Public
+    // Content Access" feature and is limited to 30 unique hashtags per 7
+    // days per account; Business Discovery reads public business accounts.
+    hashtagId: (name) =>
+      call("GET", "ig_hashtag_search", {
+        user_id: config.userId,
+        q: name,
+      }).then((d) => d.data?.[0]?.id || null),
+    hashtagTopMedia: (hashtagId, limit = 25) =>
+      call("GET", `${hashtagId}/top_media`, {
+        user_id: config.userId,
+        fields:
+          "id,caption,like_count,comments_count,timestamp,permalink,media_type",
+        limit,
+      }).then((d) => d.data || []),
+    businessDiscovery: (username, limit = 12) =>
+      call("GET", config.userId, {
+        fields: `business_discovery.username(${username}){username,name,followers_count,media_count,media.limit(${limit}){id,caption,like_count,comments_count,timestamp,permalink,media_type,media_product_type}}`,
+      }).then((d) => d.business_discovery || null),
     recentMedia: (limit = 10) =>
       call("GET", `${config.userId}/media`, {
         fields: "id,permalink,timestamp,caption",

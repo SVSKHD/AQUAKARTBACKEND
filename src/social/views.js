@@ -21,6 +21,13 @@ export const reelView = (post, audio = null) => {
   return {
     config: post.reel.config || { ...DEFAULT_REEL_CONFIG },
     configHash: post.reel.configHash || null,
+    autoAudio: Boolean(post.reel.autoAudio),
+    audioPick: post.reel.audioPick?.pickedAt
+      ? {
+          reasons: post.reel.audioPick.reasons || [],
+          pickedAt: iso(post.reel.audioPick.pickedAt),
+        }
+      : null,
     configuredAt: iso(post.reel.configuredAt),
     audio: audio || null,
     render: {
@@ -44,6 +51,7 @@ export const reelView = (post, audio = null) => {
           videoCodec: video.videoCodec || null,
           audioCodec: video.audioCodec || null,
           audioSampleRate: video.audioSampleRate ?? null,
+          audioMaxDb: video.audioMaxDb ?? null,
           renderedAt: iso(video.renderedAt),
         }
       : null,
@@ -74,8 +82,100 @@ export const scheduleView = (post) => {
   };
 };
 
+export const storyView = (post) => {
+  const s = post?.story;
+  if (!s?.state) return null;
+  return {
+    state: s.state,
+    attempts: s.attempts || 0,
+    nextAttemptAt: s.state === "pending" ? iso(s.nextAttemptAt) : null,
+    mediaId: s.mediaId || null,
+    publishedAt: iso(s.publishedAt),
+    verifiedAt: iso(s.verifiedAt),
+    lastError: s.lastError?.code
+      ? {
+          code: s.lastError.code,
+          message: s.lastError.message,
+          at: iso(s.lastError.at),
+        }
+      : null,
+  };
+};
+
+export const seoView = (post) => {
+  const s = post?.seo;
+  if (!s?.status) return null;
+  return {
+    status: s.status,
+    source: s.source || null,
+    researchedAt: iso(s.researchedAt),
+    topic: s.topic || "",
+    keywords: s.keywords || [],
+    hashtags: (s.hashtags || []).map((h) => ({
+      tag: h.tag,
+      score: h.score ?? 0,
+      posts: h.posts ?? 0,
+      sources: h.sources || [],
+    })),
+    references: (s.references || []).map((r) => ({
+      kind: r.kind,
+      account: r.account || null,
+      hashtag: r.hashtag || null,
+      permalink: r.permalink || null,
+      mediaType: r.mediaType || null,
+      likeCount: r.likeCount ?? null,
+      commentsCount: r.commentsCount ?? null,
+      timestamp: iso(r.timestamp),
+    })),
+    suggestedCaption: s.suggestedCaption || "",
+    notes: s.notes || [],
+    error: s.error?.code
+      ? { code: s.error.code, message: s.error.message }
+      : null,
+  };
+};
+
+export const cleanupView = (post) => {
+  const c = post?.cleanup;
+  if (!c?.state) return null;
+  return {
+    state: c.state,
+    attempts: c.attempts || 0,
+    finishedAt: iso(c.finishedAt),
+    bytesRecovered: c.bytesRecovered || 0,
+    deleted: (c.deleted || []).length,
+    kept: (c.kept || []).map((k) => ({
+      publicId: k.publicId,
+      reason: k.reason,
+    })),
+    lastError: c.lastError?.code
+      ? { code: c.lastError.code, message: c.lastError.message }
+      : null,
+  };
+};
+
+export const campaignView = (post) => {
+  const c = post?.campaign;
+  if (!c) return null;
+  return {
+    slot: c.slot || null,
+    topic: c.topic || null,
+    blogTitle: c.blogTitle || null,
+    approvedAt: iso(c.approvedAt),
+    reelMediaId: c.reelMediaId || null,
+    reelPermalink: c.reelPermalink || null,
+    storyMediaId: c.storyMediaId || null,
+    audio: c.audio?.audioId ? { ...c.audio } : null,
+  };
+};
+
 // Why a post can't be published yet (empty when it can), from its view.
-export const publishBlockers = (view, { instagramConfigured }) => {
+// allowSilentPublish: a Reel without audio is only publishable when an
+// administrator switched silent Reels on (Blog Automation → Settings).
+export const publishBlockers = (
+  view,
+  { instagramConfigured, allowSilentPublish = false },
+) => {
   const blockers = [];
   if (view.status !== "approved")
     blockers.push({
@@ -91,6 +191,20 @@ export const publishBlockers = (view, { instagramConfigured }) => {
     blockers.push({
       code: "INSTAGRAM_NOT_CONFIGURED",
       message: "Instagram publishing is not set up on the server",
+    });
+  if (
+    view.format === "reel" &&
+    !view.reel?.config?.audio?.audioId &&
+    !allowSilentPublish
+  )
+    blockers.push({
+      code: "AUDIO_REQUIRED",
+      message: "Pick audio for the Reel (silent Reels are switched off)",
+    });
+  if (view.format === "reel" && view.reel?.audio?.missing)
+    blockers.push({
+      code: "AUDIO_UNAVAILABLE",
+      message: "The Reel's audio was removed from the library; pick another",
     });
   if (view.format === "reel" && !view.reel?.ready)
     blockers.push({

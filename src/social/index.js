@@ -3,12 +3,22 @@ import { mongoStore } from "../services/mcp/store.js";
 import { downloadTrustedFile } from "../services/mcp/imageInput.js";
 import { publishCrmNotificationSafely } from "../services/crmNotifications.js";
 import { writeAudit } from "../services/audit.js";
-import { createAudioLibrary, audioView } from "./reels/audioLibrary.js";
+import {
+  AUREON_REF_PATTERN,
+  createAudioLibrary,
+} from "./reels/audioLibrary.js";
+import { createLocalFileStore } from "./audio/localStore.js";
+import { createStreamSigner } from "./audio/streamToken.js";
 import { createReelRenderer } from "./reels/renderer.js";
-import { cloudinaryReelStorage, MAX_AUDIO_BYTES } from "./reels/storage.js";
+import { cloudinaryReelStorage } from "./reels/storage.js";
 import { createReelService } from "./reels/reels.js";
 import { createPublishScheduler } from "./publishSchedule.js";
 import { publishBlockers } from "./views.js";
+import { createInstagramGraph } from "../services/mcp/instagramGraph.js";
+import { createStoryPublisher } from "./storyPublisher.js";
+import { createSocialCleanup } from "./cleanup.js";
+import { createSocialSeo } from "./seo/index.js";
+import SocialPost from "../models/socialPost.js";
 
 // Production wiring for Reels and scheduled publishing, on top of the
 // existing MCP social tools (src/services/mcp) and Cloudinary/MongoDB.
@@ -17,7 +27,18 @@ import { publishBlockers } from "./views.js";
 //   social-scheduled-publish  publishes approved posts whose time has come
 
 export const REEL_RENDER_JOB = "social-reel-render";
+// The permanent Audio Library folder inside the container. On the server the
+// Jenkins deploy bind-mounts the Aureon data disk here (see Jenkinsfile,
+// AUDIO_LIBRARY_HOST_DIR); without that mount the store reports itself
+// unavailable and the library keeps using Cloudinary.
+export const AUDIO_LIBRARY_ROOT = "/data/aquakart/audio-library";
+const apiBase = () =>
+  String(process.env.API_BASE_URL || "https://api.aquakart.co.in").replace(
+    //+$/,
+    "",
+  );
 export const SCHEDULED_PUBLISH_JOB = "social-scheduled-publish";
+export const MEDIA_CLEANUP_JOB = "social-media-cleanup";
 
 const kick = (key) => async (userId) => {
   const { runScheduledJobDefault } = await import("../content/jobActions.js");
@@ -33,21 +54,29 @@ const trusted = (url, maxBytes) =>
 
 // CRM bell + Discord (the content automation webhook, when set).
 const notify = async ({ type, post, error, permalink }) => {
-  const title =
-    type === "published"
+  const ok = type === "published" || type === "story_published";
+  const story = type.startsWith("story_");
+  const title = story
+    ? ok
+      ? "Instagram Story published"
+      : "Instagram Story failed"
+    : ok
       ? `Instagram ${post.format === "reel" ? "Reel" : "post"} published`
       : `Scheduled Instagram post failed`;
-  const message =
-    type === "published"
+  const message = story
+    ? ok
+      ? `The Story for "${post.title}" is live.`
+      : `The Story for "${post.title}" was not published (the Reel is fine): ${error?.code || ""} ${error?.message || ""}`.trim()
+    : ok
       ? `"${post.title}" was published${permalink ? `: ${permalink}` : ""}.`
       : `"${post.title}" was not published: ${error?.code || ""} ${error?.message || ""}`.trim();
   await publishCrmNotificationSafely({
-    type: type === "published" ? "social.published" : "social.publish_failed",
+    type: ok ? "social.published" : "social.publish_failed",
     entityType: "system",
     metadata: { postId: String(post._id) },
     title,
     message,
-    severity: type === "published" ? "success" : "critical",
+    severity: ok ? "success" : "critical",
     eventKey: `social-${type}-${post._id}-${post.publishSchedule?.setAt ? new Date(post.publishSchedule.setAt).getTime() : ""}`,
   });
   try {
@@ -58,7 +87,7 @@ const notify = async ({ type, post, error, permalink }) => {
     await createContentAlerts({
       getSecret: (name) => contentSettings.getSecret(name),
       getContentSettings: () => contentSettings.getContentSettings(),
-    }).notify(`${type === "published" ? "📸" : "❌"} ${title}: ${message}`);
+    }).notify(`${ok ? "📸" : "❌"} ${title}: ${message}`);
   } catch (_error) {
     // Alerts never fail the job.
   }
@@ -80,23 +109,102 @@ export const socialServices = async () => {
   if (services) return services;
   const { mcpServices } = await import("../routes/mcp.js");
   const renderer = createReelRenderer();
-  const audioLibrary = createAudioLibrary({ renderer, audit });
+  const { contentSettings } = await import("../content/settings.js");
+  const getSettings = async () => contentSettings.getContentSettings();
+  const aureon = createLocalFileStore({
+    name: "aureon",
+    root: AUDIO_LIBRARY_ROOT,
+    refPattern: AUREON_REF_PATTERN,
+    requireMount: process.env.NODE_ENV === "production",
+  });
+  const audioLibrary = createAudioLibrary({
+    renderer,
+    audit,
+    aureon,
+    signer: createStreamSigner({ secret: () => process.env.JWT_SECRET }),
+    streamUrl: (audioId, { exp, sig }) =>
+      `${apiBase()}/v1/social/audio/${audioId}/stream?exp=${exp}&sig=${encodeURIComponent(sig)}`,
+    getSettings,
+  });
   const reels = createReelService({
     store: mongoStore,
     audioLibrary,
     renderer,
     storage: cloudinaryReelStorage,
     fetchImage: (media) => trusted(media.imageUrl, 25 * 1024 * 1024),
-    fetchAudio: (audio) => trusted(audio.url, MAX_AUDIO_BYTES),
+    fetchAudio: (audio) => audioLibrary.readFile(audio),
     kickRender: kick(REEL_RENDER_JOB),
+    getSettings,
     audit,
   });
+  // A new library track may be what a waiting Reel needs.
+  for (const method of ["register", "importFromUrl"]) {
+    const original = audioLibrary[method].bind(audioLibrary);
+    audioLibrary[method] = async (...args) => {
+      const result = await original(...args);
+      if (!result.alreadyExists)
+        await reels.resumeWaitingForAudio().catch(() => {});
+      return result;
+    };
+  }
+  const graph = createInstagramGraph(mcpServices.config.instagram);
+  const stories = createStoryPublisher({ store: mongoStore, graph, notify });
+  const cleanup = createSocialCleanup({ store: mongoStore, getSettings });
+  const seo = createSocialSeo({
+    graph,
+    instagramConfigured: () =>
+      Boolean(mcpServices.config.instagram?.configured),
+    getSettings,
+  });
+
+  // After a post is published: keep a lightweight campaign history that
+  // doesn't depend on Cloudinary URLs, queue the Story for Reels, and mark
+  // picture posts for cleanup.
+  const afterPublished = async (postId) => {
+    const post = await mongoStore.findSocialPost(postId);
+    if (!post || post.status !== "published") return;
+    const settings = await getSettings().catch(() => ({}));
+    let audioSnapshot;
+    const audioId = post.reel?.config?.audio?.audioId;
+    if (audioId) {
+      const record = await SocialAudio.findById(audioId)
+        .lean()
+        .catch(() => null);
+      if (record)
+        audioSnapshot = {
+          audioId,
+          title: record.title,
+          artist: record.artist || "",
+          licence: record.licence || "",
+        };
+    }
+    await mongoStore.updateSocialPost(
+      postId,
+      { status: "published" },
+      {
+        $set: {
+          "campaign.approvedAt": post.review?.at || null,
+          "campaign.approvedBy": post.review?.by || null,
+          "campaign.reelMediaId": post.publishing?.instagram?.mediaId || null,
+          "campaign.reelPermalink":
+            post.publishing?.instagram?.permalink || null,
+          ...(audioSnapshot ? { "campaign.audio": audioSnapshot } : {}),
+        },
+      },
+    );
+    if (post.format === "reel")
+      await stories.queue(postId, {
+        enabled: settings?.social?.reels?.publishStory !== false,
+      });
+    await cleanup.markEligible(postId);
+  };
   const scheduler = createPublishScheduler({
     store: mongoStore,
     socialTools: mcpServices.socialTools,
     config: mcpServices.config,
     kickPublish: kick(SCHEDULED_PUBLISH_JOB),
     notify,
+    afterPublished,
     audit,
   });
 
@@ -111,30 +219,72 @@ export const socialServices = async () => {
     const audio = ids.length
       ? await SocialAudio.find({ _id: { $in: ids } }).lean()
       : [];
-    const byId = new Map(audio.map((a) => [String(a._id), a]));
+    const presented = await audioLibrary.present(
+      audio.filter((a) => a.status === "active"),
+    );
+    const byId = new Map(presented.map((a) => [a.audioId, a]));
+    const allowSilentPublish = Boolean(
+      (await getSettings().catch(() => ({})))?.social?.reels
+        ?.allowSilentPublish,
+    );
     for (const view of views) {
       if (view.reel?.config?.audio?.audioId) {
         const record = byId.get(view.reel.config.audio.audioId);
-        view.reel.audio =
-          record && record.status === "active"
-            ? audioView(record)
-            : {
-                audioId: view.reel.config.audio.audioId,
-                title: "Removed audio",
-                missing: true,
-              };
+        view.reel.audio = record
+          ? record
+          : {
+              audioId: view.reel.config.audio.audioId,
+              title: "Removed audio",
+              missing: true,
+            };
       }
       view.publishBlockers = publishBlockers(view, {
         instagramConfigured: Boolean(mcpServices.config.instagram?.configured),
+        allowSilentPublish,
       });
     }
     return views;
+  };
+
+  // Social SEO for one post: research, save it on the post (the caption is
+  // only changed by a person in the CRM).
+  const researchPost = async (postId) => {
+    const post = await mongoStore.findSocialPost(postId);
+    if (!post)
+      throw Object.assign(new Error("No social post with that id"), {
+        code: "SOCIAL_POST_NOT_FOUND",
+      });
+    const topic = post.campaign?.topic || post.title;
+    let result;
+    try {
+      result = await seo.research({ topic, caption: post.caption });
+    } catch (error) {
+      result = {
+        status: "failed",
+        source: null,
+        topic,
+        researchedAt: new Date(),
+        hashtags: [],
+        references: [],
+        notes: [],
+        error: {
+          code: error?.code || "SEO_FAILED",
+          message: String(error?.message || error).slice(0, 300),
+          at: new Date(),
+        },
+      };
+    }
+    return mongoStore.updateSocialPost(postId, {}, { $set: { seo: result } });
   };
 
   services = {
     audioLibrary,
     reels,
     scheduler,
+    stories,
+    cleanup,
+    seo,
+    researchPost,
     socialTools: mcpServices.socialTools,
     decorate,
   };
@@ -146,6 +296,7 @@ export const runReelRenderJob = async ({ signal } = {}) => {
   const { reels } = await socialServices();
   const started = Date.now();
   const summary = { rendered: 0, failed: 0, stale: 0 };
+  summary.audioPicked = (await reels.resumeWaitingForAudio()).resumed;
   while (!signal?.aborted && Date.now() - started < 12 * 60 * 1000) {
     const result = await reels.renderNext();
     if (result.rendered) summary.rendered += 1;
@@ -157,7 +308,83 @@ export const runReelRenderJob = async ({ signal } = {}) => {
 };
 
 // Scheduled job: publish due posts.
+// Then the Stories of published Reels, then cleanups that are due.
 export const runScheduledPublishJob = async () => {
-  const { scheduler } = await socialServices();
-  return scheduler.publishDue({ max: 5 });
+  const { scheduler, stories, cleanup } = await socialServices();
+  const posts = await scheduler.publishDue({ max: 5 });
+  const storySummary = await stories.publishDue({ max: 5 });
+  if (storySummary.verified) {
+    const done = await SocialPost.find({
+      "story.state": "verified",
+      $or: [
+        { cleanup: { $exists: false } },
+        { "cleanup.state": "not_eligible" },
+      ],
+    })
+      .select("_id story")
+      .limit(20)
+      .lean();
+    for (const post of done) {
+      await mongoStore
+        .updateSocialPost(
+          String(post._id),
+          {},
+          {
+            $set: { "campaign.storyMediaId": post.story.mediaId || null },
+          },
+        )
+        .catch(() => {});
+      await cleanup.markEligible(String(post._id)).catch(() => {});
+    }
+  }
+  const cleanups = await cleanup.runDue({ max: 5 });
+  return { ...posts, stories: storySummary, cleanup: cleanups };
+};
+
+// Blog Automation: an automated Instagram draft becomes a still-image Reel
+// (settings.social.reels: length, audio fades) whose track the server picks
+// from the Audio Library; with no usable track it waits as "waiting for
+// audio" and is queued once one is added. Approval is still required.
+export const prepareAutomatedReel = async (
+  postId,
+  { topic, slot, blogTitle } = {},
+) => {
+  const { reels } = await socialServices();
+  const { contentSettings } = await import("../content/settings.js");
+  const settings = await contentSettings.getContentSettings().catch(() => ({}));
+  const reelSettings = settings?.social?.reels || {};
+  await mongoStore.updateSocialPost(
+    postId,
+    {},
+    {
+      $set: {
+        "campaign.topic": String(topic || "").slice(0, 200) || null,
+        "campaign.slot": slot || null,
+        "campaign.blogTitle": String(blogTitle || "").slice(0, 200) || null,
+      },
+    },
+  );
+  const post = await mongoStore.findSocialPost(postId);
+  if (!post || post.format === "reel") return { post, unchanged: true };
+  return reels.saveReel(
+    {
+      postId,
+      config: {
+        durationSec: reelSettings.durationSec || 10,
+        effect: "none",
+        background: "blur",
+        fadeVideo: false,
+        autoAudio: true,
+        audioFade: reelSettings.audioFade !== false,
+      },
+    },
+    { auth: { clientId: "content-automation", scopes: [] } },
+  );
+};
+
+// Weekly: retry failed cleanups and remove orphaned social media files
+// (dry run while Settings → social.cleanup.dryRun is on).
+export const runMediaCleanupJob = async () => {
+  const { cleanup } = await socialServices();
+  return cleanup.reconcile();
 };

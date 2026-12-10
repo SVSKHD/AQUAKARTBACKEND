@@ -107,6 +107,25 @@ export const cloudinaryReelStorage = {
     };
   },
 
+  // Server-side upload (audio imported by URL when Aureon isn't usable).
+  async uploadAudio(buffer, { publicId }) {
+    if (!AUDIO_PUBLIC_ID.test(publicId))
+      throw new Error(
+        "Refusing to upload audio outside aquakart/social-audio/",
+      );
+    try {
+      const result = await uploadStream(buffer, {
+        resource_type: "video",
+        public_id: publicId,
+        overwrite: false,
+        tags: ["aquakart-social-audio"],
+      });
+      return { publicId: result.public_id, url: result.secure_url };
+    } catch (error) {
+      throw storageError(error, "store the audio");
+    }
+  },
+
   // What Cloudinary stored under an Audio Library id, or null.
   async audioResource(publicId) {
     if (!AUDIO_PUBLIC_ID.test(publicId)) return null;

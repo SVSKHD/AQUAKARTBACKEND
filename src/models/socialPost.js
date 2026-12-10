@@ -68,12 +68,21 @@ const ReelSchema = new mongoose.Schema(
       },
     },
     configHash: String,
+    // The server picks the track (automation): it may re-pick when the
+    // library changes while the Reel waits for audio.
+    autoAudio: { type: Boolean, default: false },
+    audioPick: {
+      reasons: [String],
+      pickedAt: Date,
+    },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "AquaAdminUser" },
     configuredAt: Date,
     render: {
       status: {
         type: String,
-        enum: ["queued", "rendering", "ready", "failed"],
+        // waiting_audio: a Reel that needs a track first (no audio in the
+        // library yet); it is queued again as soon as one is available.
+        enum: ["waiting_audio", "queued", "rendering", "ready", "failed"],
       },
       configHash: String,
       attempts: { type: Number, default: 0 },
@@ -95,6 +104,8 @@ const ReelSchema = new mongoose.Schema(
             videoCodec: String,
             audioCodec: String,
             audioSampleRate: Number,
+            audioMaxDb: Number,
+            audioMeanDb: Number,
             sha256: String,
             renderedAt: Date,
           },
@@ -123,6 +134,102 @@ const PublishScheduleSchema = new mongoose.Schema(
     finishedAt: Date,
     lastError: { type: ErrorSchema, default: undefined },
     note: String,
+  },
+  { _id: false },
+);
+
+// The Reel's video again as an Instagram Story, tracked separately from the
+// Reel (src/social/storyPublisher.js).
+const StorySchema = new mongoose.Schema(
+  {
+    state: {
+      type: String,
+      enum: [
+        "pending",
+        "publishing",
+        "verified",
+        "failed",
+        "uncertain",
+        "skipped",
+      ],
+    },
+    attempts: { type: Number, default: 0 },
+    nextAttemptAt: Date,
+    lockedUntil: Date,
+    containerId: String,
+    containerCreatedAt: Date,
+    mediaId: String,
+    publishedAt: Date,
+    verifiedAt: Date,
+    lastError: { type: ErrorSchema, default: undefined },
+  },
+  { _id: false },
+);
+
+// Social SEO research for the caption and hashtags (src/social/seo).
+const SeoSchema = new mongoose.Schema(
+  {
+    status: {
+      type: String,
+      enum: ["pending", "researching", "ready", "fallback", "failed"],
+    },
+    source: String, // meta_api | cache | topic_suggestions
+    researchedAt: Date,
+    topic: String,
+    keywords: [String],
+    hashtags: [
+      {
+        _id: false,
+        tag: String,
+        score: Number,
+        sources: [String],
+        posts: Number,
+      },
+    ],
+    references: [
+      {
+        _id: false,
+        kind: String, // hashtag_top | competitor
+        account: String,
+        hashtag: String,
+        permalink: String,
+        mediaType: String,
+        likeCount: Number,
+        commentsCount: Number,
+        timestamp: Date,
+      },
+    ],
+    suggestedCaption: String,
+    notes: [String],
+    error: { type: ErrorSchema, default: undefined },
+  },
+  { _id: false },
+);
+
+// Temporary Cloudinary media deleted after the Reel and the Story are
+// verified (src/social/cleanup.js). History never depends on these URLs.
+const CleanupSchema = new mongoose.Schema(
+  {
+    state: {
+      type: String,
+      enum: ["not_eligible", "pending", "running", "completed", "failed"],
+    },
+    attempts: { type: Number, default: 0 },
+    nextAttemptAt: Date,
+    lockedUntil: Date,
+    finishedAt: Date,
+    bytesRecovered: Number,
+    deleted: [
+      {
+        _id: false,
+        publicId: String,
+        resourceType: String,
+        bytes: Number,
+        at: Date,
+      },
+    ],
+    kept: [{ _id: false, publicId: String, reason: String }],
+    lastError: { type: ErrorSchema, default: undefined },
   },
   { _id: false },
 );
@@ -212,6 +319,30 @@ const SocialPostSchema = new mongoose.Schema(
     // published by the scheduler; scheduledFor above stays informational,
     // so older records are never published automatically. Times are UTC.
     publishSchedule: { type: PublishScheduleSchema, default: undefined },
+    story: { type: StorySchema, default: undefined },
+    seo: { type: SeoSchema, default: undefined },
+    cleanup: { type: CleanupSchema, default: undefined },
+    // Campaign: the post id is the campaign id; these link it to the blog,
+    // the slot and the lightweight history kept after cleanup.
+    campaign: {
+      slot: String,
+      topic: String,
+      blogTitle: String,
+      approvedAt: Date,
+      approvedBy: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "AquaAdminUser",
+      },
+      reelMediaId: String,
+      reelPermalink: String,
+      storyMediaId: String,
+      audio: {
+        audioId: String,
+        title: String,
+        artist: String,
+        licence: String,
+      },
+    },
 
     integration: {
       source: { type: String, enum: ["mcp", "crm"], default: "mcp" },
@@ -245,6 +376,8 @@ SocialPostSchema.index({
   "publishSchedule.state": 1,
   "publishSchedule.nextAttemptAt": 1,
 });
+SocialPostSchema.index({ "story.state": 1, "story.nextAttemptAt": 1 });
+SocialPostSchema.index({ "cleanup.state": 1, "cleanup.nextAttemptAt": 1 });
 
 const SocialPost =
   mongoose.models.AquaSocialPost ||

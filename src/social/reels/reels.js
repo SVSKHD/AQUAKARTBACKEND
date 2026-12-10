@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { BlogToolError } from "../../services/mcp/errors.js";
 import { revisionOf } from "../../services/mcp/socialTools.js";
 import { normalizeReelConfig, reelConfigHash } from "./settings.js";
+import { defaultSegment } from "../audio/recommend.js";
 import { REEL_FOLDER } from "./storage.js";
 import { audioView } from "./audioLibrary.js";
 import { reelView, reelVideoReady } from "../views.js";
@@ -35,6 +36,7 @@ export const createReelService = ({
   fetchImage,
   fetchAudio,
   kickRender = async () => {},
+  getSettings = async () => ({}),
   clock = () => new Date(),
   audit = async () => {},
   log = console,
@@ -104,6 +106,39 @@ export const createReelService = ({
         );
   };
 
+  const allowSilent = async () =>
+    Boolean(
+      (await getSettings().catch(() => ({})))?.social?.reels
+        ?.allowSilentPublish,
+    );
+  const topicOf = (post) => post.campaign?.topic || post.title || "";
+
+  // A track for a Reel the server picks the audio for (automation, or "Pick
+  // audio for me"): the best recommendation, with a segment the length of
+  // the video. null when the library has nothing usable.
+  const pickAudio = async (
+    post,
+    durationSec,
+    { exclude = [], fade = true } = {},
+  ) => {
+    if (!audioLibrary.recommend) return null;
+    const [best] = await audioLibrary.recommend({
+      topic: topicOf(post),
+      exclude,
+      limit: 1,
+    });
+    if (!best) return null;
+    const segment = defaultSegment(best.audio, durationSec);
+    return {
+      audioId: best.audio.audioId,
+      ...segment,
+      volume: 1,
+      fadeInSec: fade ? 0.5 : 0,
+      fadeOutSec: fade ? 1 : 0,
+      reasons: best.reasons,
+    };
+  };
+
   const withAudio = async (post) => {
     const audioId = post?.reel?.config?.audio?.audioId;
     if (!audioId) return null;
@@ -124,10 +159,23 @@ export const createReelService = ({
       const post = await loadPost(postId);
       checkRevision(post, expectedRevision);
       assertEditable(post);
-      const audio = config?.audio?.audioId
-        ? await audioLibrary.load(config.audio.audioId).catch(() => null)
+      const autoAudio = config?.autoAudio === true;
+      let input = config || {};
+      let pick = null;
+      if (autoAudio && !input.audio?.audioId) {
+        pick = await pickAudio(post, Number(input.durationSec) || 10, {
+          fade: input.audioFade !== false,
+        });
+        if (pick) {
+          const { reasons: _reasons, ...clip } = pick;
+          input = { ...input, audio: clip };
+        }
+      }
+      const audio = input?.audio?.audioId
+        ? await audioLibrary.load(input.audio.audioId).catch(() => null)
         : null;
-      const normalized = normalizeReelConfig(config || {}, audio);
+      const normalized = normalizeReelConfig(input, audio);
+      const waiting = !normalized.audio && !(await allowSilent());
       const hash = reelConfigHash(normalized, {
         imageSha: post.media.sha256,
         audioSha: audio?.sha256,
@@ -137,7 +185,10 @@ export const createReelService = ({
         post.format === "reel" &&
         post.reel?.configHash === hash &&
         post.reel?.render?.configHash === hash &&
-        ["queued", "rendering", "ready"].includes(renderStatus)
+        ["queued", "rendering", "ready", "waiting_audio"].includes(
+          renderStatus,
+        ) &&
+        Boolean(post.reel?.autoAudio) === autoAudio
       )
         return { post, unchanged: true };
 
@@ -151,10 +202,14 @@ export const createReelService = ({
             format: "reel",
             "reel.config": normalized,
             "reel.configHash": hash,
+            "reel.autoAudio": autoAudio,
+            "reel.audioPick": pick
+              ? { reasons: pick.reasons, pickedAt: now }
+              : null,
             "reel.updatedBy": ctx.auth.adminUserId,
             "reel.configuredAt": now,
             "reel.render": {
-              status: "queued",
+              status: waiting ? "waiting_audio" : "queued",
               configHash: hash,
               attempts: 0,
               queuedAt: now,
@@ -164,7 +219,9 @@ export const createReelService = ({
             event(
               "draft",
               ctx.auth.adminUserId,
-              "reel settings changed; video queued",
+              waiting
+                ? "reel settings changed; waiting for audio"
+                : "reel settings changed; video queued",
             ),
           ),
         },
@@ -175,6 +232,11 @@ export const createReelService = ({
           "The post changed while saving; reload and retry",
         );
       await dropVideo(post);
+      if (
+        normalized.audio?.audioId &&
+        normalized.audio.audioId !== post.reel?.config?.audio?.audioId
+      )
+        await audioLibrary.markUsed?.(normalized.audio.audioId);
       await audit({
         action: "crm.social.reel.configure",
         adminUserId: ctx.auth.adminUserId,
@@ -185,8 +247,67 @@ export const createReelService = ({
           audioId: normalized.audio?.audioId || null,
         },
       });
-      await kickRender().catch(() => {});
+      if (!waiting) await kickRender().catch(() => {});
       return { post: updated, unchanged: false };
+    },
+
+    // Reels waiting for audio that the server may pick for: once the
+    // library has a usable track, pick it and queue the video. Runs with the
+    // render job and after every new library track. Never touches a Reel a
+    // person set the audio for.
+    async resumeWaitingForAudio({ max = 10 } = {}) {
+      const waiting = await store.findWaitingForAudio(max);
+      let resumed = 0;
+      for (const post of waiting) {
+        const config = post.reel?.config || {};
+        const pick = await pickAudio(post, config.durationSec || 10);
+        if (!pick) break; // nothing in the library yet
+        const { reasons, ...clip } = pick;
+        const audio = await audioLibrary.load(clip.audioId).catch(() => null);
+        if (!audio) continue;
+        const normalized = normalizeReelConfig(
+          { ...config, audio: clip },
+          audio,
+        );
+        const hash = reelConfigHash(normalized, {
+          imageSha: post.media?.sha256,
+          audioSha: audio.sha256,
+        });
+        const now = clock();
+        const updated = await store.updateSocialPost(
+          String(post._id),
+          {
+            "reel.render.status": "waiting_audio",
+            updatedAt: post.updatedAt ?? null,
+          },
+          {
+            $set: {
+              "reel.config": normalized,
+              "reel.configHash": hash,
+              "reel.audioPick": { reasons, pickedAt: now },
+              "reel.render": {
+                status: "queued",
+                configHash: hash,
+                attempts: 0,
+                queuedAt: now,
+              },
+            },
+            $push: pushHistory(
+              event(
+                post.status,
+                null,
+                `audio picked: ${audio.title}; video queued`,
+              ),
+            ),
+          },
+        );
+        if (updated) {
+          resumed += 1;
+          await audioLibrary.markUsed?.(clip.audioId);
+        }
+      }
+      if (resumed) await kickRender().catch(() => {});
+      return { resumed };
     },
 
     // Queue the same settings again after a failed render.
@@ -283,6 +404,11 @@ export const createReelService = ({
       const started = Date.now();
       try {
         const config = post.reel.config;
+        if (!config.audio?.audioId && !(await allowSilent()))
+          throw new BlogToolError(
+            "AUDIO_REQUIRED",
+            "Pick audio for this Reel; silent Reels are switched off",
+          );
         let audio = null;
         if (config.audio?.audioId) {
           const record = await audioLibrary.load(config.audio.audioId);
@@ -318,6 +444,8 @@ export const createReelService = ({
                 videoCodec: summary.videoCodec,
                 audioCodec: summary.audioCodec,
                 audioSampleRate: summary.audioSampleRate,
+                audioMaxDb: summary.audioMaxDb ?? null,
+                audioMeanDb: summary.audioMeanDb ?? null,
                 sha256: sha256(buffer),
                 renderedAt: clock(),
               },
