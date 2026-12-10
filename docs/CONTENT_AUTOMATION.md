@@ -135,6 +135,33 @@ automation uses it) and waits up to 20 s before exiting. In production pm2
 and `docker rm -f` currently kill the process sooner; an interrupted content
 job resumes from its last saved stage.
 
+## Topic mix (`settings.topicMix`)
+
+Steers each day's blog topics by product. Code:
+`src/content/channels/blog/topicMix.js`, used by the plan stage.
+
+- Default: `enabled` true, two groups: `softeners-filters` (water softeners,
+  sand filters, iron filters; weight 70) and `ro` (RO purifiers; weight 30).
+  Each group has `id`, `label`, `weight` (0–100), `brief` (told to Claude,
+  max 300) and `keywords` (max 30). 1–6 groups, unique ids, at least one
+  weight above 0.
+- Slots: counts per group by largest remainder over the slot count, spread
+  with smooth weighted round robin. 70/30 over morning/afternoon/evening is
+  softeners-filters, ro, softeners-filters. The same rule runs in the CRM
+  preview (`src/utils/topicMix.ts`).
+- Spare posts (`buffer-N`): the group furthest below its share over topics
+  used in the last 30 days (`recentTopics`).
+- The plan stage reserves only topics of that focus: `focus` equals the
+  group id, or a topic with no focus whose title, keyword or cluster has a
+  whole-word, case-insensitive keyword match. When the pool has none, Claude is
+  asked for topics within the focus (the prompt names the label and brief),
+  and new topics are saved with `focus`. If there is still no usable topic,
+  the slot uses any topic and the job history notes it, so a slot never
+  goes without a blog because of the mix.
+- `outputs.plan.focus` records the focus used; the slot board sends
+  `job.focus` and `topicMix: {groups, plan}` (null when the mix is off).
+- Mix missing or off: unchanged behaviour (no focus filter).
+
 ## Stages (blog channel)
 
 Code: `src/content/channels/blog/` (`stages.js`, `prompts.js`, `seo.js`,
