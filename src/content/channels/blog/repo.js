@@ -18,6 +18,34 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // A reservation from a job that never finished is released after this.
 const STALE_RESERVATION_MS = 2 * DAY_MS;
 
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Whole words only, so "ro" doesn't match "pressure".
+export const wordPattern = (word) => `\\b${escapeRegex(word)}\\b`;
+
+// Topics for a focus: saved with it, or saved without a focus and
+// mentioning one of its keywords.
+export const focusFilter = ({ id, keywords = [] }) => {
+  const words = keywords.map((w) => String(w).trim()).filter(Boolean);
+  const legacy = words.length
+    ? [
+        {
+          $and: [
+            { $or: [{ focus: null }, { focus: { $exists: false } }] },
+            {
+              $or: ["title", "keyword", "cluster"].flatMap((field) =>
+                words.map((w) => ({
+                  [field]: { $regex: wordPattern(w), $options: "i" },
+                })),
+              ),
+            },
+          ],
+        },
+      ]
+    : [];
+  return { $or: [{ focus: id }, ...legacy] };
+};
+
 export const createBlogRepo = ({
   Blog = AquaBlog,
   Category = AquaCategory,
@@ -155,8 +183,10 @@ export const createBlogRepo = ({
 
   // Atomically reserves the least-used topic that is free: available, or
   // used longer ago than the cooldown, or stuck in an old reservation.
-  async reserveTopic({ jobId, cooldownDays, now = new Date() }) {
-    const free = {
+  // With focus ({ id, keywords }): only topics saved with that focus, or
+  // older topics without one whose title/keyword/cluster mention a keyword.
+  async reserveTopic({ jobId, cooldownDays, now = new Date(), focus = null }) {
+    const state = {
       $or: [
         { status: "available" },
         {
@@ -169,6 +199,7 @@ export const createBlogRepo = ({
         },
       ],
     };
+    const free = focus ? { $and: [state, focusFilter(focus)] } : state;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const candidate = await Topic.findOne(free)
         .sort({ useCount: 1, createdAt: 1 })
@@ -183,6 +214,17 @@ export const createBlogRepo = ({
       if (reserved) return reserved;
     }
     return null;
+  },
+
+  // Topics used in the last `days` days (for the topic mix of spare posts).
+  async recentTopics(days, now = new Date()) {
+    return Topic.find({
+      status: "used",
+      usedAt: { $gte: new Date(now - days * DAY_MS) },
+    })
+      .select("title keyword cluster focus")
+      .limit(500)
+      .lean();
   },
 
   async markTopicUsed(topicId, now = new Date()) {

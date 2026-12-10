@@ -106,6 +106,55 @@ export const DEFAULT_SETTINGS = Object.freeze({
     embeddingModel: "@cf/baai/bge-base-en-v1.5",
   },
   bufferTarget: 5,
+  // Topic mix: the share of daily blogs per product focus. Slot jobs get a
+  // fixed focus from their slot's position (3 slots at 70/30: morning and
+  // evening softeners/filters, afternoon RO); spare posts take the focus
+  // furthest below its share. Topics are asked for and picked within the
+  // focus; keywords also sort older topics saved without one.
+  topicMix: {
+    enabled: true,
+    groups: [
+      {
+        id: "softeners-filters",
+        label: "Water softeners, sand filters and iron filters",
+        weight: 70,
+        brief:
+          "Water softeners, pressure sand filters, iron removal filters, whole-house and borewell water treatment, hard water and scaling problems",
+        keywords: [
+          "softener",
+          "sand filter",
+          "iron",
+          "hard water",
+          "hardness",
+          "borewell",
+          "bore well",
+          "whole house",
+          "scaling",
+          "multimedia filter",
+          "pressure filter",
+          "salt",
+          "resin",
+        ],
+      },
+      {
+        id: "ro",
+        label: "RO water purifiers",
+        weight: 30,
+        brief:
+          "RO water purifiers for drinking water: choosing, TDS, membranes, UV/UF, servicing and filter changes",
+        keywords: [
+          "ro",
+          "ro purifier",
+          "reverse osmosis",
+          "water purifier",
+          "tds",
+          "membrane",
+          "uv purifier",
+          "drinking water",
+        ],
+      },
+    ],
+  },
   images: {
     mode: "svg",
     providerOrder: ["cloudflare", "gemini"],
@@ -290,6 +339,35 @@ export const settingsSchema = z
       embeddingModel: z.string().trim().min(3).max(120),
     }),
     bufferTarget: z.number().int().min(0).max(20),
+    topicMix: z.strictObject({
+      enabled: z.boolean(),
+      groups: z
+        .array(
+          z.strictObject({
+            id: z
+              .string()
+              .trim()
+              .regex(
+                /^[a-z][a-z0-9-]{0,39}$/,
+                "Lowercase letters, digits and hyphens",
+              ),
+            label: z.string().trim().min(2).max(80),
+            weight: z.number().int().min(0).max(100),
+            brief: z.string().trim().max(300),
+            keywords: z.array(z.string().trim().min(2).max(40)).max(30),
+          }),
+        )
+        .min(1)
+        .max(6)
+        .refine(
+          (groups) => new Set(groups.map((g) => g.id)).size === groups.length,
+          "Each focus needs its own id",
+        )
+        .refine(
+          (groups) => groups.some((g) => g.weight > 0),
+          "At least one focus needs a share above 0",
+        ),
+    }),
     images: z.strictObject({
       mode: z.enum(["svg", "illustration"]),
       providerOrder: z

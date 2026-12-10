@@ -7,6 +7,7 @@ import { readWatchdogStatus } from "./watchdog.js";
 import { CONTENT_SCHEDULER_KEY } from "./schedulerSync.js";
 import { localDate } from "./lib/time.js";
 import { MAX_ATTEMPTS, RUNNABLE, STEPS } from "./statuses.js";
+import { slotPlan } from "./channels/blog/topicMix.js";
 
 // Read-only view of the queue for the CRM slot board: one day's slot jobs
 // plus the spare (buffer) posts, with a short summary of what each step
@@ -69,6 +70,8 @@ export const jobView = (job, outputs = {}, assets = {}) => {
         }
       : null,
     topic: outputs.plan?.title || null,
+    // Topic mix focus the plan used (null: no mix or any-topic fallback).
+    focus: outputs.plan?.focus || null,
     title: write.blog?.title || null,
     slug: draft.slug || write.blog?.slug || null,
     wordCount: write.wordCount ?? null,
@@ -227,6 +230,18 @@ export const createContentBoard = ({
       timezone: settings.timezone,
       enabled: settings.enabled,
       slots: settings.slots,
+      // Topic mix: each focus with its share, and the focus per slot.
+      topicMix:
+        settings.topicMix?.enabled === true
+          ? {
+              groups: settings.topicMix.groups.map((g) => ({
+                id: g.id,
+                label: g.label,
+                weight: g.weight,
+              })),
+              plan: slotPlan(settings),
+            }
+          : null,
       jobs: views.filter((job) => job.kind === "slot"),
       banners: { jobs: views.filter((job) => job.kind === "banner") },
       social: { jobs: views.filter((job) => job.kind === "social") },
