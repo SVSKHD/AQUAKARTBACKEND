@@ -85,6 +85,7 @@ export const createInstagramTools = ({
   const view = (asset) => ({
     assetId: asset.assetId,
     status: asset.status,
+    mediaType: asset.mediaType || "IMAGE",
     cloudinaryPublicId: asset.cloudinaryPublicId,
     imageUrl: asset.status === "CLEANED" ? null : asset.deliveryUrl,
     width: asset.width ?? null,
@@ -135,6 +136,32 @@ export const createInstagramTools = ({
   // before any success is reported.
   const markVerified = async (asset, media) => {
     const at = now();
+    if (asset.mediaType === "REELS") {
+      // The video is the post's permanent render: nothing to clean up.
+      const updated = await update(
+        asset.assetId,
+        {
+          status: {
+            $nin: ["PUBLISHED_VERIFIED", "CLEANUP_PENDING", "CLEANED"],
+          },
+        },
+        {
+          $set: {
+            status: "PUBLISHED_VERIFIED",
+            instagramMediaId: media.id,
+            permalink: media.permalink || null,
+            publishedAt: media.timestamp ? new Date(media.timestamp) : at,
+            verifiedAt: at,
+            cleanupStatus: "none",
+            cleanupAfter: null,
+            publishLockedUntil: null,
+            lastError: null,
+          },
+          $push: push(event("PUBLISHED_VERIFIED", media.id)),
+        },
+      );
+      return updated || store.findAsset(asset.assetId);
+    }
     const updated = await update(
       asset.assetId,
       { status: { $nin: ["CLEANUP_PENDING", "CLEANED"] } },
@@ -279,9 +306,22 @@ export const createInstagramTools = ({
     }
   };
 
+  // Videos take Meta longer to process than images.
+  const pollPlan = (asset) =>
+    asset.mediaType === "REELS"
+      ? {
+          attempts: Math.max(ig.containerPollAttempts, 24),
+          intervalMs: Math.max(ig.containerPollIntervalMs, 5000),
+        }
+      : {
+          attempts: ig.containerPollAttempts,
+          intervalMs: ig.containerPollIntervalMs,
+        };
+
   const pollContainer = async (asset) => {
     let current = asset;
-    for (let attempt = 0; attempt < ig.containerPollAttempts; attempt += 1) {
+    const plan = pollPlan(asset);
+    for (let attempt = 0; attempt < plan.attempts; attempt += 1) {
       const container = await graph.getContainer(current.containerId);
       const code = container?.status_code;
       if (code === "FINISHED") {
@@ -338,13 +378,14 @@ export const createInstagramTools = ({
             },
           )) || current;
       }
-      if (attempt < ig.containerPollAttempts - 1)
-        await sleep(ig.containerPollIntervalMs);
+      if (attempt < plan.attempts - 1) await sleep(plan.intervalMs);
     }
     throw Object.assign(
       new BlogToolError(
         "CONTAINER_PROCESSING",
-        "Instagram is still processing the image; call aquakart_publish_instagram again shortly",
+        current.mediaType === "REELS"
+          ? "Instagram is still processing the video; it will be retried shortly"
+          : "Instagram is still processing the image; call aquakart_publish_instagram again shortly",
       ),
       { retryable: true },
     );
@@ -358,11 +399,11 @@ export const createInstagramTools = ({
       current.captionHash !== captionHash ||
       current.status === "FAILED"
     ) {
-      const containerId = await graph.createContainer({
-        imageUrl: current.deliveryUrl,
-        caption,
-        altText,
-      });
+      const containerId = await graph.createContainer(
+        current.mediaType === "REELS"
+          ? { mediaType: "REELS", videoUrl: current.deliveryUrl, caption }
+          : { imageUrl: current.deliveryUrl, caption, altText },
+      );
       current = await update(
         current.assetId,
         {},
@@ -783,6 +824,65 @@ export const createInstagramTools = ({
             },
           });
           return { result: { asset: view(asset), deduplicated: false } };
+        },
+      );
+      return {
+        ...outcome.result,
+        operationId: outcome.operationId,
+        replayed: outcome.replayed,
+      };
+    },
+
+    // REELS: one asset per rendered video (sha256 of the MP4 bytes, which
+    // carry the post id, so two posts never share one). The video stays in
+    // aquakart/social-reels/ and Meta fetches it from its HTTPS URL.
+    async prepareInstagramReel(args, ctx) {
+      const video = args.video || {};
+      if (
+        !/^[a-f0-9]{64}$/.test(String(video.sha256 || "")) ||
+        !String(video.publicId || "").startsWith("aquakart/social-reels/") ||
+        !/^https:\/\/res\.cloudinary\.com\//.test(String(video.url || ""))
+      )
+        throw new BlogToolError(
+          "VALIDATION_FAILED",
+          "The Reel video is not a rendered Aquakart video",
+        );
+      const outcome = await run(
+        ctx,
+        "aquakart_prepare_instagram_reel",
+        { idempotencyKey: args.idempotencyKey, sha256: video.sha256 },
+        async () => {
+          const existing = await store.findAssetBySha(video.sha256);
+          if (existing)
+            return { result: { asset: view(existing), deduplicated: true } };
+          try {
+            const asset = await store.createAsset({
+              assetId: `iga_${randomUUID()}`,
+              mediaType: "REELS",
+              sha256: video.sha256,
+              cloudinaryPublicId: video.publicId,
+              secureUrl: video.url,
+              deliveryUrl: video.url,
+              format: "mp4",
+              bytes: video.bytes,
+              width: video.width,
+              height: video.height,
+              source: "reel",
+              clientId: ctx.auth.clientId,
+              adminUser: ctx.auth.adminUserId,
+              status: "UPLOADED",
+              cleanupStatus: "none",
+              cleanupAfter: null,
+              instagramMediaId: null,
+              publishedAt: null,
+              history: [event("UPLOADED", "reel")],
+            });
+            return { result: { asset: view(asset), deduplicated: false } };
+          } catch (error) {
+            if (error?.code !== 11000) throw error;
+            const raced = await store.findAssetBySha(video.sha256);
+            return { result: { asset: view(raced), deduplicated: true } };
+          }
         },
       );
       return {

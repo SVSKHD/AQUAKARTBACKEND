@@ -24,6 +24,19 @@ const STATUS_BY_CODE = {
   ALREADY_POSTED: 409,
   INSTAGRAM_NOT_CONFIGURED: 503,
   INTERNAL_ERROR: 500,
+  // Reels, Audio Library and scheduling (src/social)
+  AUDIO_NOT_FOUND: 404,
+  AUDIO_UPLOAD_NOT_FOUND: 404,
+  LICENCE_REQUIRED: 422,
+  AUDIO_INVALID: 422,
+  AUDIO_TOO_LARGE: 413,
+  AUDIO_IN_USE: 409,
+  REEL_NOT_READY: 409,
+  REEL_NOT_CONFIGURED: 409,
+  RENDER_NOT_FAILED: 409,
+  NOT_SCHEDULED: 409,
+  ALREADY_PUBLISHED: 409,
+  STORAGE_NOT_CONFIGURED: 503,
 };
 const EDIT_FIELDS = [
   "title",
@@ -35,7 +48,7 @@ const EDIT_FIELDS = [
   "mediaId",
 ];
 
-const ctxOf = (req) => ({
+export const ctxOf = (req) => ({
   auth: {
     clientId: "crm",
     clientName: "AQUACRM",
@@ -45,7 +58,7 @@ const ctxOf = (req) => ({
   correlationId: req.correlationId || randomUUID(),
 });
 
-const sendError = (res, caught, log) => {
+export const sendError = (res, caught, log) => {
   const error = toBlogToolError(caught);
   if (error.code === "INTERNAL_ERROR" && caught !== error)
     log.error("Social post request failed:", caught?.message || caught);
@@ -67,6 +80,8 @@ export const createSocialPostController = ({
   // Fills origin details (image provider, models) for older automated
   // posts; read-only and never fails the request.
   resolveOrigins = async (views) => views,
+  // Adds Reel audio details and publish blockers (src/social/index.js).
+  decorate = async (views) => views,
   log = console,
 }) => {
   const withOrigins = async (result) => {
@@ -74,7 +89,10 @@ export const createSocialPostController = ({
       ...(Array.isArray(result?.posts) ? result.posts : []),
       ...(result?.post ? [result.post] : []),
     ];
-    if (views.length) await resolveOrigins(views);
+    if (views.length) {
+      await resolveOrigins(views);
+      await decorate(views);
+    }
     return result;
   };
   const handle = (fn) => async (req, res) => {

@@ -113,12 +113,25 @@ export const createInstagramGraph = (
   };
 
   return {
-    createContainer: ({ imageUrl, caption, altText }) =>
-      call("POST", `${config.userId}/media`, {
-        image_url: imageUrl,
-        caption,
-        alt_text: altText,
-      }).then((d) => d.id),
+    // IMAGE (default): image_url + alt_text. REELS: media_type=REELS with
+    // video_url; share_to_feed shows the Reel in the main grid too.
+    createContainer: ({ imageUrl, videoUrl, mediaType, caption, altText }) =>
+      call(
+        "POST",
+        `${config.userId}/media`,
+        mediaType === "REELS"
+          ? {
+              media_type: "REELS",
+              video_url: videoUrl,
+              caption,
+              share_to_feed: "true",
+            }
+          : {
+              image_url: imageUrl,
+              caption,
+              alt_text: altText,
+            },
+      ).then((d) => d.id),
     getContainer: (containerId) =>
       call("GET", containerId, { fields: "status_code,status" }),
     publishContainer: (containerId) =>

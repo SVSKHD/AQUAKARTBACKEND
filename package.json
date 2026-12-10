@@ -22,7 +22,8 @@
     "mcp:grants": "node src/scripts/mcp-grants.js",
     "env:import": "node src/scripts/aqua-env-import.js",
     "transit:seed-pricing": "node src/scripts/transit-seed-pricing.js",
-    "images:smoke": "node src/scripts/openai-image-smoke.js"
+    "images:smoke": "node src/scripts/openai-image-smoke.js",
+    "reels:selftest": "node src/scripts/reels-selftest.js"
   },
   "keywords": [],
   "author": "",

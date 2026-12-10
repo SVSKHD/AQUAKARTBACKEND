@@ -1,0 +1,131 @@
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import sharp from "sharp";
+import { BlogToolError } from "../../services/mcp/errors.js";
+import { REEL_HEIGHT, REEL_WIDTH } from "./settings.js";
+import {
+  FFMPEG,
+  buildRenderArgs,
+  checkReelProbe,
+  probeFile,
+  runProcess,
+} from "./ffmpeg.js";
+
+// Renders one Reel: the post's picture fitted whole into a 9:16 frame over
+// a background (blurred copy of the picture, or a dark/light brand colour),
+// then FFmpeg adds the optional slow zoom and the audio clip, and FFprobe
+// validates the result. Works in its own temp folder, always removed.
+
+const BACKGROUND_COLOURS = {
+  dark: { r: 11, g: 27, b: 46, alpha: 1 },
+  light: { r: 244, g: 247, b: 251, alpha: 1 },
+};
+
+// The still frame. Zoom effects get a 2x frame so the zoom stays smooth.
+export const composeStill = async (image, { background, scale = 1 }) => {
+  const width = REEL_WIDTH * scale;
+  const height = REEL_HEIGHT * scale;
+  let base;
+  if (background === "blur") {
+    base = await sharp(image)
+      .rotate()
+      .resize(width, height, { fit: "cover" })
+      .blur(30 * scale)
+      .modulate({ brightness: 0.62, saturation: 0.9 })
+      .toBuffer();
+  } else {
+    base = await sharp({
+      create: {
+        width,
+        height,
+        channels: 4,
+        background: BACKGROUND_COLOURS[background] || BACKGROUND_COLOURS.dark,
+      },
+    })
+      .png()
+      .toBuffer();
+  }
+  const picture = await sharp(image)
+    .rotate()
+    .resize(width, height, { fit: "inside", withoutEnlargement: false })
+    .toBuffer({ resolveWithObject: true });
+  return sharp(base)
+    .composite([
+      {
+        input: picture.data,
+        left: Math.round((width - picture.info.width) / 2),
+        top: Math.round((height - picture.info.height) / 2),
+      },
+    ])
+    .flatten({ background: "#000000" })
+    .jpeg({ quality: 94, chromaSubsampling: "4:4:4" })
+    .toBuffer();
+};
+
+const AUDIO_EXT = { mp3: "mp3", wav: "wav", aac: "aac", m4a: "m4a" };
+
+export const createReelRenderer = ({
+  run = runProcess,
+  probe = (file) => probeFile(file, run),
+  tmpRoot = tmpdir(),
+  timeoutMs = 10 * 60 * 1000,
+} = {}) => ({
+  // image: Buffer; audio: { buffer, format } | null; config: normalized
+  // settings. Returns { buffer, summary } or throws RENDER_INVALID with the
+  // list of problems.
+  async render({ image, audio, config, comment }) {
+    const dir = await mkdtemp(path.join(tmpRoot, "aquakart-reel-"));
+    try {
+      const zoom = config.effect !== "none";
+      const stillPath = path.join(dir, "still.jpg");
+      await writeFile(
+        stillPath,
+        await composeStill(image, {
+          background: config.background,
+          scale: zoom ? 2 : 1,
+        }),
+      );
+      let audioPath = null;
+      if (config.audio && audio?.buffer) {
+        audioPath = path.join(dir, `audio.${AUDIO_EXT[audio.format] || "bin"}`);
+        await writeFile(audioPath, audio.buffer);
+      }
+      const outPath = path.join(dir, "reel.mp4");
+      await run(
+        FFMPEG,
+        buildRenderArgs({ config, stillPath, audioPath, outPath, comment }),
+        { timeoutMs },
+      );
+      const { size } = await stat(outPath);
+      const buffer = await readFile(outPath);
+      const probed = await probe(outPath);
+      const { problems, summary } = checkReelProbe(probed, {
+        durationSec: config.durationSec,
+        bytes: size,
+        buffer,
+      });
+      if (problems.length)
+        throw new BlogToolError(
+          "RENDER_INVALID",
+          `The video failed its checks: ${problems.join("; ")}`,
+          problems,
+        );
+      return { buffer, summary };
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  },
+
+  // Audio Library: ffprobe an uploaded file.
+  async probeAudio(buffer, format) {
+    const dir = await mkdtemp(path.join(tmpRoot, "aquakart-audio-"));
+    try {
+      const file = path.join(dir, `upload.${AUDIO_EXT[format] || "bin"}`);
+      await writeFile(file, buffer);
+      return await probe(file);
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  },
+});

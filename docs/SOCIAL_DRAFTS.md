@@ -17,6 +17,11 @@ Daily flow:
 4. **Publishing:** a separate, explicit action on an approved post (CRM
    `POST /v1/crm/social-posts/:id/publish` or the MCP tool
    `aquakart_publish_social_post`). Nothing posts automatically.
+5. **Reels and scheduling (2026-12-10):** a post can become an Instagram
+   Reel (picture + Audio Library clip, rendered with FFmpeg), and approved
+   posts can be published now or at a time staff set. Only an explicit
+   schedule set in the CRM is ever published by the server; `scheduledFor`
+   stays informational. See [Reels and scheduling](SOCIAL_REELS.md).
 
 ## Data model: `AquaSocialPost`
 

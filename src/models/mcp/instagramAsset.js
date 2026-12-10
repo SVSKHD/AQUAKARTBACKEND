@@ -34,7 +34,11 @@ const InstagramAssetSchema = new mongoose.Schema(
     bytes: Number,
     width: Number,
     height: Number,
-    source: { type: String, enum: ["chatgpt-file", "base64"] },
+    source: { type: String, enum: ["chatgpt-file", "base64", "reel"] },
+    // IMAGE: temporary JPEG copy in aquakart/instagram-temp/ (cleaned after
+    // publishing). REELS: the post's rendered MP4 in aquakart/social-reels/
+    // (kept; never cleaned up by the Instagram worker).
+    mediaType: { type: String, enum: ["IMAGE", "REELS"], default: "IMAGE" },
     clientId: String,
     adminUser: { type: mongoose.Schema.Types.ObjectId, ref: "AquaAdminUser" },
 

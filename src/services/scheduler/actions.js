@@ -129,6 +129,24 @@ export const ACTIONS = {
     run: async () =>
       (await import("../../content/maintenance.js")).runBufferRefill(),
   },
+  "social.reel_render": {
+    label: "Instagram Reels: render videos",
+    description:
+      "Renders queued Instagram Reels (post picture + Audio Library clip) one at a time with FFmpeg, checks each with FFprobe and stores the MP4. Never publishes.",
+    systemOnly: true,
+    params: [],
+    run: async ({ signal }) =>
+      (await import("../../social/index.js")).runReelRenderJob({ signal }),
+  },
+  "social.scheduled_publish": {
+    label: "Instagram: publish scheduled posts",
+    description:
+      "Publishes approved social posts that staff explicitly scheduled (Publish now / Schedule) once their time comes; retries unclear Meta answers safely and alerts on failure. Never publishes anything that wasn't scheduled by a person.",
+    systemOnly: true,
+    params: [],
+    run: async () =>
+      (await import("../../social/index.js")).runScheduledPublishJob(),
+  },
   "content.daily_summary": {
     label: "Content automation daily summary",
     description:

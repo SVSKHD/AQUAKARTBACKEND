@@ -4,6 +4,7 @@ import { hashArgs } from "./operations.js";
 import { createDriveImporter, versionOf } from "./driveImport.js";
 import { downloadTrustedFile } from "./imageInput.js";
 import { validateCaption } from "./instagramTools.js";
+import { reelVideoReady, reelView, scheduleView } from "../../social/views.js";
 
 // Social media drafts (AquaSocialPost) for the daily content automation:
 // Claude creates drafts over MCP (from a poster it uploaded, or straight
@@ -220,6 +221,15 @@ export const createSocialTools = ({
     history: { $each: events, $slice: -MAX_HISTORY },
   });
   const logEvent = (fields) => log.log(JSON.stringify(fields));
+  // Editing or rejecting a post drops its publish instruction.
+  const cancelScheduleFields = (post, note) =>
+    post.publishSchedule?.state === "scheduled"
+      ? {
+          "publishSchedule.state": "cancelled",
+          "publishSchedule.note": note,
+          "publishSchedule.finishedAt": now(),
+        }
+      : {};
 
   const publishView = (entry) =>
     entry?.status
@@ -245,8 +255,19 @@ export const createSocialTools = ({
         message: [error.message, ...(error.details || [])].join(": "),
       });
     }
+    if (post.format === "reel" && !reelVideoReady(post)) {
+      const render = post.reel?.render;
+      problems.push({
+        check: "video",
+        message:
+          render?.status === "failed" &&
+          render.configHash === post.reel?.configHash
+            ? `The video failed to render: ${render.error?.message || "unknown error"}`
+            : "The video isn't rendered and checked yet",
+      });
+    }
     const warnings = [];
-    if (!post.altText)
+    if (!post.altText && post.format !== "reel")
       warnings.push({
         check: "altText",
         message: "No alt text; add an accessible image description",
@@ -301,6 +322,9 @@ export const createSocialTools = ({
       facebook: publishView(post.publishing?.facebook),
     },
     publishedAt: iso(post.publishedAt),
+    format: post.format || "image",
+    reel: reelView(post),
+    publishSchedule: scheduleView(post),
     createdAt: iso(post.createdAt),
     updatedAt: iso(post.updatedAt),
     checks: checksOf(post),
@@ -388,7 +412,20 @@ export const createSocialTools = ({
         `A ${post.status} post cannot be edited${allowApproved ? "" : " through MCP; approved posts are edited in the CRM"}`,
         { status: post.status },
       );
+    if (post.publishSchedule?.state === "publishing")
+      throw Object.assign(
+        new BlogToolError(
+          "PUBLISH_IN_PROGRESS",
+          "This post is being published right now",
+        ),
+        { retryable: true },
+      );
     const { mediaId, ...rest } = fields;
+    if (mediaId && post.format === "reel")
+      throw new BlogToolError(
+        "SOCIAL_POST_NOT_EDITABLE",
+        "This post is a Reel; change it back to a picture post before replacing the picture",
+      );
     const changes = normalizeFields(rest, { partial: true });
     const platforms = changes.platforms || post.platforms;
     const caption = checkCaption(
@@ -414,6 +451,7 @@ export const createSocialTools = ({
       caption,
       contentKey,
       status: "draft",
+      ...cancelScheduleFields(post, "Cancelled because the post was edited"),
       ...(media ? { media } : {}),
       ...(operationId
         ? { "integration.lastUpdatedByOperation": operationId }
@@ -718,6 +756,14 @@ export const createSocialTools = ({
         );
       const post = await loadPost(postId);
       checkRevision(post, expectedRevision);
+      if (post.publishSchedule?.state === "publishing")
+        throw Object.assign(
+          new BlogToolError(
+            "PUBLISH_IN_PROGRESS",
+            "This post is being published right now",
+          ),
+          { retryable: true },
+        );
       const from = decision === "approved" ? ["draft"] : ["draft", "approved"];
       if (!from.includes(post.status))
         throw new BlogToolError(
@@ -745,6 +791,12 @@ export const createSocialTools = ({
         {
           $set: {
             status: decision,
+            ...(decision === "rejected"
+              ? cancelScheduleFields(
+                  post,
+                  "Cancelled because the post was rejected",
+                )
+              : {}),
             review: {
               decision,
               by: ctx.auth.adminUserId,
@@ -793,6 +845,12 @@ export const createSocialTools = ({
           "Instagram publishing is not configured on this server",
         );
       checkRevision(post, expectedRevision);
+      const isReel = post.format === "reel";
+      if (isReel && !reelVideoReady(post))
+        throw new BlogToolError(
+          "REEL_NOT_READY",
+          "The Reel's video isn't rendered and checked yet",
+        );
       const lockedUntil = new Date(now().getTime() + config.operationLockMs);
       const claimed = await store.updateSocialPost(
         postId,
@@ -831,22 +889,37 @@ export const createSocialTools = ({
         );
       }
       post = claimed;
-      const tag = `${postId}-${sha256(`${post.media.sha256}\n${post.caption}\n${post.altText || ""}`).slice(0, 16)}`;
+      // Reels hand Meta the rendered video (validated, stored in
+      // Cloudinary) by URL; the IMAGE branch is unchanged.
+      const video = isReel ? post.reel.render.video : null;
+      const tag = isReel
+        ? `${postId}-reel-${sha256(`${video.sha256}\n${post.caption}`).slice(0, 16)}`
+        : `${postId}-${sha256(`${post.media.sha256}\n${post.caption}\n${post.altText || ""}`).slice(0, 16)}`;
       try {
-        const bytes = await fetchMediaBytes(post.media);
-        const upload = await instagramTools.uploadInstagramImage(
-          {
-            idempotencyKey: `social-ig-upload-${tag}`,
-            imageBase64: bytes.toString("base64"),
-          },
-          ctx,
-        );
+        let assetId;
+        if (isReel) {
+          const prepared = await instagramTools.prepareInstagramReel(
+            { idempotencyKey: `social-ig-reel-${tag}`, video },
+            ctx,
+          );
+          assetId = prepared.asset.assetId;
+        } else {
+          const bytes = await fetchMediaBytes(post.media);
+          const upload = await instagramTools.uploadInstagramImage(
+            {
+              idempotencyKey: `social-ig-upload-${tag}`,
+              imageBase64: bytes.toString("base64"),
+            },
+            ctx,
+          );
+          assetId = upload.asset.assetId;
+        }
         const published = await instagramTools.publishInstagram(
           {
             idempotencyKey: `social-ig-publish-${tag}`,
-            assetId: upload.asset.assetId,
+            assetId,
             caption: post.caption,
-            ...(post.altText ? { altText: post.altText } : {}),
+            ...(post.altText && !isReel ? { altText: post.altText } : {}),
           },
           ctx,
         );
