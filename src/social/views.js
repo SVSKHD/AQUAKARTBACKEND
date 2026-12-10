@@ -82,6 +82,13 @@ export const scheduleView = (post) => {
   };
 };
 
+// Should this post also go to the Story when it is published? The post's
+// tick wins; without one, Blog Automation → Settings (default on).
+export const storyWanted = (post, settings) =>
+  typeof post?.storyOnPublish === "boolean"
+    ? post.storyOnPublish
+    : settings?.social?.reels?.publishStory !== false;
+
 export const storyView = (post) => {
   const s = post?.story;
   if (!s?.state) return null;

@@ -1258,3 +1258,107 @@ test("Reel artwork is 1080x1920 with the logo inside the safe area", async () =>
 });
 
 void Readable;
+
+// --- "Also post to the Story" for picture posts ---------------------------------
+
+test("Story tick: a picture post's image is posted as a Story and reconciled as IMAGE", async () => {
+  const h = storyHarness();
+  const post = await h.store.createSocialPost({
+    platforms: ["instagram"],
+    title: "Picture",
+    caption: "c",
+    status: "published",
+    contentKey: `k${Math.random()}`,
+    format: "image",
+    media: { imageUrl: "https://res.cloudinary.com/p.jpg" },
+    history: [],
+  });
+  const postId = String(post._id);
+  await h.stories.queue(postId, { enabled: true });
+  assert.equal((await h.stories.publishDue()).verified, 1);
+  assert.deepEqual(h.calls[0], [
+    "create",
+    { mediaType: "STORIES", imageUrl: "https://res.cloudinary.com/p.jpg" },
+  ]);
+  // cleanup waits for a picture post's Story too
+  assert.equal(
+    destinationsDone({
+      status: "published",
+      format: "image",
+      story: { state: "pending" },
+    }),
+    false,
+  );
+  assert.equal(
+    destinationsDone({
+      status: "published",
+      format: "image",
+      story: { state: "verified" },
+    }),
+    true,
+  );
+
+  // a timed-out picture Story is matched against live IMAGE Stories only
+  const other = await h.store.createSocialPost({
+    platforms: ["instagram"],
+    title: "Picture 2",
+    caption: "c",
+    status: "published",
+    contentKey: `k${Math.random()}`,
+    format: "image",
+    media: { imageUrl: "https://res.cloudinary.com/p2.jpg" },
+    history: [],
+  });
+  const otherId = String(other._id);
+  await h.store.updateSocialPost(
+    otherId,
+    {},
+    {
+      $set: {
+        story: {
+          state: "pending",
+          attempts: 1,
+          nextAttemptAt: h.clock.now(),
+          containerId: "old",
+          containerCreatedAt: h.clock.now(),
+        },
+      },
+    },
+  );
+  h.graph.status = "PUBLISHED";
+  h.graph.live = [
+    { id: "vid", timestamp: h.clock.now().toISOString(), media_type: "VIDEO" },
+    { id: "img", timestamp: h.clock.now().toISOString(), media_type: "IMAGE" },
+  ];
+  assert.equal((await h.stories.publishDue()).verified, 1);
+  assert.equal((await h.store.findSocialPost(otherId)).story.mediaId, "img");
+});
+
+test("Story tick: a picture post without a stored picture fails clearly", async () => {
+  const h = storyHarness();
+  const post = await h.store.createSocialPost({
+    platforms: ["instagram"],
+    title: "No picture",
+    caption: "c",
+    status: "published",
+    contentKey: `k${Math.random()}`,
+    format: "image",
+    history: [],
+  });
+  await h.stories.queue(String(post._id), { enabled: true });
+  await h.stories.publishDue();
+  const saved = await h.store.findSocialPost(String(post._id));
+  assert.equal(saved.story.lastError?.code, "STORY_IMAGE_MISSING");
+  assert.equal(h.calls.length, 0, "nothing sent to Instagram");
+});
+
+test("Story tick: the post's choice wins over the setting", async () => {
+  const { storyWanted } = await import("../src/social/views.js");
+  const on = { social: { reels: { publishStory: true } } };
+  const off = { social: { reels: { publishStory: false } } };
+  assert.equal(storyWanted({ storyOnPublish: null }, on), true);
+  assert.equal(storyWanted({}, off), false);
+  assert.equal(storyWanted({ storyOnPublish: true }, off), true);
+  assert.equal(storyWanted({ storyOnPublish: false }, on), false);
+  assert.equal(storyWanted({}, {}), true);
+});

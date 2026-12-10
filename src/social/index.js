@@ -1,4 +1,5 @@
 import SocialAudio from "../models/socialAudio.js";
+import { BlogToolError } from "../services/mcp/errors.js";
 import { mongoStore } from "../services/mcp/store.js";
 import { downloadTrustedFile } from "../services/mcp/imageInput.js";
 import { publishCrmNotificationSafely } from "../services/crmNotifications.js";
@@ -13,7 +14,7 @@ import { createReelRenderer } from "./reels/renderer.js";
 import { cloudinaryReelStorage } from "./reels/storage.js";
 import { createReelService } from "./reels/reels.js";
 import { createPublishScheduler } from "./publishSchedule.js";
-import { publishBlockers } from "./views.js";
+import { publishBlockers, storyWanted } from "./views.js";
 import { createInstagramGraph } from "../services/mcp/instagramGraph.js";
 import { createStoryPublisher } from "./storyPublisher.js";
 import { createSocialCleanup } from "./cleanup.js";
@@ -157,9 +158,11 @@ export const socialServices = async () => {
     getSettings,
   });
 
-  // After a post is published: keep a lightweight campaign history that
-  // doesn't depend on Cloudinary URLs, queue the Story for Reels, and mark
-  // picture posts for cleanup.
+  // After a post is published (scheduled, Publish now, or the picture
+  // post's Publish to Instagram): keep a lightweight campaign history that
+  // doesn't depend on Cloudinary URLs, queue the Story when the post's
+  // "Also post to the Story" tick says so (null: the setting), and mark the
+  // post for cleanup once every destination is done.
   const afterPublished = async (postId) => {
     const post = await mongoStore.findSocialPost(postId);
     if (!post || post.status !== "published") return;
@@ -192,12 +195,41 @@ export const socialServices = async () => {
         },
       },
     );
-    if (post.format === "reel")
-      await stories.queue(postId, {
-        enabled: settings?.social?.reels?.publishStory !== false,
-      });
+    await stories.queue(postId, { enabled: storyWanted(post, settings) });
     await cleanup.markEligible(postId);
   };
+  // The "Also post to the Story" tick. Only before the post is published
+  // (the Story is queued at that moment). Not content: approval and any
+  // schedule stay.
+  const setStoryOnPublish = async (postId, enabled) => {
+    if (enabled !== true && enabled !== false && enabled !== null)
+      throw new BlogToolError(
+        "VALIDATION_FAILED",
+        "enabled must be true, false or null",
+        {
+          field: "enabled",
+        },
+      );
+    const post = await mongoStore.findSocialPost(postId);
+    if (!post) throw new BlogToolError("SOCIAL_POST_NOT_FOUND", "No such post");
+    if (post.status === "published" || post.status === "publishing")
+      throw new BlogToolError(
+        "ALREADY_PUBLISHED",
+        "The post is already published; retry the Story instead",
+      );
+    const updated = await mongoStore.updateSocialPost(
+      postId,
+      { status: post.status },
+      { $set: { storyOnPublish: enabled } },
+    );
+    if (!updated)
+      throw new BlogToolError(
+        "REVISION_CONFLICT",
+        "The post changed; reload it",
+      );
+    return updated;
+  };
+
   const scheduler = createPublishScheduler({
     store: mongoStore,
     socialTools: mcpServices.socialTools,
@@ -285,6 +317,8 @@ export const socialServices = async () => {
     cleanup,
     seo,
     researchPost,
+    afterPublished,
+    setStoryOnPublish,
     socialTools: mcpServices.socialTools,
     decorate,
   };

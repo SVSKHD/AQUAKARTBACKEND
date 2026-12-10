@@ -82,6 +82,9 @@ export const createSocialPostController = ({
   resolveOrigins = async (views) => views,
   // Adds Reel audio details and publish blockers (src/social/index.js).
   decorate = async (views) => views,
+  // Runs after a successful publish (src/social/index.js afterPublished);
+  // its failure never fails the publish response.
+  afterPublish = async () => {},
   log = console,
 }) => {
   const withOrigins = async (result) => {
@@ -165,14 +168,20 @@ export const createSocialPostController = ({
       ),
     ),
 
-    publish: handle((req) =>
-      socialTools.publishSocialPost(
-        {
-          postId: idParam(req),
-          expectedRevision: req.body?.expectedRevision,
-        },
+    publish: handle(async (req) => {
+      const postId = idParam(req);
+      const result = await socialTools.publishSocialPost(
+        { postId, expectedRevision: req.body?.expectedRevision },
         ctxOf(req),
-      ),
-    ),
+      );
+      if (result?.post?.status !== "published") return result;
+      try {
+        await afterPublish(postId);
+        return { ...result, ...(await socialTools.getSocialDraft({ postId })) };
+      } catch (error) {
+        log.error("After-publish steps failed:", error?.message || error);
+        return result;
+      }
+    }),
   };
 };

@@ -936,3 +936,58 @@ test("CRM controller maps results and errors to HTTP responses", async () => {
   assert.equal(badEdit.statusCode, 422);
   assert.equal(badEdit.body.code, "INVALID_CAPTION");
 });
+
+test("Picture post Publish to Instagram runs the after-publish steps once published", async () => {
+  const published = { postId: "p1", status: "published" };
+  const calls = [];
+  const controller = createSocialPostController({
+    socialTools: {
+      publishSocialPost: async () => ({ post: published }),
+      getSocialDraft: async () => ({
+        post: { ...published, story: { state: "pending" } },
+      }),
+    },
+    afterPublish: async (id) => calls.push(id),
+    log: { error: () => {} },
+  });
+  let body;
+  await controller.publish(
+    {
+      params: { id: "p1" },
+      body: {},
+      user: { _id: "64b0000000000000000000bb" },
+    },
+    {
+      json: (payload) => (body = payload),
+      status() {
+        return this;
+      },
+    },
+  );
+  assert.deepEqual(calls, ["p1"]);
+  assert.equal(body.post.story.state, "pending");
+
+  // a failing after-publish step never fails the publish
+  const failing = createSocialPostController({
+    socialTools: { publishSocialPost: async () => ({ post: published }) },
+    afterPublish: async () => {
+      throw new Error("boom");
+    },
+    log: { error: () => {} },
+  });
+  let ok;
+  await failing.publish(
+    {
+      params: { id: "p1" },
+      body: {},
+      user: { _id: "64b0000000000000000000bb" },
+    },
+    {
+      json: (payload) => (ok = payload),
+      status() {
+        return this;
+      },
+    },
+  );
+  assert.equal(ok.success, true);
+});

@@ -632,6 +632,79 @@
         }
       }
     },
+    "/v1/social/audio/{audioId}/stream": {
+      "get": {
+        "description": "",
+        "parameters": [
+          {
+            "name": "audioId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "exp",
+            "in": "query",
+            "type": "string"
+          },
+          {
+            "name": "sig",
+            "in": "query",
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "416": {
+            "description": "Range Not Satisfiable"
+          }
+        },
+        "tags": ["Social Audio Stream"]
+      },
+      "head": {
+        "description": "",
+        "parameters": [
+          {
+            "name": "audioId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "exp",
+            "in": "query",
+            "type": "string"
+          },
+          {
+            "name": "sig",
+            "in": "query",
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "416": {
+            "description": "Range Not Satisfiable"
+          }
+        },
+        "tags": ["Social Audio Stream"]
+      },
+      "options": {
+        "description": "",
+        "parameters": [
+          {
+            "name": "audioId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "tags": ["Social Audio Stream"]
+      }
+    },
     "/v1/whatsapp/webhook/meta/": {
       "get": {
         "description": "",
@@ -14187,6 +14260,61 @@
         "tags": ["CRM / Social Posts"]
       }
     },
+    "/v1/crm/social-posts/audio/import": {
+      "post": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": ["CRM / Social Posts"]
+      }
+    },
+    "/v1/crm/social-posts/audio/recommendations": {
+      "get": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": ["CRM / Social Posts"]
+      }
+    },
+    "/v1/crm/social-posts/audio/health": {
+      "get": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": ["CRM / Social Posts"]
+      }
+    },
+    "/v1/crm/social-posts/audio/migrate": {
+      "post": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": ["CRM / Social Posts"]
+      }
+    },
+    "/v1/crm/social-posts/audio/release-cloudinary": {
+      "post": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": ["CRM / Social Posts"]
+      }
+    },
     "/v1/crm/social-posts/audio/{audioId}": {
       "patch": {
         "description": "",
@@ -14281,6 +14409,39 @@
       }
     },
     "/v1/crm/social-posts/{id}/reel/render": {
+      "post": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": ["CRM / Social Posts"]
+      }
+    },
+    "/v1/crm/social-posts/{id}/seo": {
+      "post": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": ["CRM / Social Posts"]
+      }
+    },
+    "/v1/crm/social-posts/{id}/story-option": {
+      "put": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": ["CRM / Social Posts"]
+      }
+    },
+    "/v1/crm/social-posts/{id}/story/retry": {
       "post": {
         "description": "",
         "responses": {
@@ -17103,6 +17264,48 @@
                           "embeddingModel": "@cf/baai/bge-base-en-v1.5"
                         },
                         "bufferTarget": 5,
+                        "topicMix": {
+                          "enabled": true,
+                          "groups": [
+                            {
+                              "id": "softeners-filters",
+                              "label": "Water softeners, sand filters and iron filters",
+                              "weight": 70,
+                              "brief": "Water softeners, pressure sand filters, iron removal filters, whole-house and borewell water treatment, hard water and scaling problems",
+                              "keywords": [
+                                "softener",
+                                "sand filter",
+                                "iron",
+                                "hard water",
+                                "hardness",
+                                "borewell",
+                                "bore well",
+                                "whole house",
+                                "scaling",
+                                "multimedia filter",
+                                "pressure filter",
+                                "salt",
+                                "resin"
+                              ]
+                            },
+                            {
+                              "id": "ro",
+                              "label": "RO water purifiers",
+                              "weight": 30,
+                              "brief": "RO water purifiers for drinking water: choosing, TDS, membranes, UV/UF, servicing and filter changes",
+                              "keywords": [
+                                "ro",
+                                "ro purifier",
+                                "reverse osmosis",
+                                "water purifier",
+                                "tds",
+                                "membrane",
+                                "uv purifier",
+                                "drinking water"
+                              ]
+                            }
+                          ]
+                        },
                         "images": {
                           "mode": "svg",
                           "providerOrder": ["cloudflare", "gemini"],
@@ -17149,6 +17352,57 @@
                             "capUsd": 48,
                             "warnBelowUsd": 5,
                             "dailyLimit": 10
+                          }
+                        },
+                        "social": {
+                          "reels": {
+                            "automatic": true,
+                            "durationSec": 10,
+                            "audioFade": true,
+                            "allowSilentPublish": false,
+                            "publishStory": true,
+                            "shareToFeed": true
+                          },
+                          "publishTimes": {
+                            "morning": "09:30",
+                            "afternoon": "13:30",
+                            "evening": "18:30"
+                          },
+                          "audio": {
+                            "providerOrder": ["aureon", "cloudinary"],
+                            "importHosts": []
+                          },
+                          "cleanup": {
+                            "enabled": true,
+                            "dryRun": true,
+                            "graceDays": 7
+                          },
+                          "seo": {
+                            "enabled": true,
+                            "maxHashtags": 12,
+                            "location": "Hyderabad",
+                            "competitors": [
+                              {
+                                "name": "KENT",
+                                "username": ""
+                              },
+                              {
+                                "name": "Pentair",
+                                "username": ""
+                              },
+                              {
+                                "name": "Ion Exchange",
+                                "username": ""
+                              },
+                              {
+                                "name": "ZeroB",
+                                "username": ""
+                              },
+                              {
+                                "name": "Aquaguard",
+                                "username": ""
+                              }
+                            ]
                           }
                         },
                         "festivals": {
@@ -17444,6 +17698,48 @@
                           "embeddingModel": "@cf/baai/bge-base-en-v1.5"
                         },
                         "bufferTarget": 5,
+                        "topicMix": {
+                          "enabled": true,
+                          "groups": [
+                            {
+                              "id": "softeners-filters",
+                              "label": "Water softeners, sand filters and iron filters",
+                              "weight": 70,
+                              "brief": "Water softeners, pressure sand filters, iron removal filters, whole-house and borewell water treatment, hard water and scaling problems",
+                              "keywords": [
+                                "softener",
+                                "sand filter",
+                                "iron",
+                                "hard water",
+                                "hardness",
+                                "borewell",
+                                "bore well",
+                                "whole house",
+                                "scaling",
+                                "multimedia filter",
+                                "pressure filter",
+                                "salt",
+                                "resin"
+                              ]
+                            },
+                            {
+                              "id": "ro",
+                              "label": "RO water purifiers",
+                              "weight": 30,
+                              "brief": "RO water purifiers for drinking water: choosing, TDS, membranes, UV/UF, servicing and filter changes",
+                              "keywords": [
+                                "ro",
+                                "ro purifier",
+                                "reverse osmosis",
+                                "water purifier",
+                                "tds",
+                                "membrane",
+                                "uv purifier",
+                                "drinking water"
+                              ]
+                            }
+                          ]
+                        },
                         "images": {
                           "mode": "svg",
                           "providerOrder": ["cloudflare", "gemini"],
@@ -17490,6 +17786,57 @@
                             "capUsd": 48,
                             "warnBelowUsd": 5,
                             "dailyLimit": 10
+                          }
+                        },
+                        "social": {
+                          "reels": {
+                            "automatic": true,
+                            "durationSec": 10,
+                            "audioFade": true,
+                            "allowSilentPublish": false,
+                            "publishStory": true,
+                            "shareToFeed": true
+                          },
+                          "publishTimes": {
+                            "morning": "09:30",
+                            "afternoon": "13:30",
+                            "evening": "18:30"
+                          },
+                          "audio": {
+                            "providerOrder": ["aureon", "cloudinary"],
+                            "importHosts": []
+                          },
+                          "cleanup": {
+                            "enabled": true,
+                            "dryRun": true,
+                            "graceDays": 7
+                          },
+                          "seo": {
+                            "enabled": true,
+                            "maxHashtags": 12,
+                            "location": "Hyderabad",
+                            "competitors": [
+                              {
+                                "name": "KENT",
+                                "username": ""
+                              },
+                              {
+                                "name": "Pentair",
+                                "username": ""
+                              },
+                              {
+                                "name": "Ion Exchange",
+                                "username": ""
+                              },
+                              {
+                                "name": "ZeroB",
+                                "username": ""
+                              },
+                              {
+                                "name": "Aquaguard",
+                                "username": ""
+                              }
+                            ]
                           }
                         },
                         "festivals": {
@@ -19912,6 +20259,48 @@
                           "embeddingModel": "@cf/baai/bge-base-en-v1.5"
                         },
                         "bufferTarget": 5,
+                        "topicMix": {
+                          "enabled": true,
+                          "groups": [
+                            {
+                              "id": "softeners-filters",
+                              "label": "Water softeners, sand filters and iron filters",
+                              "weight": 70,
+                              "brief": "Water softeners, pressure sand filters, iron removal filters, whole-house and borewell water treatment, hard water and scaling problems",
+                              "keywords": [
+                                "softener",
+                                "sand filter",
+                                "iron",
+                                "hard water",
+                                "hardness",
+                                "borewell",
+                                "bore well",
+                                "whole house",
+                                "scaling",
+                                "multimedia filter",
+                                "pressure filter",
+                                "salt",
+                                "resin"
+                              ]
+                            },
+                            {
+                              "id": "ro",
+                              "label": "RO water purifiers",
+                              "weight": 30,
+                              "brief": "RO water purifiers for drinking water: choosing, TDS, membranes, UV/UF, servicing and filter changes",
+                              "keywords": [
+                                "ro",
+                                "ro purifier",
+                                "reverse osmosis",
+                                "water purifier",
+                                "tds",
+                                "membrane",
+                                "uv purifier",
+                                "drinking water"
+                              ]
+                            }
+                          ]
+                        },
                         "images": {
                           "mode": "svg",
                           "providerOrder": ["cloudflare", "gemini"],
@@ -19958,6 +20347,57 @@
                             "capUsd": 48,
                             "warnBelowUsd": 5,
                             "dailyLimit": 10
+                          }
+                        },
+                        "social": {
+                          "reels": {
+                            "automatic": true,
+                            "durationSec": 10,
+                            "audioFade": true,
+                            "allowSilentPublish": false,
+                            "publishStory": true,
+                            "shareToFeed": true
+                          },
+                          "publishTimes": {
+                            "morning": "09:30",
+                            "afternoon": "13:30",
+                            "evening": "18:30"
+                          },
+                          "audio": {
+                            "providerOrder": ["aureon", "cloudinary"],
+                            "importHosts": []
+                          },
+                          "cleanup": {
+                            "enabled": true,
+                            "dryRun": true,
+                            "graceDays": 7
+                          },
+                          "seo": {
+                            "enabled": true,
+                            "maxHashtags": 12,
+                            "location": "Hyderabad",
+                            "competitors": [
+                              {
+                                "name": "KENT",
+                                "username": ""
+                              },
+                              {
+                                "name": "Pentair",
+                                "username": ""
+                              },
+                              {
+                                "name": "Ion Exchange",
+                                "username": ""
+                              },
+                              {
+                                "name": "ZeroB",
+                                "username": ""
+                              },
+                              {
+                                "name": "Aquaguard",
+                                "username": ""
+                              }
+                            ]
                           }
                         },
                         "festivals": {
@@ -20360,6 +20800,48 @@
                           "embeddingModel": "@cf/baai/bge-base-en-v1.5"
                         },
                         "bufferTarget": 5,
+                        "topicMix": {
+                          "enabled": true,
+                          "groups": [
+                            {
+                              "id": "softeners-filters",
+                              "label": "Water softeners, sand filters and iron filters",
+                              "weight": 70,
+                              "brief": "Water softeners, pressure sand filters, iron removal filters, whole-house and borewell water treatment, hard water and scaling problems",
+                              "keywords": [
+                                "softener",
+                                "sand filter",
+                                "iron",
+                                "hard water",
+                                "hardness",
+                                "borewell",
+                                "bore well",
+                                "whole house",
+                                "scaling",
+                                "multimedia filter",
+                                "pressure filter",
+                                "salt",
+                                "resin"
+                              ]
+                            },
+                            {
+                              "id": "ro",
+                              "label": "RO water purifiers",
+                              "weight": 30,
+                              "brief": "RO water purifiers for drinking water: choosing, TDS, membranes, UV/UF, servicing and filter changes",
+                              "keywords": [
+                                "ro",
+                                "ro purifier",
+                                "reverse osmosis",
+                                "water purifier",
+                                "tds",
+                                "membrane",
+                                "uv purifier",
+                                "drinking water"
+                              ]
+                            }
+                          ]
+                        },
                         "images": {
                           "mode": "svg",
                           "providerOrder": ["cloudflare", "gemini"],
@@ -20406,6 +20888,57 @@
                             "capUsd": 48,
                             "warnBelowUsd": 5,
                             "dailyLimit": 10
+                          }
+                        },
+                        "social": {
+                          "reels": {
+                            "automatic": true,
+                            "durationSec": 10,
+                            "audioFade": true,
+                            "allowSilentPublish": false,
+                            "publishStory": true,
+                            "shareToFeed": true
+                          },
+                          "publishTimes": {
+                            "morning": "09:30",
+                            "afternoon": "13:30",
+                            "evening": "18:30"
+                          },
+                          "audio": {
+                            "providerOrder": ["aureon", "cloudinary"],
+                            "importHosts": []
+                          },
+                          "cleanup": {
+                            "enabled": true,
+                            "dryRun": true,
+                            "graceDays": 7
+                          },
+                          "seo": {
+                            "enabled": true,
+                            "maxHashtags": 12,
+                            "location": "Hyderabad",
+                            "competitors": [
+                              {
+                                "name": "KENT",
+                                "username": ""
+                              },
+                              {
+                                "name": "Pentair",
+                                "username": ""
+                              },
+                              {
+                                "name": "Ion Exchange",
+                                "username": ""
+                              },
+                              {
+                                "name": "ZeroB",
+                                "username": ""
+                              },
+                              {
+                                "name": "Aquaguard",
+                                "username": ""
+                              }
+                            ]
                           }
                         },
                         "festivals": {
@@ -23199,6 +23732,10 @@
     {
       "name": "Social / Meta webhook",
       "description": "Social / Meta webhook endpoints"
+    },
+    {
+      "name": "Social Audio Stream",
+      "description": "Social Audio Stream endpoints"
     },
     {
       "name": "Softeners Hyd",
