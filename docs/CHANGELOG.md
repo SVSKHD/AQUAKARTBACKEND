@@ -18,6 +18,49 @@ tests, or docs:
 - Limitations/follow-up: ... (or None).
 ```
 
+## 2026-12-10
+
+### Instagram Reels, Audio Library and scheduled publishing
+
+- **Problem:** the user wants Instagram Reels made from a social post's picture plus licensed audio, played with sound in the CRM drawer before approval, then published now or at a set time. Before this change:
+  - posts were picture-only;
+  - `scheduledFor` was informational;
+  - there was no FFmpeg on the server.
+- **Behaviour:**
+  - **Audio Library.** Audio is uploaded from the browser straight to Cloudinary with a server signature, then registered after FFprobe checks it (MP3/WAV/AAC/M4A, ≤25 MB, licence confirmed).
+  - **Reel settings.** Settings are duration, effect, background, fade, and an audio trim with volume, loop and fades.
+    - Saving queues a render on the new `social-reel-render` job, which runs every minute, one at a time, with leases and retries.
+    - The render is sharp still + FFmpeg (spawn, no shell) → 1080×1920 30 fps H.264 / AAC 48 kHz fast-start MP4, validated with FFprobe and stored in Cloudinary `aquakart/social-reels/`.
+    - Changing any setting drops the video, the approval and any schedule. Approval needs a ready video.
+  - **Instagram publisher.** The publisher gained a REELS branch: `media_type=REELS`, `video_url`, `share_to_feed=true`, longer processing poll, no temp cleanup. The IMAGE branch is unchanged.
+  - **Publish now / Schedule.** New `publishSchedule`: Publish now, Schedule, Reschedule and Cancel (`POST`/`DELETE /:id/schedule`, `social.review` + `instagram.publish`).
+    - The new `social-scheduled-publish` job publishes only approved posts a person explicitly scheduled.
+    - It holds a lease, recovers after a restart, retries temporary and unclear failures up to 6 times, and sends a CRM notification plus Discord on success or failure.
+    - Old `scheduledFor` values are never published.
+    - Editing or rejecting a post cancels its schedule; edits are refused while publishing.
+  - **Docker image.** The image installs `ffmpeg` (with ffprobe). `npm run reels:selftest` renders a test Reel locally without uploading or posting.
+- **Files:**
+  - Dockerfile, package.json
+  - `src/social/{index,views,publishSchedule}.js`
+  - `src/social/reels/{settings,ffmpeg,renderer,storage,audioLibrary,reels}.js`
+  - `src/models/socialAudio.js`, `src/models/socialPost.js` (`format`, `reel`, `publishSchedule`, indexes), `src/models/mcp/instagramAsset.js` (`mediaType`, source `reel`)
+  - `src/services/mcp/{socialTools,instagramTools,instagramGraph,socialSchemas,store}.js`
+  - `src/services/scheduler/{actions,index}.js`
+  - `src/controllers/crm/{socialPosts,socialReels}.js`, `src/routes/crm/socialPosts.js`
+  - `src/scripts/reels-selftest.js`
+  - `test/socialReels.test.js` (new, 19), `test/support/mcpFakes.js` (`$unset`, claim methods, container media type)
+  - `docs/SOCIAL_REELS.md` (new), `docs/SOCIAL_DRAFTS.md`, `docs/PROJECT_MAP.md`, `swagger-output.json`
+- **Validation:**
+  - `node --test test/socialReels.test.js`: 19/19.
+  - Social, Instagram and content tests: 65/65.
+  - Full `npm test`: see the PR. The pre-existing invoice destination failure also fails on main.
+  - A real FFprobe (static Windows build) read a generated WAV correctly through `runProcess` and `checkAudioProbe`.
+  - `npm run swagger` lists the new routes.
+- **Limitations:**
+  - FFmpeg itself has not been run on this machine (no ffmpeg or Docker locally), so the first real render happens on the server. Run `npm run reels:selftest` in the container after the deploy.
+  - No live Instagram Reel has been published.
+  - Meta processing time for long videos can exceed the 2-minute poll; the job retries.
+
 ## 2026-12-09
 
 ### Image studio: Generate (Claude concept -> GPT Image -> logo -> draft), queue and requeue

@@ -191,6 +191,57 @@ export const mongoStore = {
           after,
         ).lean()
       : null,
+  // Reel render queue: the oldest queued Reel, or one whose render lease
+  // expired (crash/restart) and still has attempts left.
+  claimReelRender: (now, lockUntil, maxAttempts) =>
+    SocialPost.findOneAndUpdate(
+      {
+        format: "reel",
+        $or: [
+          { "reel.render.status": "queued" },
+          {
+            "reel.render.status": "rendering",
+            "reel.render.lockedUntil": { $lt: now },
+            "reel.render.attempts": { $lt: maxAttempts },
+          },
+        ],
+      },
+      {
+        $set: {
+          "reel.render.status": "rendering",
+          "reel.render.startedAt": now,
+          "reel.render.lockedUntil": lockUntil,
+        },
+        $inc: { "reel.render.attempts": 1 },
+      },
+      { ...after, sort: { "reel.render.queuedAt": 1 } },
+    ).lean(),
+  // Scheduled publishing: an approved post with a due, explicit schedule,
+  // or one whose publish lease expired (crash/restart).
+  claimDuePublish: (now, lockUntil) =>
+    SocialPost.findOneAndUpdate(
+      {
+        $or: [
+          {
+            status: "approved",
+            "publishSchedule.state": "scheduled",
+            "publishSchedule.nextAttemptAt": { $lte: now },
+          },
+          {
+            "publishSchedule.state": "publishing",
+            "publishSchedule.lockedUntil": { $lt: now },
+          },
+        ],
+      },
+      {
+        $set: {
+          "publishSchedule.state": "publishing",
+          "publishSchedule.lockedUntil": lockUntil,
+        },
+        $inc: { "publishSchedule.attempts": 1 },
+      },
+      { ...after, sort: { "publishSchedule.nextAttemptAt": 1 } },
+    ).lean(),
   socialPostsUsingMedia: (publicId, excludeId) =>
     SocialPost.exists({
       "media.publicId": publicId,

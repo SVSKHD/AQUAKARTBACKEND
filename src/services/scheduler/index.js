@@ -104,6 +104,25 @@ const systemJobDefinitions = () => [
     // A job may take up to 20 minutes; leave room for bookkeeping.
     timeoutSeconds: 1500,
   },
+  // Instagram Reels and scheduled publishing (src/social). On by default:
+  // they only act on posts staff queued (a Reel render) or explicitly
+  // scheduled (Publish now / Schedule); otherwise each run finds nothing.
+  {
+    key: "social-reel-render",
+    name: "Instagram Reels: render videos",
+    action: "social.reel_render",
+    cron: "* * * * *",
+    enabled: true,
+    timeoutSeconds: 1500,
+  },
+  {
+    key: "social-scheduled-publish",
+    name: "Instagram: publish scheduled posts",
+    action: "social.scheduled_publish",
+    cron: "* * * * *",
+    enabled: true,
+    timeoutSeconds: 900,
+  },
   // Content automation maintenance; seeded off and switched together with
   // "content-automation" by the Content Automation screen.
   {

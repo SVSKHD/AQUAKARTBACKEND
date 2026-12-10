@@ -8,7 +8,9 @@ ENV NPM_CONFIG_LOGLEVEL=warn
 
 # Fonts for the content-automation blog banners (sharp renders text through
 # fontconfig). The font files are bundled in assets/fonts (SIL OFL).
-RUN apk add --no-cache fontconfig
+# FFmpeg + FFprobe render and check Instagram Reels (src/social/reels);
+# Alpine's ffmpeg includes libx264 and the AAC encoder.
+RUN apk add --no-cache fontconfig ffmpeg     && ffmpeg -hide_banner -encoders | grep -q libx264     && ffprobe -version >/dev/null
 
 COPY package*.json ./
 

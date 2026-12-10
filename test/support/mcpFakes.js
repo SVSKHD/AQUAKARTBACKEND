@@ -81,6 +81,12 @@ export const matches = (doc, query = {}) =>
 export const applyUpdate = (doc, change = {}) => {
   for (const [path, value] of Object.entries(change.$set || {}))
     setPath(doc, path, clone(value));
+  for (const path of Object.keys(change.$unset || {})) {
+    const keys = path.split(".");
+    const parent =
+      keys.length > 1 ? get(doc, keys.slice(0, -1).join(".")) : doc;
+    if (parent && typeof parent === "object") delete parent[keys.at(-1)];
+  }
   for (const [path, value] of Object.entries(change.$inc || {}))
     setPath(doc, path, (get(doc, path) || 0) + value);
   for (const [path, value] of Object.entries(change.$push || {})) {
@@ -221,6 +227,68 @@ export const createMemoryStore = (clock) => {
         items: clone(items.slice(skip, skip + limit)),
         total: items.length,
       };
+    },
+    claimReelRender: async (now, lockUntil, maxAttempts) => {
+      const doc = socialPosts
+        .filter((p) =>
+          matches(p, {
+            format: "reel",
+            $or: [
+              { "reel.render.status": "queued" },
+              {
+                "reel.render.status": "rendering",
+                "reel.render.lockedUntil": { $lt: now },
+                "reel.render.attempts": { $lt: maxAttempts },
+              },
+            ],
+          }),
+        )
+        .sort(
+          (a, b) =>
+            new Date(a.reel.render.queuedAt) - new Date(b.reel.render.queuedAt),
+        )[0];
+      if (!doc) return null;
+      applyUpdate(doc, {
+        $set: {
+          "reel.render.status": "rendering",
+          "reel.render.startedAt": now,
+          "reel.render.lockedUntil": lockUntil,
+        },
+        $inc: { "reel.render.attempts": 1 },
+      });
+      return clone(doc);
+    },
+    claimDuePublish: async (now, lockUntil) => {
+      const doc = socialPosts
+        .filter((p) =>
+          matches(p, {
+            $or: [
+              {
+                status: "approved",
+                "publishSchedule.state": "scheduled",
+                "publishSchedule.nextAttemptAt": { $lte: now },
+              },
+              {
+                "publishSchedule.state": "publishing",
+                "publishSchedule.lockedUntil": { $lt: now },
+              },
+            ],
+          }),
+        )
+        .sort(
+          (a, b) =>
+            new Date(a.publishSchedule.nextAttemptAt) -
+            new Date(b.publishSchedule.nextAttemptAt),
+        )[0];
+      if (!doc) return null;
+      applyUpdate(doc, {
+        $set: {
+          "publishSchedule.state": "publishing",
+          "publishSchedule.lockedUntil": lockUntil,
+        },
+        $inc: { "publishSchedule.attempts": 1 },
+      });
+      return clone(doc);
     },
     updateSocialPost: async (id, condition, change) => {
       const doc = socialPosts.find((p) => p._id === String(id));
@@ -487,7 +555,7 @@ export const createFakeGraph = (clock) => {
     failPublish: null, // "timeout-after-publish" | "timeout-before-publish" | GraphError
     failGetContainer: false,
     failCreate: null,
-    createContainer: async ({ imageUrl, caption }) => {
+    createContainer: async ({ imageUrl, videoUrl, mediaType, caption }) => {
       graph.calls.createContainer += 1;
       if (graph.failCreate) throw graph.failCreate;
       const id = `1789${graph.containers.size + 1}`;
@@ -495,6 +563,8 @@ export const createFakeGraph = (clock) => {
         id,
         status_code: "IN_PROGRESS",
         imageUrl,
+        videoUrl,
+        mediaType: mediaType || "IMAGE",
         caption,
       });
       return id;

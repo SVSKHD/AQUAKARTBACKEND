@@ -133,6 +133,18 @@ export const socialPostShape = z.object({
     .nullable(),
   publishing: z.object({ instagram: publishState, facebook: publishState }),
   publishedAt: z.string().nullable(),
+  // Reels and publishing instructions (src/social/views.js); details are
+  // for the CRM, MCP clients only need to know they exist.
+  format: z.enum(["image", "reel"]),
+  reel: z
+    .looseObject({
+      ready: z.boolean(),
+      video: z.looseObject({ url: z.string() }).nullable(),
+    })
+    .nullable(),
+  publishSchedule: z
+    .looseObject({ state: z.string(), at: z.string().nullable() })
+    .nullable(),
   createdAt: z.string().nullable(),
   updatedAt: z.string().nullable(),
   checks: z.object({
