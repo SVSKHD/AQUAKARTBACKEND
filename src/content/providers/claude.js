@@ -3,11 +3,14 @@ import { DEFAULT_ANTHROPIC_MODEL } from "../settings.js";
 import { LIMITS } from "../lib/timeout.js";
 import { createAnthropicClient, toProviderError } from "./anthropic.js";
 import { ProviderError } from "./result.js";
+import { repairingParser } from "./structuredRepair.js";
 
 // Claude call that must return JSON matching a zod schema. Uses structured
 // outputs (output_config.format), so the reply is valid JSON of the right
 // shape; the SDK then validates it against the full zod schema (lengths,
-// counts) and anything off is a retryable INVALID_OUTPUT.
+// counts) and anything off is a retryable INVALID_OUTPUT. Small overruns
+// (a short text a few characters too long, a list with extra items) are
+// repaired first (structuredRepair.js) and reported in `repaired`.
 
 export const createClaudeJson =
   ({ getSecret, clientFactory = createAnthropicClient }) =>
@@ -34,6 +37,13 @@ export const createClaudeJson =
     });
 
     let response;
+    let repaired = [];
+    const format = {
+      ...zodOutputFormat(schema),
+      parse: repairingParser(schema, (paths) => {
+        repaired = paths;
+      }),
+    };
     try {
       response = await client.messages.parse(
         {
@@ -41,7 +51,7 @@ export const createClaudeJson =
           max_tokens: maxTokens,
           system,
           messages: [{ role: "user", content: prompt }],
-          output_config: { effort, format: zodOutputFormat(schema) },
+          output_config: { effort, format },
         },
         { signal },
       );
@@ -68,6 +78,7 @@ export const createClaudeJson =
     return {
       data: response.parsed_output,
       model,
+      repaired,
       usage: {
         inputTokens: response.usage?.input_tokens ?? null,
         outputTokens: response.usage?.output_tokens ?? null,

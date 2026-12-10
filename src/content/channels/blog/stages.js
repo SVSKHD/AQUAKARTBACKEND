@@ -205,7 +205,7 @@ export const writeStage = async ({ outputs, settings, signal, deps }) => {
   const plan = outputs.plan;
   const catalog = await repo.loadCatalog();
   const lines = catalogLines(catalog);
-  const { data, model, usage } = await claudeJson({
+  const { data, model, usage, repaired } = await claudeJson({
     system: SYSTEM_PROMPT,
     prompt: buildArticlePrompt({
       month: monthLabel(clock(), settings.timezone),
@@ -244,6 +244,7 @@ export const writeStage = async ({ outputs, settings, signal, deps }) => {
   blog.titleImageAlt = data.imageAlt.slice(0, 200);
 
   const notes = [];
+  if (repaired?.length) notes.push(`shortened to fit: ${repaired.join(", ")}`);
   const vector = await tryEmbed(
     deps,
     settings,

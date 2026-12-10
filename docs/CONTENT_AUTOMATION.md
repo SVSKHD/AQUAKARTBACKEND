@@ -168,7 +168,11 @@ Code: `src/content/channels/blog/` (`stages.js`, `prompts.js`, `seo.js`,
 `repo.js`, `deps.js`). Claude calls use structured outputs
 (`output_config.format` from a zod schema) with the stored model
 (`claude-haiku-5-5` by default) and no SDK retries; the runner retries the
-stage. Errors that retrying cannot fix (missing or invalid key, unknown
+stage. Small overruns in a reply are repaired before validation
+(`providers/structuredRepair.js`): a short text field (limit up to 300
+characters) is cut at a word boundary and extra list items are dropped; the
+write step notes "shortened to fit: …". Anything else (article HTML, slug,
+too-short text) still fails as `INVALID_OUTPUT` and retries. Errors that retrying cannot fix (missing or invalid key, unknown
 model, missing fonts, failed final validation) fail the step at once.
 
 | Stage    | Does                                                                                                                                                                                                                                                                                                                   | Saves                                         |
