@@ -141,11 +141,20 @@ export const ACTIONS = {
   "social.scheduled_publish": {
     label: "Instagram: publish scheduled posts",
     description:
-      "Publishes approved social posts that staff explicitly scheduled (Publish now / Schedule) once their time comes; retries unclear Meta answers safely and alerts on failure. Never publishes anything that wasn't scheduled by a person.",
+      "Publishes approved social posts that staff explicitly scheduled (Publish now / Schedule) once their time comes, then the matching Instagram Story of each published Reel, then deletes temporary Cloudinary media of fully published posts (unless cleanup is in dry run). Retries unclear Meta answers safely and alerts on failure. Never publishes anything that wasn't scheduled by a person.",
     systemOnly: true,
     params: [],
     run: async () =>
       (await import("../../social/index.js")).runScheduledPublishJob(),
+  },
+  "social.media_cleanup": {
+    label: "Social Media Storage Cleanup",
+    description:
+      "Weekly: retries failed social media cleanups and removes orphaned files in the dedicated Cloudinary social folders (rendered Reels, Reel/post artwork) after a grace period. Protects pending, scheduled, failed and uncertain posts, the Audio Library, blog, product and category images. Reports only while cleanup is in dry-run mode.",
+    systemOnly: true,
+    params: [],
+    run: async () =>
+      (await import("../../social/index.js")).runMediaCleanupJob(),
   },
   "content.daily_summary": {
     label: "Content automation daily summary",

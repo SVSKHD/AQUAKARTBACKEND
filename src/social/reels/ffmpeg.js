@@ -352,3 +352,59 @@ export const checkAudioProbe = (probe) => {
     },
   };
 };
+
+// Loudness check on a rendered video's audio (ffmpeg volumedetect). A Reel
+// whose loudest moment is below SILENCE_MAX_DB is treated as silent.
+export const SILENCE_MAX_DB = -45;
+export const buildVolumeArgs = (path) => [
+  "-hide_banner",
+  "-nostdin",
+  "-nostats",
+  "-i",
+  path,
+  "-map",
+  "0:a:0",
+  "-af",
+  "volumedetect",
+  "-f",
+  "null",
+  "-",
+];
+export const parseVolume = (stderr) => {
+  const read = (name) => {
+    const match = new RegExp(`${name}:\\s*(-?inf|-?[\\d.]+)\\s*dB`).exec(
+      String(stderr || ""),
+    );
+    if (!match) return null;
+    return /inf/.test(match[1]) ? -Infinity : Number(match[1]);
+  };
+  return { meanDb: read("mean_volume"), maxDb: read("max_volume") };
+};
+export const measureVolume = async (path, run = runProcess) => {
+  const { stderr } = await run(FFMPEG, buildVolumeArgs(path), {
+    timeoutMs: 120000,
+  });
+  return parseVolume(stderr);
+};
+
+// A browser-friendly MP3 copy of an uploaded track (for codecs such as ALAC
+// that some browsers can't play).
+export const buildPreviewArgs = (input, output) => [
+  "-hide_banner",
+  "-nostdin",
+  "-loglevel",
+  "error",
+  "-y",
+  "-i",
+  input,
+  "-vn",
+  "-ac",
+  "2",
+  "-ar",
+  "44100",
+  "-c:a",
+  "libmp3lame",
+  "-b:a",
+  "160k",
+  output,
+];

@@ -4,7 +4,15 @@ import { hashArgs } from "./operations.js";
 import { createDriveImporter, versionOf } from "./driveImport.js";
 import { downloadTrustedFile } from "./imageInput.js";
 import { validateCaption } from "./instagramTools.js";
-import { reelVideoReady, reelView, scheduleView } from "../../social/views.js";
+import {
+  campaignView,
+  cleanupView,
+  reelVideoReady,
+  reelView,
+  scheduleView,
+  seoView,
+  storyView,
+} from "../../social/views.js";
 
 // Social media drafts (AquaSocialPost) for the daily content automation:
 // Claude creates drafts over MCP (from a poster it uploaded, or straight
@@ -325,6 +333,10 @@ export const createSocialTools = ({
     format: post.format || "image",
     reel: reelView(post),
     publishSchedule: scheduleView(post),
+    story: storyView(post),
+    seo: seoView(post),
+    cleanup: cleanupView(post),
+    campaign: campaignView(post),
     createdAt: iso(post.createdAt),
     updatedAt: iso(post.updatedAt),
     checks: checksOf(post),

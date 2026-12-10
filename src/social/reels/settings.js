@@ -13,7 +13,9 @@ export const REEL_FPS = 30;
 export const AUDIO_SAMPLE_RATE = 48000;
 export const MIN_DURATION = 5;
 export const MAX_DURATION = 90;
-export const DEFAULT_DURATION = 15;
+// Social media V2: 10 s still-image Reels (same picture throughout, no
+// zoom, no video fade) are the default.
+export const DEFAULT_DURATION = 10;
 export const EFFECTS = ["none", "zoom_in", "zoom_out"];
 export const BACKGROUNDS = ["blur", "dark", "light"];
 export const MAX_VOLUME = 2;
@@ -24,9 +26,9 @@ export const RENDERER_VERSION = 1;
 
 export const DEFAULT_REEL_CONFIG = Object.freeze({
   durationSec: DEFAULT_DURATION,
-  effect: "zoom_in",
+  effect: "none",
   background: "blur",
-  fadeVideo: true,
+  fadeVideo: false,
   audio: null,
 });
 
@@ -61,7 +63,9 @@ export const normalizeReelConfig = (input = {}, audio = null) => {
       `background must be one of ${BACKGROUNDS.join(", ")}`,
     );
   const fadeVideo =
-    input.fadeVideo === undefined ? true : Boolean(input.fadeVideo);
+    input.fadeVideo === undefined
+      ? DEFAULT_REEL_CONFIG.fadeVideo
+      : Boolean(input.fadeVideo);
 
   let clip = null;
   if (input.audio) {
@@ -95,7 +99,7 @@ export const normalizeReelConfig = (input = {}, audio = null) => {
     const fadeOutSec = number(input.audio.fadeOutSec, "audio.fadeOutSec", {
       min: 0,
       max: MAX_FADE,
-      fallback: 1.5,
+      fallback: 1,
     });
     clip = {
       audioId: String(audio._id),

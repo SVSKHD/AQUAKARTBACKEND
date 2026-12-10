@@ -258,6 +258,45 @@ export const createMemoryStore = (clock) => {
       });
       return clone(doc);
     },
+    findWaitingForAudio: async (limit) =>
+      socialPosts
+        .filter(
+          (p) =>
+            p.format === "reel" &&
+            ["draft", "approved"].includes(p.status) &&
+            p.reel?.render?.status === "waiting_audio" &&
+            p.reel?.autoAudio === true,
+        )
+        .slice(0, limit)
+        .map(clone),
+    claimDueStory: async (now, lockUntil) => {
+      const doc = socialPosts
+        .filter((p) =>
+          matches(p, {
+            status: "published",
+            $or: [
+              {
+                "story.state": "pending",
+                "story.nextAttemptAt": { $lte: now },
+              },
+              {
+                "story.state": "publishing",
+                "story.lockedUntil": { $lt: now },
+              },
+            ],
+          }),
+        )
+        .sort(
+          (a, b) =>
+            new Date(a.story.nextAttemptAt) - new Date(b.story.nextAttemptAt),
+        )[0];
+      if (!doc) return null;
+      applyUpdate(doc, {
+        $set: { "story.state": "publishing", "story.lockedUntil": lockUntil },
+        $inc: { "story.attempts": 1 },
+      });
+      return clone(doc);
+    },
     claimDuePublish: async (now, lockUntil) => {
       const doc = socialPosts
         .filter((p) =>

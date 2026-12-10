@@ -534,22 +534,61 @@ const PHOTO_COLORS = Object.freeze({
 });
 const PHOTO_TEXT_HEIGHT = 350;
 
+// Frames for the photo layout. The square is the original Instagram post;
+// the Reel frame (1080x1920, 9:16) keeps the logo and text inside
+// Instagram's safe areas (profile row at the top, caption and buttons at
+// the bottom, action icons on the right), the same fractions as the
+// reel_cover format in src/content/images/formats.js.
+export const PHOTO_FRAMES = Object.freeze({
+  square: Object.freeze({
+    ...SQUARE,
+    safe: { top: 0, bottom: 0, left: 0, right: 0 },
+    textHeight: PHOTO_TEXT_HEIGHT,
+    headline: { start: 70, min: 40 },
+  }),
+  reel: Object.freeze({
+    width: 1080,
+    height: 1920,
+    margin: 64,
+    safe: { top: 0.125, bottom: 0.2, left: 0.06, right: 0.06 },
+    textHeight: 520,
+    headline: { start: 84, min: 48 },
+    maxBytes: 1200 * 1024,
+  }),
+});
+
 export const computePhotoSquareLayout = ({
   logoWidth,
   logoHeight,
   clearSpaceRatio,
+  frame = PHOTO_FRAMES.square,
 }) => {
-  const { width: W, height: H, margin: M } = SQUARE;
+  const { width: W, height: H, margin } = frame;
+  const top = Math.max(margin, Math.round(H * frame.safe.top));
+  const left = Math.max(margin, Math.round(W * frame.safe.left));
+  const right = Math.max(margin, Math.round(W * frame.safe.right));
+  const bottom = Math.max(margin, Math.round(H * frame.safe.bottom));
+  const M = margin;
   const clear = Math.ceil(logoHeight * clearSpaceRatio);
-  const offset = Math.max(M, clear);
-  const logo = rect(offset, offset, logoWidth, logoHeight);
+  const logo = rect(
+    Math.max(left, clear),
+    Math.max(top, clear),
+    logoWidth,
+    logoHeight,
+  );
   const logoZone = rect(
     logo.x - clear,
     logo.y - clear,
     logoWidth + 2 * clear,
     logoHeight + 2 * clear,
   );
-  const text = rect(M, H - M - PHOTO_TEXT_HEIGHT, W - 2 * M, PHOTO_TEXT_HEIGHT);
+  const text = rect(
+    left,
+    H - bottom - frame.textHeight,
+    W - left - right,
+    frame.textHeight,
+  );
+  void M;
   const canvas = rect(0, 0, W, H);
   const problems = [];
   if (!inside(logoZone, canvas)) problems.push("logo zone leaves the canvas");
@@ -564,8 +603,8 @@ export const computePhotoSquareLayout = ({
   return { canvas, logo, logoZone, text, clear, topScrim };
 };
 
-const photoScrimSvg = ({ topScrim, bottomScrim }) => {
-  const { width: W, height: H } = SQUARE;
+const photoScrimSvg = ({ topScrim, bottomScrim, frame = SQUARE }) => {
+  const { width: W, height: H } = frame;
   return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
   <defs>
     <linearGradient id="top" x1="0" y1="0" x2="0" y2="1">
@@ -591,8 +630,9 @@ export const renderPhotoSquare = async ({
   subline,
   widthPercent,
   clearSpaceRatio,
+  frame = PHOTO_FRAMES.square,
 }) => {
-  const logoWidth = Math.round((SQUARE.width * widthPercent) / 100);
+  const logoWidth = Math.round((frame.width * widthPercent) / 100);
   const { data: logoData, info: logoInfo } = await sharp(logoBuffer)
     .resize({ width: logoWidth, fit: "inside", withoutEnlargement: false })
     .png()
@@ -601,6 +641,7 @@ export const renderPhotoSquare = async ({
     logoWidth: logoInfo.width,
     logoHeight: logoInfo.height,
     clearSpaceRatio,
+    frame,
   });
   const { text } = layout;
 
@@ -639,8 +680,8 @@ export const renderPhotoSquare = async ({
     color: PHOTO_COLORS.headline,
     width: text.width,
     maxHeight: Math.max(90, text.height - reserved),
-    start: 70,
-    min: 40,
+    start: frame.headline.start,
+    min: frame.headline.min,
     step: 4,
   });
 
@@ -678,7 +719,7 @@ export const renderPhotoSquare = async ({
   if (subImg) place(subImg);
 
   const background = await sharp(photo, { limitInputPixels: 50_000_000 })
-    .resize(SQUARE.width, SQUARE.height, {
+    .resize(frame.width, frame.height, {
       fit: "cover",
       position: "attention",
     })
@@ -690,6 +731,7 @@ export const renderPhotoSquare = async ({
         input: photoScrimSvg({
           topScrim: layout.topScrim,
           bottomScrim: Math.max(0, textTop - 170),
+          frame,
         }),
       },
       ...layers,
@@ -702,18 +744,15 @@ export const renderPhotoSquare = async ({
     .flatten({ background: PHOTO_COLORS.scrim })
     .jpeg({ quality, mozjpeg: true })
     .toBuffer({ resolveWithObject: true });
-  while (output.data.length > MAX_BYTES && quality > 60) {
+  while (output.data.length > (frame.maxBytes || MAX_BYTES) && quality > 60) {
     quality -= 10;
     output = await sharp(flat)
       .flatten({ background: PHOTO_COLORS.scrim })
       .jpeg({ quality, mozjpeg: true })
       .toBuffer({ resolveWithObject: true });
   }
-  if (
-    output.info.width !== SQUARE.width ||
-    output.info.height !== SQUARE.height
-  )
-    throw new BannerError("LAYOUT_INVALID", "Photo square has the wrong size");
+  if (output.info.width !== frame.width || output.info.height !== frame.height)
+    throw new BannerError("LAYOUT_INVALID", "Photo poster has the wrong size");
 
   return {
     buffer: output.data,
@@ -724,6 +763,7 @@ export const renderPhotoSquare = async ({
     format: "jpeg",
     layout: {
       kind: "photo",
+      frame: frame === PHOTO_FRAMES.reel ? "reel" : "square",
       logo: layout.logo,
       logoZone: layout.logoZone,
       text: placed,

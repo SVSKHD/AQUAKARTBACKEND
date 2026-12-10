@@ -6,8 +6,11 @@ import { BlogToolError } from "../../services/mcp/errors.js";
 import { REEL_HEIGHT, REEL_WIDTH } from "./settings.js";
 import {
   FFMPEG,
+  SILENCE_MAX_DB,
+  buildPreviewArgs,
   buildRenderArgs,
   checkReelProbe,
+  measureVolume,
   probeFile,
   runProcess,
 } from "./ffmpeg.js";
@@ -68,6 +71,7 @@ const AUDIO_EXT = { mp3: "mp3", wav: "wav", aac: "aac", m4a: "m4a" };
 export const createReelRenderer = ({
   run = runProcess,
   probe = (file) => probeFile(file, run),
+  volume = (file) => measureVolume(file, run),
   tmpRoot = tmpdir(),
   timeoutMs = 10 * 60 * 1000,
 } = {}) => ({
@@ -105,13 +109,43 @@ export const createReelRenderer = ({
         bytes: size,
         buffer,
       });
+      // A Reel with audio must actually be audible.
+      if (config.audio) {
+        const loudness = await volume(outPath);
+        summary.audioMaxDb = Number.isFinite(loudness.maxDb)
+          ? loudness.maxDb
+          : null;
+        summary.audioMeanDb = Number.isFinite(loudness.meanDb)
+          ? loudness.meanDb
+          : null;
+        if (loudness.maxDb === null)
+          problems.push("The audio level couldn't be measured");
+        else if (!(loudness.maxDb > SILENCE_MAX_DB))
+          problems.push(
+            `The audio is silent (loudest ${Number.isFinite(loudness.maxDb) ? loudness.maxDb.toFixed(1) : "-inf"} dB)`,
+          );
+      }
       if (problems.length)
         throw new BlogToolError(
           "RENDER_INVALID",
           `The video failed its checks: ${problems.join("; ")}`,
-          problems,
+          { problems },
         );
       return { buffer, summary };
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  },
+
+  // Audio Library: an MP3 preview for codecs browsers may not play.
+  async transcodePreview(buffer, format) {
+    const dir = await mkdtemp(path.join(tmpRoot, "aquakart-audio-"));
+    try {
+      const input = path.join(dir, `upload.${AUDIO_EXT[format] || "bin"}`);
+      const output = path.join(dir, "preview.mp3");
+      await writeFile(input, buffer);
+      await run(FFMPEG, buildPreviewArgs(input, output), { timeoutMs: 120000 });
+      return await readFile(output);
     } finally {
       await rm(dir, { recursive: true, force: true }).catch(() => {});
     }

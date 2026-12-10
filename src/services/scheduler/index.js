@@ -123,6 +123,17 @@ const systemJobDefinitions = () => [
     enabled: true,
     timeoutSeconds: 900,
   },
+  // Weekly Cloudinary reconciliation for temporary social media. Runs in
+  // dry-run mode (reports only) until Blog Automation → Settings → Social
+  // media → cleanup "dry run" is switched off after reviewing a report.
+  {
+    key: "social-media-cleanup",
+    name: "Social Media Storage Cleanup",
+    action: "social.media_cleanup",
+    cron: "0 2 * * 0",
+    enabled: true,
+    timeoutSeconds: 900,
+  },
   // Content automation maintenance; seeded off and switched together with
   // "content-automation" by the Content Automation screen.
   {

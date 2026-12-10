@@ -40,6 +40,9 @@ export const createPublishScheduler = ({
   config,
   kickPublish = async () => {},
   notify = async () => {},
+  // After the Reel/picture is published: queue the Story, snapshot the
+  // campaign history, start cleanup tracking (src/social/index.js).
+  afterPublished = async () => {},
   clock = () => new Date(),
   audit = async () => {},
   log = console,
@@ -263,6 +266,9 @@ export const createPublishScheduler = ({
             },
           );
           summary.published += 1;
+          await afterPublished(postId, result).catch((error) =>
+            log.error?.("afterPublished failed:", error?.message),
+          );
           await notify({
             type: "published",
             post,
@@ -284,6 +290,9 @@ export const createPublishScheduler = ({
               },
             );
             summary.published += 1;
+            await afterPublished(postId, null).catch((error) =>
+              log.error?.("afterPublished failed:", error?.message),
+            );
             continue;
           }
           const retry =
