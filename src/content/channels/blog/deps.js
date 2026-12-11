@@ -113,10 +113,12 @@ export const createSocialDraftFacade = (socialTools) => {
   return Object.freeze({
     // origin (image provider, models, slot job) travels in the context, so
     // MCP clients, which only send args, can never set it.
-    createDraft: ({ origin, ...args }) =>
+    // reelArtwork: the poster is 9:16 Reel artwork (made into a Reel next).
+    createDraft: ({ origin, reelArtwork, ...args }) =>
       socialTools.createSocialDraft(args, {
         ...ctx(args.idempotencyKey),
         ...(origin ? { origin } : {}),
+        ...(reelArtwork === true ? { reelArtwork: true } : {}),
       }),
     getDraft: (postId) => socialTools.getSocialDraft({ postId }),
   });

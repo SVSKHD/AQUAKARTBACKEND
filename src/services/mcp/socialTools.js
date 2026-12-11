@@ -32,6 +32,13 @@ const idOf = (value) => (value ? String(value._id || value) : null);
 const PLATFORMS = ["instagram", "facebook"];
 const MIN_RATIO = 4 / 5;
 const MAX_RATIO = 1.91;
+// Reel artwork (1080x1920) made by Blog Automation / Image Studio. Allowed
+// only when the automation says so (ctx.reelArtwork) or the post is a Reel.
+const REEL_RATIO = 9 / 16;
+const isReelArtwork = (media) =>
+  Boolean(media?.width && media?.height) &&
+  Math.abs(media.width / media.height - REEL_RATIO) <= 0.01 &&
+  media.width >= 540;
 const MAX_HISTORY = 40;
 const CREATE_TOOL = "aquakart_create_social_draft";
 const UPDATE_TOOL = "aquakart_update_social_draft";
@@ -64,13 +71,20 @@ export const checkCaption = (caption, platforms) => {
   return clean;
 };
 
-const posterProblems = (media, platforms) => {
+const posterProblems = (
+  media,
+  platforms,
+  { allowReelArtwork = false } = {},
+) => {
   const problems = [];
   if (!media?.publicId) {
     problems.push({ check: "image", message: "No poster attached" });
     return problems;
   }
-  if (platforms.includes("instagram")) {
+  if (
+    platforms.includes("instagram") &&
+    !(allowReelArtwork && isReelArtwork(media))
+  ) {
     const ratio =
       media.width && media.height ? media.width / media.height : null;
     if (
@@ -254,7 +268,11 @@ export const createSocialTools = ({
       : null;
 
   const checksOf = (post) => {
-    const problems = posterProblems(post.media, post.platforms || []);
+    // A Reel publishes its video, so 9:16 artwork is fine there; a picture
+    // post with Reel artwork still can't be published as a picture.
+    const problems = posterProblems(post.media, post.platforms || [], {
+      allowReelArtwork: post.format === "reel",
+    });
     try {
       checkCaption(post.caption, post.platforms || []);
     } catch (error) {
@@ -384,8 +402,8 @@ export const createSocialTools = ({
     return media;
   };
 
-  const assertPoster = (media, platforms) => {
-    const problems = posterProblems(media, platforms);
+  const assertPoster = (media, platforms, options) => {
+    const problems = posterProblems(media, platforms, options);
     if (problems.length)
       throw new BlogToolError("INVALID_ASPECT_RATIO", problems[0].message, {
         width: media.width ?? null,
@@ -449,7 +467,11 @@ export const createSocialTools = ({
     let media = null;
     if (mediaId) media = mediaSnapshot(await activeMedia(mediaId));
     const poster = media || post.media;
-    assertPoster(poster, platforms);
+    // The current poster was accepted when the post was made (Reel artwork
+    // included); a replacement picture must be a feed shape.
+    assertPoster(poster, platforms, {
+      allowReelArtwork: post.format === "reel" || !media,
+    });
     const contentKey = contentKeyOf(poster.sha256, caption, platforms);
     if (contentKey !== post.contentKey) {
       const other = await store.findSocialPostByContentKey(contentKey);
@@ -595,7 +617,11 @@ export const createSocialTools = ({
             } else {
               media = await activeMedia(args.mediaId);
             }
-            assertPoster(media, fields.platforms);
+            // ctx.reelArtwork comes only from the in-process automation
+            // facade; MCP clients can't set it.
+            assertPoster(media, fields.platforms, {
+              allowReelArtwork: ctx.reelArtwork === true,
+            });
 
             const contentKey = contentKeyOf(
               media.sha256,

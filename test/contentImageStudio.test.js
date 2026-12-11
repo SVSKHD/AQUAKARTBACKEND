@@ -167,6 +167,8 @@ test("studio stages: Claude writes the concept, GPT Image draws the same scene, 
   assert.equal(draft.output.postId, "p1");
   assert.equal(created[0].caption, CAPTION);
   assert.equal(created[0].scheduledFor, undefined);
+  assert.equal(created[0].reelArtwork, false);
+  assert.match(created[0].idempotencyKey, /:social:/);
   assert.equal(created[0].origin.contentJob, job.key);
   assert.equal(created[0].origin.imageProvider, "openai");
   assert.match(created[0].notes, /Image studio by Ravi/);

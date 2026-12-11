@@ -34,6 +34,17 @@ Builds on [SOCIAL_REELS.md](SOCIAL_REELS.md). Nothing in V2 publishes on its own
 
 Post views gain `story`, `seo`, `cleanup`, `campaign`, `reel.autoAudio`, `reel.audioPick` and `video.audioMaxDb`. Audio views gain `playbackUrl`, `provider`, `storage`, `tags`, `usageCount` and `lastUsedAt`.
 
+### Reel artwork drafts (9:16)
+
+Automatic posts in Reel mode make 1080×1920 artwork. The draft check accepts
+a 9:16 poster only when the in-process automation says so
+(`ctx.reelArtwork`, set by the content facade; MCP clients can't), or when
+the post is a Reel. A picture post with Reel artwork can't be published as a
+picture (`aspectRatio` check) until it is made into a Reel. Caption edits keep
+the accepted poster; a replacement picture must be a feed shape. These drafts
+use the idempotency key `content:<job>:reel-social:<sha>`, so jobs that
+failed with `INVALID_ASPECT_RATIO` under the old key run again on Retry.
+
 ### Story after publishing (all posts)
 
 Every published post, picture or Reel, can also go to the Story. The post's
