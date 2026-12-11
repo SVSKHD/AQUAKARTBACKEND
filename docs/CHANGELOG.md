@@ -20,6 +20,14 @@ tests, or docs:
 
 ## 2026-12-10
 
+### Blog write step no longer fails on a slightly long banner subline
+
+- Request/problem: a blog job failed at "write" with `Failed to parse structured output … too_big … maximum 90 … subline`. Structured outputs fix the JSON shape but not zod lengths, so one short field a few characters over the limit threw away the whole article, and retries overshot again.
+- Changes/result: `createClaudeJson` now parses with `repairingParser`: on validation failure, if every issue is a too-long short text (limit <= 300, cut at a word boundary) or a too-long list (extra items dropped), the reply is repaired and validated again; otherwise it fails as before (`INVALID_OUTPUT`, retried). The result lists `repaired` paths and the blog write step notes them. Error text is shorter and names the fields. Applies to every content step using `createClaudeJson`.
+- Files: `src/content/providers/structuredRepair.js` (new), `src/content/providers/claude.js`, `src/content/channels/blog/stages.js`, `test/contentStructuredRepair.test.js` (new, 5), `docs/CONTENT_AUTOMATION.md`.
+- Validation: `npm test` 757 tests, 756 pass; the one failure is the existing `test/invoiceViews.test.js` case, untouched. No production writes.
+- Limitations/follow-up: the failed job needs Retry in the CRM after deploy. Article HTML, slugs and too-short fields are never repaired.
+
 ### Blog topic mix (70 % softeners/sand/iron filters, 30 % RO) and Story tick for all posts
 
 - Request/problem: the user wants daily blogs focused 70 % on water softeners, sand filters and iron filters and 30 % on RO (3 blogs a day: 2 and 1), and a tick so a post also goes to the Story when it is published.
