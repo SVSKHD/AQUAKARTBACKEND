@@ -212,6 +212,14 @@ export const createMemoryStore = (clock) => {
     },
     findSocialPost: async (id) =>
       clone(socialPosts.find((p) => p._id === String(id))) || null,
+    deleteSocialPost: async (id, condition = {}) => {
+      const index = socialPosts.findIndex(
+        (p) => p._id === String(id) && matches(p, condition),
+      );
+      if (index < 0) return null;
+      const [removed] = socialPosts.splice(index, 1);
+      return clone(removed);
+    },
     findSocialPostByContentKey: async (key) =>
       clone(socialPosts.find((p) => p.contentKey === key)) || null,
     listSocialPosts: async ({ status, platform, query, skip, limit }) => {

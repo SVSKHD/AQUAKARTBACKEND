@@ -98,6 +98,12 @@ export const createSocialPostRouter = (
     ...requirePermission("social.review"),
     controller.reject,
   );
+  // Only rejected posts; published posts are never deleted.
+  router.delete(
+    "/:id",
+    ...requirePermission("social.review"),
+    controller.remove,
+  );
   router.post(
     "/:id/publish",
     ...requirePermission("social.review", "instagram.publish"),

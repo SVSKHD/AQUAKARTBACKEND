@@ -20,6 +20,14 @@ tests, or docs:
 
 ## 2026-12-11
 
+### Delete rejected social posts
+
+- Request/problem: the user wants rejecting to ask for a reason and rejected posts to be deletable.
+- Changes/result: rejecting already required a reason (`VALIDATION_FAILED` without one). New `socialTools.deleteSocialPost` and `DELETE /v1/crm/social-posts/:id` (`social.review`): only `rejected` posts, revision-checked, conditional delete (`store.deleteSocialPost`), audit `crm.social.delete` with the title and rejection reason; an already deleted post returns `alreadyDeleted: true`. Other statuses get `SOCIAL_POST_NOT_DELETABLE` (409). Not an MCP tool. Generated files are left to the weekly media cleanup (files of a deleted post are orphans).
+- Files: `src/services/mcp/{socialTools,store}.js`, `src/controllers/crm/socialPosts.js`, `src/routes/crm/socialPosts.js`, `swagger-output.json`, `test/mcpSocialDrafts.test.js` (+1), `test/support/mcpFakes.js`, `docs/SOCIAL_V2.md`.
+- Validation: `npm test` 764 tests, 763 pass; the one failure is the existing `test/invoiceViews.test.js` case, untouched. `npm run swagger` regenerated. No production writes.
+- Limitations/follow-up: Cloudinary files are removed only by the weekly cleanup, and only when its dry run is switched off. An Image Studio card whose post was deleted shows that the post is gone.
+
 ### Instagram artwork made in feed size (4:5) plus Reel size (9:16)
 
 - Request/problem: approval failed with "aspect ratio between 4:5 and 1.91:1"; the user asked why image generation isn't aligned to Instagram. In Reel mode the brand step produced only 9:16 artwork, which Instagram (and our check) refuse as a feed picture.

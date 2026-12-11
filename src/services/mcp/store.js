@@ -166,6 +166,11 @@ export const mongoStore = {
   // Social posts (AquaSocialPost)
   createSocialPost: async (doc) => (await SocialPost.create(doc)).toObject(),
   findSocialPost: (id) => (valid(id) ? SocialPost.findById(id).lean() : null),
+  // Deletes only while the post still matches `condition` (status/revision).
+  deleteSocialPost: (id, condition = {}) =>
+    valid(id)
+      ? SocialPost.findOneAndDelete({ _id: id, ...condition }).lean()
+      : null,
   findSocialPostByContentKey: (contentKey) =>
     SocialPost.findOne({ contentKey }).lean(),
   listSocialPosts: async ({ status, platform, query, skip, limit }) => {

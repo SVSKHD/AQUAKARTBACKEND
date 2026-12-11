@@ -889,6 +889,37 @@ export const createSocialTools = ({
       return { post: view(updated) };
     },
 
+    // Deletes a REJECTED post (CRM only, after a reason was given). Published
+    // and other posts are never deleted. Its generated files are left to the
+    // weekly media cleanup, which treats files of a deleted post as orphans.
+    // Deleting again is not an error.
+    async deleteSocialPost({ postId, expectedRevision }, ctx) {
+      const post = await store.findSocialPost(postId);
+      if (!post) return { deleted: true, postId, alreadyDeleted: true };
+      checkRevision(post, expectedRevision);
+      if (post.status !== "rejected")
+        throw new BlogToolError(
+          "SOCIAL_POST_NOT_DELETABLE",
+          "Only rejected posts can be deleted; reject it with a reason first",
+          { status: post.status },
+        );
+      const removed = await store.deleteSocialPost(postId, {
+        status: "rejected",
+        updatedAt: post.updatedAt ?? null,
+      });
+      if (!removed)
+        throw new BlogToolError(
+          "REVISION_CONFLICT",
+          "The post changed; reload and retry",
+        );
+      await audited("crm.social.delete", ctx, postId, {
+        title: String(post.title || "").slice(0, 150),
+        reason: String(post.review?.note || "").slice(0, 300),
+        mediaId: post.media?.mediaId ? String(post.media.mediaId) : null,
+      });
+      return { deleted: true, postId, alreadyDeleted: false };
+    },
+
     // Publishes an APPROVED post to Instagram (CRM button or the MCP tool).
     // The permanent poster is copied to Instagram's temporary folder by
     // instagramTools, which owns container creation, the never-twice

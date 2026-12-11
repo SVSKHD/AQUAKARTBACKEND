@@ -20,18 +20,19 @@ Builds on [SOCIAL_REELS.md](SOCIAL_REELS.md). Nothing in V2 publishes on its own
 
 ## CRM endpoints (`/v1/crm/social-posts`)
 
-| Endpoint                                                               | Permission                        |
-| ---------------------------------------------------------------------- | --------------------------------- |
-| `POST /audio/import` `{url, title, category, licenceConfirmed, …}`     | social.manage                     |
-| `GET /audio/recommendations?topic=`                                    | social.read                       |
-| `GET /audio/health`                                                    | social.read                       |
-| `POST /audio/migrate` `{dryRun=true}`                                  | social.manage                     |
-| `POST /audio/release-cloudinary` `{dryRun=true}`                       | social.manage                     |
-| `PUT /:id/reel` with `config.autoAudio: true`                          | social.manage                     |
-| `POST /:id/seo`                                                        | social.manage                     |
-| `POST /:id/story/retry`                                                | social.review + instagram.publish |
-| `POST /:id/picture` `{expectedRevision}` (post as a picture, no video) | social.manage                     |
-| `PUT /:id/story-option` `{enabled: true                                | false                             | null}` | social.review |
+| Endpoint                                                                          | Permission                        |
+| --------------------------------------------------------------------------------- | --------------------------------- |
+| `POST /audio/import` `{url, title, category, licenceConfirmed, …}`                | social.manage                     |
+| `GET /audio/recommendations?topic=`                                               | social.read                       |
+| `GET /audio/health`                                                               | social.read                       |
+| `POST /audio/migrate` `{dryRun=true}`                                             | social.manage                     |
+| `POST /audio/release-cloudinary` `{dryRun=true}`                                  | social.manage                     |
+| `PUT /:id/reel` with `config.autoAudio: true`                                     | social.manage                     |
+| `POST /:id/seo`                                                                   | social.manage                     |
+| `POST /:id/story/retry`                                                           | social.review + instagram.publish |
+| `DELETE /:id` `{expectedRevision}` (rejected posts only; audited with the reason) | social.review                     |
+| `POST /:id/picture` `{expectedRevision}` (post as a picture, no video)            | social.manage                     |
+| `PUT /:id/story-option` `{enabled: true                                           | false                             | null}` | social.review |
 
 Post views gain `story`, `seo`, `cleanup`, `campaign`, `reel.autoAudio`, `reel.audioPick` and `video.audioMaxDb`. Audio views gain `playbackUrl`, `provider`, `storage`, `tags`, `usageCount` and `lastUsedAt`.
 

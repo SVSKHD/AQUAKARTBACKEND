@@ -1062,3 +1062,45 @@ test("a 4:5 feed poster can carry the automation's 9:16 Reel artwork; other shap
   );
   assert.equal(plain.reelArtwork, null);
 });
+
+test("only rejected posts can be deleted, with an audit; deleting again is fine", async () => {
+  const { social, seedMedia, store, audits } = setup();
+  const media = await seedMedia();
+  const { post } = await social.createSocialDraft(
+    draftArgs(String(media._id), { idempotencyKey: "delete-0001" }),
+    SOCIAL,
+  );
+  // A draft (or approved/published post) can't be deleted.
+  await rejects(
+    social.deleteSocialPost({ postId: post.postId }, REVIEWER),
+    "SOCIAL_POST_NOT_DELETABLE",
+  );
+  const { post: rejected } = await social.reviewSocialPost(
+    { postId: post.postId, decision: "rejected", note: "Picture is off-brand" },
+    REVIEWER,
+  );
+  await rejects(
+    social.deleteSocialPost(
+      { postId: post.postId, expectedRevision: "2020-01-01T00:00:00.000Z" },
+      REVIEWER,
+    ),
+    "REVISION_CONFLICT",
+  );
+  const done = await social.deleteSocialPost(
+    { postId: post.postId, expectedRevision: rejected.revision },
+    REVIEWER,
+  );
+  assert.deepEqual(done, {
+    deleted: true,
+    postId: post.postId,
+    alreadyDeleted: false,
+  });
+  assert.equal(store.socialPosts.length, 0);
+  const audit = audits.find((a) => a.action === "crm.social.delete");
+  assert.equal(audit.metadata.reason, "Picture is off-brand");
+  const again = await social.deleteSocialPost(
+    { postId: post.postId },
+    REVIEWER,
+  );
+  assert.equal(again.alreadyDeleted, true);
+});
