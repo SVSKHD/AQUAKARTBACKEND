@@ -272,7 +272,10 @@ export const mongoStore = {
     ).lean(),
   socialPostsUsingMedia: (publicId, excludeId) =>
     SocialPost.exists({
-      "media.publicId": publicId,
+      $or: [
+        { "media.publicId": publicId },
+        { "reelArtwork.publicId": publicId },
+      ],
       ...(valid(excludeId) ? { _id: { $ne: excludeId } } : {}),
     }).then(Boolean),
 

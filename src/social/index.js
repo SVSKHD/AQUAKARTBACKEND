@@ -13,6 +13,7 @@ import { createStreamSigner } from "./audio/streamToken.js";
 import { createReelRenderer } from "./reels/renderer.js";
 import { cloudinaryReelStorage } from "./reels/storage.js";
 import { createReelService } from "./reels/reels.js";
+import { makeFeedPicture } from "./feedPicture.js";
 import { createPublishScheduler } from "./publishSchedule.js";
 import { publishBlockers, storyWanted } from "./views.js";
 import { createInstagramGraph } from "../services/mcp/instagramGraph.js";
@@ -137,6 +138,32 @@ export const socialServices = async () => {
     kickRender: kick(REEL_RENDER_JOB),
     getSettings,
     audit,
+    // 4:5 feed version of 9:16 Reel artwork, stored like any poster
+    // (Cloudinary + SHA-256 de-duplication, so a repeat costs nothing).
+    makeFeedMedia: async (art) => {
+      const source = await trusted(art.imageUrl, 25 * 1024 * 1024);
+      const feed = await makeFeedPicture(source);
+      const { media } = await mcpServices.blogTools.storeImage(
+        {
+          buffer: feed.buffer,
+          sha256: feed.sha256,
+          type: { format: "jpg", mime: "image/jpeg" },
+          source: "upload-url",
+        },
+        { clientId: "content-automation", adminUserId: null },
+        { operationId: null, correlationId: null },
+      );
+      return {
+        mediaId: media.mediaId,
+        publicId: media.publicId,
+        imageUrl: media.secure_url,
+        width: media.width || feed.width,
+        height: media.height || feed.height,
+        format: media.format || "jpg",
+        bytes: media.bytes || feed.buffer.length,
+        sha256: feed.sha256,
+      };
+    },
   });
   // A new library track may be what a waiting Reel needs.
   for (const method of ["register", "importFromUrl"]) {
@@ -400,6 +427,20 @@ export const prepareAutomatedReel = async (
   );
   const post = await mongoStore.findSocialPost(postId);
   if (!post || post.format === "reel") return { post, unchanged: true };
+  const ctx = { auth: { clientId: "content-automation", scopes: [] } };
+  // No usable audio (and silent Reels off): don't wait for a video, post it
+  // as a picture so it can be approved and published now.
+  if (
+    reelSettings.allowSilentPublish !== true &&
+    !(await reels.audioAvailable(postId))
+  )
+    return reels.usePicture(
+      {
+        postId,
+        note: "no audio in the library yet; ready as a picture post (4:5 version of the Reel artwork)",
+      },
+      ctx,
+    );
   return reels.saveReel(
     {
       postId,
@@ -412,7 +453,7 @@ export const prepareAutomatedReel = async (
         audioFade: reelSettings.audioFade !== false,
       },
     },
-    { auth: { clientId: "content-automation", scopes: [] } },
+    ctx,
   );
 };
 

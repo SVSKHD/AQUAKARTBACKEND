@@ -106,37 +106,40 @@ export const createSocialCleanup = ({
         resourceType: "video",
         bytes: video.bytes || 0,
       });
-    const sha = post.media?.sha256;
     // Only artwork the automation made for this post; a poster a person
-    // uploaded or picked from Drive is theirs and stays.
-    if (sha && post.origin?.contentJob) {
-      const others = await Post.countDocuments({
-        _id: { $ne: post._id },
-        "media.sha256": sha,
-      });
-      if (others === 0) {
-        for (const folder of [
-          "aquakart/content/square/",
-          "aquakart/content/reel-art/",
-        ])
-          assets.push({
-            publicId: `${folder}${sha.slice(0, 32)}`,
-            resourceType: "image",
-            bytes: 0,
-          });
-        const blogCopy = String(post.media.publicId || "");
-        if (BLOG_MEDIA.test(blogCopy)) {
-          const usedByBlog = await store.blogsUsingImage(blogCopy, null);
-          const usedByPost = await store.socialPostsUsingMedia(
-            blogCopy,
-            postId,
-          );
-          if (!usedByBlog && !usedByPost)
+    // uploaded or picked from Drive is theirs and stays. A picture post made
+    // from Reel artwork also has the 9:16 original (post.reelArtwork).
+    for (const image of [post.media, post.reelArtwork]) {
+      const sha = image?.sha256;
+      if (sha && post.origin?.contentJob) {
+        const others = await Post.countDocuments({
+          _id: { $ne: post._id },
+          $or: [{ "media.sha256": sha }, { "reelArtwork.sha256": sha }],
+        });
+        if (others === 0) {
+          for (const folder of [
+            "aquakart/content/square/",
+            "aquakart/content/reel-art/",
+          ])
             assets.push({
-              publicId: blogCopy,
+              publicId: `${folder}${sha.slice(0, 32)}`,
               resourceType: "image",
-              bytes: post.media.bytes || 0,
+              bytes: 0,
             });
+          const blogCopy = String(image.publicId || "");
+          if (BLOG_MEDIA.test(blogCopy)) {
+            const usedByBlog = await store.blogsUsingImage(blogCopy, null);
+            const usedByPost = await store.socialPostsUsingMedia(
+              blogCopy,
+              postId,
+            );
+            if (!usedByBlog && !usedByPost)
+              assets.push({
+                publicId: blogCopy,
+                resourceType: "image",
+                bytes: image.bytes || 0,
+              });
+          }
         }
       }
     }
@@ -408,7 +411,10 @@ export const createSocialCleanup = ({
       const hash = publicId.split("/").pop();
       if (!/^[a-f0-9]{32}$/.test(hash)) return "unrecognised name";
       const users = await Post.find({
-        "media.sha256": { $regex: `^${hash}` },
+        $or: [
+          { "media.sha256": { $regex: `^${hash}` } },
+          { "reelArtwork.sha256": { $regex: `^${hash}` } },
+        ],
       })
         .select("status format story cleanup")
         .lean();

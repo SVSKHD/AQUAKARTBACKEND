@@ -264,6 +264,21 @@ const SocialPostSchema = new mongoose.Schema(
       bytes: Number,
       sha256: String,
     },
+    // The 9:16 Reel artwork while the post goes out as a 4:5 picture (no
+    // audio, or staff chose a picture). A later Reel switches back to it.
+    reelArtwork: {
+      type: {
+        mediaId: { type: mongoose.Schema.Types.ObjectId, ref: "AquaMcpMedia" },
+        publicId: String,
+        imageUrl: String,
+        width: Number,
+        height: Number,
+        format: String,
+        bytes: Number,
+        sha256: String,
+      },
+      default: undefined,
+    },
     source: {
       type: {
         type: String,

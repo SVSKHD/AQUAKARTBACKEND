@@ -14419,6 +14419,17 @@
         "tags": ["CRM / Social Posts"]
       }
     },
+    "/v1/crm/social-posts/{id}/picture": {
+      "post": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": ["CRM / Social Posts"]
+      }
+    },
     "/v1/crm/social-posts/{id}/seo": {
       "post": {
         "description": "",

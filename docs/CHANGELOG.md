@@ -20,6 +20,14 @@ tests, or docs:
 
 ## 2026-12-11
 
+### Post as a picture when there is no audio (no video needed)
+
+- Request/problem: the user wants posts that are ready but have no audio to be publishable without generating a video. Automatic posts waited as "waiting for audio" Reels, and their 9:16 artwork can't be an Instagram feed picture.
+- Changes/result: `prepareAutomatedReel` posts a picture when no audio is available (silent Reels off); new `reels.usePicture` / `POST /v1/crm/social-posts/:id/picture` drops Reel settings and video and, for 9:16 Reel artwork, swaps in a 4:5 feed version (`feedPicture.js`, sharp, stored via `blogTools.storeImage`) while keeping `reelArtwork`; `saveReel` restores the original; picture Stories use the original; views add `needsFeedPicture`/`reelArtwork` and a clearer approval message; cleanup and `socialPostsUsingMedia` include `reelArtwork`. Test fake store now removes `$unset` fields like MongoDB.
+- Files: `src/social/feedPicture.js` (new), `src/social/{index,cleanup,storyPublisher}.js`, `src/social/reels/reels.js`, `src/models/socialPost.js`, `src/services/mcp/{socialTools,socialSchemas,store}.js`, `src/controllers/crm/socialReels.js`, `src/routes/crm/socialPosts.js`, `swagger-output.json`, `test/socialReels.test.js` (+3), `test/support/mcpFakes.js`, `docs/SOCIAL_V2.md`.
+- Validation: `npm test` 761 tests, 760 pass; the one failure is the existing `test/invoiceViews.test.js` case, untouched. `npm run swagger` regenerated. No production writes, nothing published.
+- Limitations/follow-up: posts already stuck (waiting for audio, or picture posts with 9:16 artwork) need "Post as a picture" in the CRM once. `prepareAutomatedReel` itself has no unit test (it uses the live store); its parts do.
+
 ### Image Studio / automatic Instagram drafts failed with "aspect ratio between 4:5 and 1.91:1"
 
 - Request/problem: Image Studio jobs failed at the draft step ("Instagram posters must be at least 320px wide with an aspect ratio between 4:5 and 1.91:1"), so they never reached review. Since V2, Reel mode makes 9:16 (1080×1920) artwork, but the social draft check still allowed only feed shapes. Every automatic post in Reel mode was affected.

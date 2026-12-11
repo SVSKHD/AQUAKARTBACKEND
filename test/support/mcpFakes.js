@@ -338,6 +338,8 @@ export const createMemoryStore = (clock) => {
         socialPosts.some((p) => p !== doc && p.contentKey === next.contentKey)
       )
         throw duplicateKey();
+      // Replace, so $unset removes the field like MongoDB does.
+      for (const key of Object.keys(doc)) if (!(key in next)) delete doc[key];
       Object.assign(doc, next);
       doc.updatedAt = tickUpdatedAt();
       return clone(doc);

@@ -120,6 +120,11 @@ export const createSocialPostRouter = (
     ...requirePermission("social.manage"),
     reels.removeReel,
   );
+  router.post(
+    "/:id/picture",
+    ...requirePermission("social.manage"),
+    reels.usePicture,
+  );
 
   // Social SEO research (saved on the post; the caption is only changed
   // when staff save it) and a retry of a failed/uncertain Story.

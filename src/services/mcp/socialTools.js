@@ -35,7 +35,7 @@ const MAX_RATIO = 1.91;
 // Reel artwork (1080x1920) made by Blog Automation / Image Studio. Allowed
 // only when the automation says so (ctx.reelArtwork) or the post is a Reel.
 const REEL_RATIO = 9 / 16;
-const isReelArtwork = (media) =>
+export const isReelArtwork = (media) =>
   Boolean(media?.width && media?.height) &&
   Math.abs(media.width / media.height - REEL_RATIO) <= 0.01 &&
   media.width >= 540;
@@ -144,7 +144,7 @@ export const originView = (post) => {
   };
 };
 
-const contentKeyOf = (mediaSha, caption, platforms) =>
+export const contentKeyOf = (mediaSha, caption, platforms) =>
   sha256(`${mediaSha}\n${caption}\n${[...platforms].sort().join(",")}`);
 
 // Fields from tool arguments or a Drive metadata file, normalized.
@@ -272,7 +272,15 @@ export const createSocialTools = ({
     // post with Reel artwork still can't be published as a picture.
     const problems = posterProblems(post.media, post.platforms || [], {
       allowReelArtwork: post.format === "reel",
-    });
+    }).map((problem) =>
+      problem.check === "aspectRatio" && isReelArtwork(post.media)
+        ? {
+            ...problem,
+            message:
+              'This picture is 9:16 Reel artwork: make a Reel, or use "Post as a picture" (4:5 version, no video)',
+          }
+        : problem,
+    );
     try {
       checkCaption(post.caption, post.platforms || []);
     } catch (error) {
@@ -354,6 +362,17 @@ export const createSocialTools = ({
     story: storyView(post),
     storyOnPublish:
       typeof post.storyOnPublish === "boolean" ? post.storyOnPublish : null,
+    // Set while a picture post uses the 4:5 version of 9:16 Reel artwork.
+    reelArtwork: post.reelArtwork?.imageUrl
+      ? {
+          imageUrl: post.reelArtwork.imageUrl,
+          width: post.reelArtwork.width ?? null,
+          height: post.reelArtwork.height ?? null,
+        }
+      : null,
+    // A picture post whose poster is 9:16 Reel artwork: it needs a Reel or
+    // "Post as a picture" (4:5 version) before it can be approved.
+    needsFeedPicture: post.format !== "reel" && isReelArtwork(post.media),
     seo: seoView(post),
     cleanup: cleanupView(post),
     campaign: campaignView(post),
