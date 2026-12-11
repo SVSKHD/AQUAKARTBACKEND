@@ -35,7 +35,7 @@ const MAX_RATIO = 1.91;
 // Reel artwork (1080x1920) made by Blog Automation / Image Studio. Allowed
 // only when the automation says so (ctx.reelArtwork) or the post is a Reel.
 const REEL_RATIO = 9 / 16;
-const isReelArtwork = (media) =>
+export const isReelArtwork = (media) =>
   Boolean(media?.width && media?.height) &&
   Math.abs(media.width / media.height - REEL_RATIO) <= 0.01 &&
   media.width >= 540;
@@ -144,7 +144,7 @@ export const originView = (post) => {
   };
 };
 
-const contentKeyOf = (mediaSha, caption, platforms) =>
+export const contentKeyOf = (mediaSha, caption, platforms) =>
   sha256(`${mediaSha}\n${caption}\n${[...platforms].sort().join(",")}`);
 
 // Fields from tool arguments or a Drive metadata file, normalized.
@@ -272,7 +272,15 @@ export const createSocialTools = ({
     // post with Reel artwork still can't be published as a picture.
     const problems = posterProblems(post.media, post.platforms || [], {
       allowReelArtwork: post.format === "reel",
-    });
+    }).map((problem) =>
+      problem.check === "aspectRatio" && isReelArtwork(post.media)
+        ? {
+            ...problem,
+            message:
+              'This picture is 9:16 Reel artwork: make a Reel, or use "Post as a picture" (4:5 version, no video)',
+          }
+        : problem,
+    );
     try {
       checkCaption(post.caption, post.platforms || []);
     } catch (error) {
@@ -354,6 +362,17 @@ export const createSocialTools = ({
     story: storyView(post),
     storyOnPublish:
       typeof post.storyOnPublish === "boolean" ? post.storyOnPublish : null,
+    // Set while a picture post uses the 4:5 version of 9:16 Reel artwork.
+    reelArtwork: post.reelArtwork?.imageUrl
+      ? {
+          imageUrl: post.reelArtwork.imageUrl,
+          width: post.reelArtwork.width ?? null,
+          height: post.reelArtwork.height ?? null,
+        }
+      : null,
+    // A picture post whose poster is 9:16 Reel artwork: it needs a Reel or
+    // "Post as a picture" (4:5 version) before it can be approved.
+    needsFeedPicture: post.format !== "reel" && isReelArtwork(post.media),
     seo: seoView(post),
     cleanup: cleanupView(post),
     campaign: campaignView(post),
@@ -622,6 +641,13 @@ export const createSocialTools = ({
             assertPoster(media, fields.platforms, {
               allowReelArtwork: ctx.reelArtwork === true,
             });
+            // The automation's 9:16 artwork kept with a 4:5 feed poster
+            // (context only; MCP clients can't set it).
+            let reelArtwork = null;
+            if (ctx.reelArtworkMediaId) {
+              const art = await activeMedia(ctx.reelArtworkMediaId);
+              if (isReelArtwork(art)) reelArtwork = mediaSnapshot(art);
+            }
 
             const contentKey = contentKeyOf(
               media.sha256,
@@ -644,6 +670,7 @@ export const createSocialTools = ({
                 caption,
                 status: "draft",
                 media: mediaSnapshot(media),
+                ...(reelArtwork ? { reelArtwork } : {}),
                 source: drivePart
                   ? {
                       type: "google_drive",
@@ -860,6 +887,37 @@ export const createSocialTools = ({
         postId,
       );
       return { post: view(updated) };
+    },
+
+    // Deletes a REJECTED post (CRM only, after a reason was given). Published
+    // and other posts are never deleted. Its generated files are left to the
+    // weekly media cleanup, which treats files of a deleted post as orphans.
+    // Deleting again is not an error.
+    async deleteSocialPost({ postId, expectedRevision }, ctx) {
+      const post = await store.findSocialPost(postId);
+      if (!post) return { deleted: true, postId, alreadyDeleted: true };
+      checkRevision(post, expectedRevision);
+      if (post.status !== "rejected")
+        throw new BlogToolError(
+          "SOCIAL_POST_NOT_DELETABLE",
+          "Only rejected posts can be deleted; reject it with a reason first",
+          { status: post.status },
+        );
+      const removed = await store.deleteSocialPost(postId, {
+        status: "rejected",
+        updatedAt: post.updatedAt ?? null,
+      });
+      if (!removed)
+        throw new BlogToolError(
+          "REVISION_CONFLICT",
+          "The post changed; reload and retry",
+        );
+      await audited("crm.social.delete", ctx, postId, {
+        title: String(post.title || "").slice(0, 150),
+        reason: String(post.review?.note || "").slice(0, 300),
+        mediaId: post.media?.mediaId ? String(post.media.mediaId) : null,
+      });
+      return { deleted: true, postId, alreadyDeleted: false };
     },
 
     // Publishes an APPROVED post to Instagram (CRM button or the MCP tool).

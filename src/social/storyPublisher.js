@@ -117,10 +117,14 @@ export const createStoryPublisher = ({
       if (status === "ERROR" || status === "EXPIRED") containerId = null;
     }
 
-    // Reels: the rendered video. Picture posts: the post's picture.
+    // Reels: the rendered video. Picture posts: the post's picture, or the
+    // full 9:16 Reel artwork when the feed got its 4:5 version (Stories are
+    // 9:16).
     const isReel = post.format === "reel";
     const videoUrl = isReel ? post.reel?.render?.video?.url : null;
-    const imageUrl = isReel ? null : post.media?.imageUrl;
+    const imageUrl = isReel
+      ? null
+      : post.reelArtwork?.imageUrl || post.media?.imageUrl;
     if (!videoUrl && !imageUrl)
       throw new BlogToolError(
         isReel ? "STORY_VIDEO_MISSING" : "STORY_IMAGE_MISSING",

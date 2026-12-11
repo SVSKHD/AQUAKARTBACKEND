@@ -1007,3 +1007,138 @@ test("Publish blockers explain what's missing", () => {
     [],
   );
 });
+
+// --- picture instead of a Reel (no audio) ------------------------------------
+
+test("The 4:5 feed picture keeps the whole 9:16 artwork on a blurred background", async () => {
+  const { makeFeedPicture, isReelArtwork } =
+    await import("../src/social/feedPicture.js");
+  const art = await sharp({
+    create: { width: 1080, height: 1920, channels: 3, background: "#0EA5C6" },
+  })
+    .png()
+    .toBuffer();
+  const feed = await makeFeedPicture(art);
+  const meta = await sharp(feed.buffer).metadata();
+  assert.equal(meta.width, 1080);
+  assert.equal(meta.height, 1350);
+  assert.equal(meta.format, "jpeg");
+  assert.match(feed.sha256, /^[a-f0-9]{64}$/);
+  assert.equal(isReelArtwork({ width: 1080, height: 1920 }), true);
+  assert.equal(isReelArtwork({ width: 1080, height: 1350 }), false);
+});
+
+const reelArtPost = async (t) => {
+  const sha = createHash("sha256").update(randomBytes(16)).digest("hex");
+  const media = await t.store.createMedia({
+    sha256: sha,
+    publicId: `Blogs/mcp_${sha.slice(0, 32)}`,
+    secureUrl: `https://res.cloudinary.com/demo/image/upload/Blogs/mcp_${sha.slice(0, 32)}.jpg`,
+    format: "jpg",
+    bytes: 2000,
+    width: 1080,
+    height: 1920,
+    source: "upload-url",
+    status: "active",
+  });
+  const { post } = await t.social.createSocialDraft(
+    {
+      mediaId: String(media._id),
+      platforms: ["instagram"],
+      title: "Why a softener with a sand filter?",
+      caption: CAPTION,
+      altText: "Filter tanks on a terrace",
+    },
+    { ...SOCIAL, reelArtwork: true },
+  );
+  return post;
+};
+
+const pictureReels = (t, made) =>
+  createReelService({
+    store: t.store,
+    audioLibrary: {
+      load: async () => AUDIO,
+      recommend: async () =>
+        t.hasAudio ? [{ audio: AUDIO, reasons: [] }] : [],
+    },
+    renderer: t.renderer,
+    storage: t.storage,
+    fetchImage: async () => Buffer.from("img"),
+    fetchAudio: async () => Buffer.from("ID3audio"),
+    clock: t.clock.now,
+    log: { log: () => {}, error: () => {} },
+    makeFeedMedia: async (art) => {
+      made.push(art.sha256);
+      const sha = createHash("sha256")
+        .update(`feed:${art.sha256}`)
+        .digest("hex");
+      return {
+        mediaId: "64b0000000000000000000f1",
+        publicId: `Blogs/mcp_${sha.slice(0, 32)}`,
+        imageUrl: `https://res.cloudinary.com/demo/image/upload/Blogs/mcp_${sha.slice(0, 32)}.jpg`,
+        width: 1080,
+        height: 1350,
+        format: "jpg",
+        bytes: 1500,
+        sha256: sha,
+      };
+    },
+  });
+
+test("Post as a picture: 9:16 artwork gets a 4:5 version, can be approved, and a later Reel uses the original", async () => {
+  const t = setup();
+  const made = [];
+  const reels = pictureReels(t, made);
+  const post = await reelArtPost(t);
+  const stuck = t.social.view(await t.raw(post.postId));
+  assert.equal(stuck.needsFeedPicture, true);
+  assert.match(stuck.checks.problems[0].message, /Post as a picture/);
+  await rejects(t.approve(post.postId), "SOCIAL_POST_NOT_READY");
+
+  const { post: picture } = await reels.usePicture(
+    { postId: post.postId },
+    STAFF,
+  );
+  const view = t.social.view(picture);
+  assert.equal(view.format, "image");
+  assert.equal(view.image.height, 1350);
+  assert.equal(view.needsFeedPicture, false);
+  assert.equal(view.reelArtwork.height, 1920);
+  assert.equal(view.checks.readyForReview, true);
+  assert.equal(made.length, 1);
+  await t.approve(post.postId);
+  // Again: nothing to change.
+  const again = await reels.usePicture({ postId: post.postId }, STAFF);
+  assert.equal(again.unchanged, true);
+
+  // Making a Reel later goes back to the 9:16 original.
+  const { post: reel } = await reels.saveReel(
+    { postId: post.postId, config: reelConfig() },
+    STAFF,
+  );
+  assert.equal(reel.format, "reel");
+  assert.equal(reel.media.height, 1920);
+  assert.equal((await t.raw(post.postId)).reelArtwork, undefined);
+});
+
+test("A waiting-for-audio Reel can be posted as a picture instead", async () => {
+  const t = setup();
+  const reels = pictureReels(t, []);
+  const post = await reelArtPost(t);
+  const { post: waiting } = await reels.saveReel(
+    { postId: post.postId, config: { autoAudio: true } },
+    STAFF,
+  );
+  assert.equal(waiting.reel.render.status, "waiting_audio");
+  assert.equal(await reels.audioAvailable(post.postId), false);
+  t.hasAudio = true;
+  assert.equal(await reels.audioAvailable(post.postId), true);
+  const { post: picture } = await reels.usePicture(
+    { postId: post.postId },
+    STAFF,
+  );
+  assert.equal(picture.format, "image");
+  assert.equal(picture.reel, undefined);
+  assert.equal(picture.media.height, 1350);
+});

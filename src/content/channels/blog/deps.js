@@ -114,11 +114,13 @@ export const createSocialDraftFacade = (socialTools) => {
     // origin (image provider, models, slot job) travels in the context, so
     // MCP clients, which only send args, can never set it.
     // reelArtwork: the poster is 9:16 Reel artwork (made into a Reel next).
-    createDraft: ({ origin, reelArtwork, ...args }) =>
+    // reelArtworkMediaId: the 9:16 artwork kept with a 4:5 feed poster.
+    createDraft: ({ origin, reelArtwork, reelArtworkMediaId, ...args }) =>
       socialTools.createSocialDraft(args, {
         ...ctx(args.idempotencyKey),
         ...(origin ? { origin } : {}),
         ...(reelArtwork === true ? { reelArtwork: true } : {}),
+        ...(reelArtworkMediaId ? { reelArtworkMediaId } : {}),
       }),
     getDraft: (postId) => socialTools.getSocialDraft({ postId }),
   });

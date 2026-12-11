@@ -14353,6 +14353,15 @@
           }
         },
         "tags": ["CRM / Social Posts"]
+      },
+      "delete": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": ["CRM / Social Posts"]
       }
     },
     "/v1/crm/social-posts/{id}/approve": {
@@ -14409,6 +14418,17 @@
       }
     },
     "/v1/crm/social-posts/{id}/reel/render": {
+      "post": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": ["CRM / Social Posts"]
+      }
+    },
+    "/v1/crm/social-posts/{id}/picture": {
       "post": {
         "description": "",
         "responses": {

@@ -20,17 +20,19 @@ Builds on [SOCIAL_REELS.md](SOCIAL_REELS.md). Nothing in V2 publishes on its own
 
 ## CRM endpoints (`/v1/crm/social-posts`)
 
-| Endpoint                                                           | Permission                        |
-| ------------------------------------------------------------------ | --------------------------------- |
-| `POST /audio/import` `{url, title, category, licenceConfirmed, …}` | social.manage                     |
-| `GET /audio/recommendations?topic=`                                | social.read                       |
-| `GET /audio/health`                                                | social.read                       |
-| `POST /audio/migrate` `{dryRun=true}`                              | social.manage                     |
-| `POST /audio/release-cloudinary` `{dryRun=true}`                   | social.manage                     |
-| `PUT /:id/reel` with `config.autoAudio: true`                      | social.manage                     |
-| `POST /:id/seo`                                                    | social.manage                     |
-| `POST /:id/story/retry`                                            | social.review + instagram.publish |
-| `PUT /:id/story-option` `{enabled: true                            | false                             | null}` | social.review |
+| Endpoint                                                                          | Permission                        |
+| --------------------------------------------------------------------------------- | --------------------------------- |
+| `POST /audio/import` `{url, title, category, licenceConfirmed, …}`                | social.manage                     |
+| `GET /audio/recommendations?topic=`                                               | social.read                       |
+| `GET /audio/health`                                                               | social.read                       |
+| `POST /audio/migrate` `{dryRun=true}`                                             | social.manage                     |
+| `POST /audio/release-cloudinary` `{dryRun=true}`                                  | social.manage                     |
+| `PUT /:id/reel` with `config.autoAudio: true`                                     | social.manage                     |
+| `POST /:id/seo`                                                                   | social.manage                     |
+| `POST /:id/story/retry`                                                           | social.review + instagram.publish |
+| `DELETE /:id` `{expectedRevision}` (rejected posts only; audited with the reason) | social.review                     |
+| `POST /:id/picture` `{expectedRevision}` (post as a picture, no video)            | social.manage                     |
+| `PUT /:id/story-option` `{enabled: true                                           | false                             | null}` | social.review |
 
 Post views gain `story`, `seo`, `cleanup`, `campaign`, `reel.autoAudio`, `reel.audioPick` and `video.audioMaxDb`. Audio views gain `playbackUrl`, `provider`, `storage`, `tags`, `usageCount` and `lastUsedAt`.
 
@@ -44,6 +46,32 @@ picture (`aspectRatio` check) until it is made into a Reel. Caption edits keep
 the accepted poster; a replacement picture must be a feed shape. These drafts
 use the idempotency key `content:<job>:reel-social:<sha>`, so jobs that
 failed with `INVALID_ASPECT_RATIO` under the old key run again on Retry.
+
+### Artwork sizes (Reel mode)
+
+The brand step makes two images from the same photo (one paid picture): a
+4:5 feed picture (1080×1350, `PHOTO_FRAMES.feed`, stored under
+`aquakart/content/feed/`), which is the post's picture and always passes the
+feed check, and the 9:16 Reel artwork (1080×1920, `aquakart/content/reel-art/`),
+attached as `post.reelArtwork` (`ctx.reelArtworkMediaId` from the automation
+facade only). The Reel and picture Stories use the 9:16 artwork. Both have the
+logo in its own reserved zone; the validate step checks both sizes.
+
+### Picture instead of a Reel (no audio)
+
+When an automatic post is prepared and the Audio Library has no usable track
+(and silent Reels are off), it is not left "waiting for audio": it becomes a
+picture post ready for approval. `POST /:id/picture` does the same for any
+post (also a Reel waiting for audio). 9:16 Reel artwork can't be a feed
+picture, so the server makes a 4:5 (1080×1350) version
+(`src/social/feedPicture.js`: the whole artwork, logo included, scaled to fit
+on a blurred copy of itself; nothing cropped, logo not redrawn), stores it like
+any poster (SHA-256 de-duplicated) and keeps the original in
+`post.reelArtwork`. Making a Reel later switches back to the original. Picture
+Stories use the 9:16 original. Views add `needsFeedPicture` (picture post with
+9:16 artwork; approval is refused with a message pointing to "Post as a
+picture") and `reelArtwork`. Cleanup and "still in use" checks include
+`reelArtwork`.
 
 ### Story after publishing (all posts)
 

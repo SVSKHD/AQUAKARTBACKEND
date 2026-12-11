@@ -130,6 +130,14 @@ export const createSocialReelController = ({
       );
       return postResult(services, post);
     }),
+    // Post as a picture, no video (4:5 version of Reel artwork when needed).
+    usePicture: respond(async (req, services) => {
+      const { post } = await services.reels.usePicture(
+        { postId: idParam(req), expectedRevision: req.body?.expectedRevision },
+        ctxOf(req),
+      );
+      return postResult(services, post);
+    }),
     removeReel: respond(async (req, services) => {
       const { post } = await services.reels.removeReel(
         {

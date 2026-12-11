@@ -98,6 +98,12 @@ export const createSocialPostRouter = (
     ...requirePermission("social.review"),
     controller.reject,
   );
+  // Only rejected posts; published posts are never deleted.
+  router.delete(
+    "/:id",
+    ...requirePermission("social.review"),
+    controller.remove,
+  );
   router.post(
     "/:id/publish",
     ...requirePermission("social.review", "instagram.publish"),
@@ -119,6 +125,11 @@ export const createSocialPostRouter = (
     "/:id/reel",
     ...requirePermission("social.manage"),
     reels.removeReel,
+  );
+  router.post(
+    "/:id/picture",
+    ...requirePermission("social.manage"),
+    reels.usePicture,
   );
 
   // Social SEO research (saved on the post; the caption is only changed

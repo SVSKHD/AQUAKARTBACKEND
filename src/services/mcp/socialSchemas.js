@@ -147,6 +147,15 @@ export const socialPostShape = z.object({
     .nullable(),
   story: z.looseObject({ state: z.string() }).nullable().optional(),
   storyOnPublish: z.boolean().nullable().optional(),
+  reelArtwork: z
+    .object({
+      imageUrl: z.string(),
+      width: z.number().nullable(),
+      height: z.number().nullable(),
+    })
+    .nullable()
+    .optional(),
+  needsFeedPicture: z.boolean().optional(),
   seo: z.looseObject({ status: z.string() }).nullable().optional(),
   cleanup: z.looseObject({ state: z.string() }).nullable().optional(),
   campaign: z.looseObject({}).nullable().optional(),

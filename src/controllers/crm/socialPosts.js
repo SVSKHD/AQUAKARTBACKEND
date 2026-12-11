@@ -16,6 +16,7 @@ const STATUS_BY_CODE = {
   REVISION_CONFLICT: 409,
   INVALID_STATUS: 409,
   SOCIAL_POST_NOT_EDITABLE: 409,
+  SOCIAL_POST_NOT_DELETABLE: 409,
   SOCIAL_POST_NOT_APPROVED: 409,
   SOCIAL_POST_NOT_READY: 409,
   DUPLICATE_SOCIAL_POST: 409,
@@ -163,6 +164,17 @@ export const createSocialPostController = ({
           decision: "rejected",
           note: req.body?.note,
           expectedRevision: req.body?.expectedRevision,
+        },
+        ctxOf(req),
+      ),
+    ),
+
+    remove: handle((req) =>
+      socialTools.deleteSocialPost(
+        {
+          postId: idParam(req),
+          expectedRevision:
+            req.body?.expectedRevision || req.query.expectedRevision,
         },
         ctxOf(req),
       ),

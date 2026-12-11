@@ -1033,3 +1033,74 @@ test("9:16 Reel artwork is drafted only for the automation, and Reels don't need
   const { post: reel } = await social.getSocialDraft({ postId: post.postId });
   assert.ok(!reel.checks.problems.some((p) => p.check === "aspectRatio"));
 });
+
+test("a 4:5 feed poster can carry the automation's 9:16 Reel artwork; other shapes are ignored", async () => {
+  const { social, seedMedia } = setup();
+  const feed = await seedMedia({ width: 1080, height: 1350 });
+  const art = await seedMedia({ width: 1080, height: 1920 });
+  const { post } = await social.createSocialDraft(
+    draftArgs(String(feed._id), {
+      platforms: ["instagram"],
+      idempotencyKey: "feed-art-0001",
+    }),
+    { ...SOCIAL, reelArtworkMediaId: String(art._id) },
+  );
+  assert.equal(post.image.height, 1350);
+  assert.equal(post.reelArtwork.height, 1920);
+  assert.equal(post.needsFeedPicture, false);
+  assert.equal(post.checks.readyForReview, true);
+
+  const square = await seedMedia({ width: 1080, height: 1080 });
+  const other = await seedMedia({ width: 1080, height: 1350 });
+  const { post: plain } = await social.createSocialDraft(
+    draftArgs(String(other._id), {
+      platforms: ["instagram"],
+      idempotencyKey: "feed-art-0002",
+      caption: `${CAPTION} Two.`,
+    }),
+    { ...SOCIAL, reelArtworkMediaId: String(square._id) },
+  );
+  assert.equal(plain.reelArtwork, null);
+});
+
+test("only rejected posts can be deleted, with an audit; deleting again is fine", async () => {
+  const { social, seedMedia, store, audits } = setup();
+  const media = await seedMedia();
+  const { post } = await social.createSocialDraft(
+    draftArgs(String(media._id), { idempotencyKey: "delete-0001" }),
+    SOCIAL,
+  );
+  // A draft (or approved/published post) can't be deleted.
+  await rejects(
+    social.deleteSocialPost({ postId: post.postId }, REVIEWER),
+    "SOCIAL_POST_NOT_DELETABLE",
+  );
+  const { post: rejected } = await social.reviewSocialPost(
+    { postId: post.postId, decision: "rejected", note: "Picture is off-brand" },
+    REVIEWER,
+  );
+  await rejects(
+    social.deleteSocialPost(
+      { postId: post.postId, expectedRevision: "2020-01-01T00:00:00.000Z" },
+      REVIEWER,
+    ),
+    "REVISION_CONFLICT",
+  );
+  const done = await social.deleteSocialPost(
+    { postId: post.postId, expectedRevision: rejected.revision },
+    REVIEWER,
+  );
+  assert.deepEqual(done, {
+    deleted: true,
+    postId: post.postId,
+    alreadyDeleted: false,
+  });
+  assert.equal(store.socialPosts.length, 0);
+  const audit = audits.find((a) => a.action === "crm.social.delete");
+  assert.equal(audit.metadata.reason, "Picture is off-brand");
+  const again = await social.deleteSocialPost(
+    { postId: post.postId },
+    REVIEWER,
+  );
+  assert.equal(again.alreadyDeleted, true);
+});

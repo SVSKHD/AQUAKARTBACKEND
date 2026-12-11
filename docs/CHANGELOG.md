@@ -20,6 +20,30 @@ tests, or docs:
 
 ## 2026-12-11
 
+### Delete rejected social posts
+
+- Request/problem: the user wants rejecting to ask for a reason and rejected posts to be deletable.
+- Changes/result: rejecting already required a reason (`VALIDATION_FAILED` without one). New `socialTools.deleteSocialPost` and `DELETE /v1/crm/social-posts/:id` (`social.review`): only `rejected` posts, revision-checked, conditional delete (`store.deleteSocialPost`), audit `crm.social.delete` with the title and rejection reason; an already deleted post returns `alreadyDeleted: true`. Other statuses get `SOCIAL_POST_NOT_DELETABLE` (409). Not an MCP tool. Generated files are left to the weekly media cleanup (files of a deleted post are orphans).
+- Files: `src/services/mcp/{socialTools,store}.js`, `src/controllers/crm/socialPosts.js`, `src/routes/crm/socialPosts.js`, `swagger-output.json`, `test/mcpSocialDrafts.test.js` (+1), `test/support/mcpFakes.js`, `docs/SOCIAL_V2.md`.
+- Validation: `npm test` 764 tests, 763 pass; the one failure is the existing `test/invoiceViews.test.js` case, untouched. `npm run swagger` regenerated. No production writes.
+- Limitations/follow-up: Cloudinary files are removed only by the weekly cleanup, and only when its dry run is switched off. An Image Studio card whose post was deleted shows that the post is gone.
+
+### Instagram artwork made in feed size (4:5) plus Reel size (9:16)
+
+- Request/problem: approval failed with "aspect ratio between 4:5 and 1.91:1"; the user asked why image generation isn't aligned to Instagram. In Reel mode the brand step produced only 9:16 artwork, which Instagram (and our check) refuse as a feed picture.
+- Changes/result: `brandOutput` renders portrait photos twice from the same photo: a 4:5 feed picture (new `PHOTO_FRAMES.feed`, 1080×1350) as the post's picture and 9:16 Reel artwork as `brand.reel`. The validate step checks both. The draft step stores both and passes `reelArtworkMediaId` (context only) so the post keeps `reelArtwork` for the Reel and Story. Cleanup includes `aquakart/content/feed/`. No extra paid image.
+- Files: `src/content/lib/banner.js`, `src/content/channels/instagram/stages.js`, `src/content/channels/blog/deps.js`, `src/services/mcp/socialTools.js`, `src/social/cleanup.js`, `test/contentInstagramPhotos.test.js` (+1), `test/mcpSocialDrafts.test.js` (+1), `test/socialV2.test.js`, `docs/SOCIAL_V2.md`.
+- Validation: `npm test` 763 tests, 762 pass; the one failure is the existing `test/invoiceViews.test.js` case, untouched. No production writes.
+- Limitations/follow-up: applies to pictures branded after deploy. Jobs already branded at 9:16 keep the earlier path (draft accepted as Reel artwork, then a Reel or the 4:5 "Post as a picture" version).
+
+### Post as a picture when there is no audio (no video needed)
+
+- Request/problem: the user wants posts that are ready but have no audio to be publishable without generating a video. Automatic posts waited as "waiting for audio" Reels, and their 9:16 artwork can't be an Instagram feed picture.
+- Changes/result: `prepareAutomatedReel` posts a picture when no audio is available (silent Reels off); new `reels.usePicture` / `POST /v1/crm/social-posts/:id/picture` drops Reel settings and video and, for 9:16 Reel artwork, swaps in a 4:5 feed version (`feedPicture.js`, sharp, stored via `blogTools.storeImage`) while keeping `reelArtwork`; `saveReel` restores the original; picture Stories use the original; views add `needsFeedPicture`/`reelArtwork` and a clearer approval message; cleanup and `socialPostsUsingMedia` include `reelArtwork`. Test fake store now removes `$unset` fields like MongoDB.
+- Files: `src/social/feedPicture.js` (new), `src/social/{index,cleanup,storyPublisher}.js`, `src/social/reels/reels.js`, `src/models/socialPost.js`, `src/services/mcp/{socialTools,socialSchemas,store}.js`, `src/controllers/crm/socialReels.js`, `src/routes/crm/socialPosts.js`, `swagger-output.json`, `test/socialReels.test.js` (+3), `test/support/mcpFakes.js`, `docs/SOCIAL_V2.md`.
+- Validation: `npm test` 761 tests, 760 pass; the one failure is the existing `test/invoiceViews.test.js` case, untouched. `npm run swagger` regenerated. No production writes, nothing published.
+- Limitations/follow-up: posts already stuck (waiting for audio, or picture posts with 9:16 artwork) need "Post as a picture" in the CRM once. `prepareAutomatedReel` itself has no unit test (it uses the live store); its parts do.
+
 ### Image Studio / automatic Instagram drafts failed with "aspect ratio between 4:5 and 1.91:1"
 
 - Request/problem: Image Studio jobs failed at the draft step ("Instagram posters must be at least 320px wide with an aspect ratio between 4:5 and 1.91:1"), so they never reached review. Since V2, Reel mode makes 9:16 (1080×1920) artwork, but the social draft check still allowed only feed shapes. Every automatic post in Reel mode was affected.

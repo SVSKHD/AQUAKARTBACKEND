@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { BlogToolError } from "../../services/mcp/errors.js";
-import { revisionOf } from "../../services/mcp/socialTools.js";
+import {
+  contentKeyOf,
+  isReelArtwork,
+  revisionOf,
+} from "../../services/mcp/socialTools.js";
 import { normalizeReelConfig, reelConfigHash } from "./settings.js";
 import { defaultSegment } from "../audio/recommend.js";
 import { REEL_FOLDER } from "./storage.js";
@@ -13,6 +17,9 @@ export { reelView, reelVideoReady };
 // and invalidates the previous video, approval and any schedule), render
 // queued Reels one at a time (the "social-reel-render" scheduled job), and
 // turn a Reel back into a picture post. Rendering never publishes.
+// "Post as a picture" (usePicture) also works for 9:16 Reel artwork: the
+// post gets a 4:5 feed version (makeFeedMedia) and keeps the original in
+// post.reelArtwork, which a later Reel uses again.
 
 const MAX_RENDER_ATTEMPTS = 3;
 const RENDER_LEASE_MS = 15 * 60 * 1000;
@@ -40,6 +47,8 @@ export const createReelService = ({
   clock = () => new Date(),
   audit = async () => {},
   log = console,
+  // (art media snapshot) → stored 4:5 media snapshot; see feedPicture.js.
+  makeFeedMedia = null,
 }) => {
   const event = (status, by, note) => ({
     status,
@@ -156,9 +165,12 @@ export const createReelService = ({
     // Save Reel settings for a post and queue its video. Same settings as
     // the current ready/queued video → nothing changes (no new render).
     async saveReel({ postId, expectedRevision, config }, ctx) {
-      const post = await loadPost(postId);
-      checkRevision(post, expectedRevision);
-      assertEditable(post);
+      const loaded = await loadPost(postId);
+      checkRevision(loaded, expectedRevision);
+      assertEditable(loaded);
+      // A picture made from Reel artwork goes back to the 9:16 original.
+      const art = loaded.reelArtwork?.sha256 ? loaded.reelArtwork : null;
+      const post = art ? { ...loaded, media: art } : loaded;
       const autoAudio = config?.autoAudio === true;
       let input = config || {};
       let pick = null;
@@ -200,6 +212,16 @@ export const createReelService = ({
           $set: {
             ...invalidate(post),
             format: "reel",
+            ...(art
+              ? {
+                  media: art,
+                  contentKey: contentKeyOf(
+                    art.sha256,
+                    post.caption || "",
+                    post.platforms || [],
+                  ),
+                }
+              : {}),
             "reel.config": normalized,
             "reel.configHash": hash,
             "reel.autoAudio": autoAudio,
@@ -230,6 +252,12 @@ export const createReelService = ({
         throw new BlogToolError(
           "REVISION_CONFLICT",
           "The post changed while saving; reload and retry",
+        );
+      if (art)
+        await store.updateSocialPost(
+          postId,
+          {},
+          { $unset: { reelArtwork: "" } },
         );
       await dropVideo(post);
       if (
@@ -354,6 +382,80 @@ export const createReelService = ({
     },
 
     // Back to a picture post: the video is deleted, approval drops.
+    // Whether the server could pick audio for this post right now.
+    async audioAvailable(postId) {
+      const post = await loadPost(postId);
+      const settings = await getSettings().catch(() => ({}));
+      return Boolean(
+        await pickAudio(post, settings?.social?.reels?.durationSec || 10),
+      );
+    },
+
+    // Post as a picture, no video: Reel settings and video are dropped. 9:16
+    // Reel artwork is replaced by a 4:5 feed version (Instagram feed pictures
+    // must be 4:5 to 1.91:1); the original is kept for a later Reel. Needs
+    // approval again, like any change.
+    async usePicture({ postId, expectedRevision, note }, ctx) {
+      const post = await loadPost(postId);
+      checkRevision(post, expectedRevision);
+      assertEditable(post);
+      const needsFeed = isReelArtwork(post.media);
+      if (!needsFeed && post.format !== "reel")
+        return { post, unchanged: true };
+      if (needsFeed && !makeFeedMedia)
+        throw new BlogToolError(
+          "NOT_CONFIGURED",
+          "Making the 4:5 picture isn't available on this server",
+        );
+      const feed = needsFeed ? await makeFeedMedia(post.media) : null;
+      const updated = await store.updateSocialPost(
+        postId,
+        { status: post.status, updatedAt: post.updatedAt ?? null },
+        {
+          $set: {
+            ...invalidate(post),
+            format: "image",
+            ...(feed
+              ? {
+                  media: feed,
+                  reelArtwork: post.media,
+                  contentKey: contentKeyOf(
+                    feed.sha256,
+                    post.caption || "",
+                    post.platforms || [],
+                  ),
+                }
+              : {}),
+          },
+          $unset: { reel: "" },
+          $push: pushHistory(
+            event(
+              "draft",
+              ctx.auth.adminUserId,
+              note ||
+                (feed
+                  ? "posting as a picture (4:5 version of the Reel artwork), no video"
+                  : "changed back to a picture post"),
+            ),
+          ),
+        },
+      );
+      if (!updated)
+        throw new BlogToolError(
+          "REVISION_CONFLICT",
+          "The post changed; reload and retry",
+        );
+      await dropVideo(post);
+      await audit({
+        action: "crm.social.picture",
+        adminUserId: ctx.auth.adminUserId,
+        resourceType: "social_post",
+        resourceId: postId,
+        metadata: { feedMediaId: feed ? String(feed.mediaId) : null },
+      });
+      return { post: updated, unchanged: false };
+    },
+
     async removeReel({ postId, expectedRevision }, ctx) {
       const post = await loadPost(postId);
       checkRevision(post, expectedRevision);
