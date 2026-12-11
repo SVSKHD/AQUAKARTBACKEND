@@ -20,6 +20,14 @@ tests, or docs:
 
 ## 2026-12-11
 
+### Instagram artwork made in feed size (4:5) plus Reel size (9:16)
+
+- Request/problem: approval failed with "aspect ratio between 4:5 and 1.91:1"; the user asked why image generation isn't aligned to Instagram. In Reel mode the brand step produced only 9:16 artwork, which Instagram (and our check) refuse as a feed picture.
+- Changes/result: `brandOutput` renders portrait photos twice from the same photo: a 4:5 feed picture (new `PHOTO_FRAMES.feed`, 1080×1350) as the post's picture and 9:16 Reel artwork as `brand.reel`. The validate step checks both. The draft step stores both and passes `reelArtworkMediaId` (context only) so the post keeps `reelArtwork` for the Reel and Story. Cleanup includes `aquakart/content/feed/`. No extra paid image.
+- Files: `src/content/lib/banner.js`, `src/content/channels/instagram/stages.js`, `src/content/channels/blog/deps.js`, `src/services/mcp/socialTools.js`, `src/social/cleanup.js`, `test/contentInstagramPhotos.test.js` (+1), `test/mcpSocialDrafts.test.js` (+1), `test/socialV2.test.js`, `docs/SOCIAL_V2.md`.
+- Validation: `npm test` 763 tests, 762 pass; the one failure is the existing `test/invoiceViews.test.js` case, untouched. No production writes.
+- Limitations/follow-up: applies to pictures branded after deploy. Jobs already branded at 9:16 keep the earlier path (draft accepted as Reel artwork, then a Reel or the 4:5 "Post as a picture" version).
+
 ### Post as a picture when there is no audio (no video needed)
 
 - Request/problem: the user wants posts that are ready but have no audio to be publishable without generating a video. Automatic posts waited as "waiting for audio" Reels, and their 9:16 artwork can't be an Instagram feed picture.

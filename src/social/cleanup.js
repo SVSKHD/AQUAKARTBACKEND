@@ -25,6 +25,7 @@ export const SOCIAL_FOLDERS = Object.freeze([
   { prefix: "aquakart/social-reels/", resourceType: "video" },
   { prefix: "aquakart/content/square/", resourceType: "image" },
   { prefix: "aquakart/content/reel-art/", resourceType: "image" },
+  { prefix: "aquakart/content/feed/", resourceType: "image" },
 ]);
 const PROTECTED_PREFIXES = ["aquakart/social-audio/"];
 const MAX_CLEANUP_ATTEMPTS = 5;
@@ -120,6 +121,7 @@ export const createSocialCleanup = ({
           for (const folder of [
             "aquakart/content/square/",
             "aquakart/content/reel-art/",
+            "aquakart/content/feed/",
           ])
             assets.push({
               publicId: `${folder}${sha.slice(0, 32)}`,

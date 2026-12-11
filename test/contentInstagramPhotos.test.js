@@ -545,3 +545,89 @@ test("festival stages: greeting by Claude, photo by Gemini, draft with the festi
     festival: "Makar Sankranti",
   });
 });
+
+test("Reel mode: one photo is branded as a 4:5 feed picture (the post) and 9:16 Reel artwork, both stored with the draft", async () => {
+  const { studioDraftStage } =
+    await import("../src/content/channels/instagram/stages.js");
+  const uploader = fakeUploader();
+  const settings = photoSettings();
+  const image = {
+    kind: "photo",
+    portrait: true,
+    provider: "openai",
+    model: "gpt-image-2.6-flare",
+    url: "https://res.cloudinary.com/demo/photo.png",
+  };
+  const write = {
+    banner: BANNER,
+    caption: CAPTION,
+    altText: "Filter tanks on a terrace",
+    model: "claude-haiku-5-5",
+  };
+  const brand = (
+    await squareBrandStage({
+      outputs: { write, image },
+      settings,
+      deps: {
+        checkFonts: async () => ({ ok: true, missing: [] }),
+        download: async () => patternPng(5),
+        loadLogo: async () => logoPng(),
+        uploader,
+      },
+    })
+  ).output;
+  // The post's picture fits Instagram's feed (4:5).
+  assert.equal(brand.width, 1080);
+  assert.equal(brand.height, 1350);
+  assert.equal(brand.layout.frame, "feed");
+  for (const box of brand.layout.text)
+    assert.ok(!intersects(box, brand.layout.logoZone));
+  // The Reel/Story artwork from the same photo (no second paid picture).
+  assert.equal(brand.reel.width, 1080);
+  assert.equal(brand.reel.height, 1920);
+  assert.equal(brand.reel.layout.frame, "reel");
+  assert.deepEqual(
+    uploader.uploads.map((u) => u.publicId.split("/").slice(0, 3).join("/")),
+    ["aquakart/content/feed", "aquakart/content/reel-art"],
+  );
+  const check = await squareCheckStage({ outputs: { brand, write, image } });
+  assert.ok(check.output.checks.some((c) => c.id === "feed_size" && c.ok));
+  assert.ok(check.output.checks.some((c) => c.id === "reel_art" && c.ok));
+
+  const banners = [];
+  const drafts = [];
+  await studioDraftStage({
+    job: { key: "2026-12-11:studio-x" },
+    outputs: {
+      plan: { title: "Why a softener", topic: "softener and sand filter" },
+      write,
+      image,
+      brand,
+    },
+    settings,
+    deps: {
+      download: async (url) => Buffer.from(url),
+      drafts: {
+        uploadBanner: async ({ idempotencyKey }) => {
+          banners.push(idempotencyKey);
+          return { media: { mediaId: `m${banners.length}` } };
+        },
+      },
+      social: {
+        createDraft: async (args) => {
+          drafts.push(args);
+          return { post: { postId: "p1", status: "draft" } };
+        },
+      },
+    },
+  });
+  assert.match(banners[0], /:square:/);
+  assert.match(banners[1], /:reel-art:/);
+  assert.equal(drafts[0].mediaId, "m1");
+  assert.equal(drafts[0].reelArtworkMediaId, "m2");
+  assert.equal(
+    drafts[0].reelArtwork,
+    false,
+    "the poster itself is a feed shape",
+  );
+});

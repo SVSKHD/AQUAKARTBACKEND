@@ -46,6 +46,16 @@ the accepted poster; a replacement picture must be a feed shape. These drafts
 use the idempotency key `content:<job>:reel-social:<sha>`, so jobs that
 failed with `INVALID_ASPECT_RATIO` under the old key run again on Retry.
 
+### Artwork sizes (Reel mode)
+
+The brand step makes two images from the same photo (one paid picture): a
+4:5 feed picture (1080×1350, `PHOTO_FRAMES.feed`, stored under
+`aquakart/content/feed/`), which is the post's picture and always passes the
+feed check, and the 9:16 Reel artwork (1080×1920, `aquakart/content/reel-art/`),
+attached as `post.reelArtwork` (`ctx.reelArtworkMediaId` from the automation
+facade only). The Reel and picture Stories use the 9:16 artwork. Both have the
+logo in its own reserved zone; the validate step checks both sizes.
+
 ### Picture instead of a Reel (no audio)
 
 When an automatic post is prepared and the Audio Library has no usable track

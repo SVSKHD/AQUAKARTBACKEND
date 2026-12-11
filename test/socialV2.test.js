@@ -926,6 +926,7 @@ test("Cleanup: only after every destination is verified; only this post's own te
     `aquakart/social-reels/reel_${postId}_${"f".repeat(16)}`,
     `aquakart/content/square/${mediaSha.slice(0, 32)}`,
     `aquakart/content/reel-art/${mediaSha.slice(0, 32)}`,
+    `aquakart/content/feed/${mediaSha.slice(0, 32)}`,
     `Blogs/mcp_${mediaSha.slice(0, 32)}`,
   ]);
   // The picture is also a blog's banner: only the social copies go.

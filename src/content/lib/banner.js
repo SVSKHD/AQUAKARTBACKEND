@@ -555,6 +555,18 @@ export const PHOTO_FRAMES = Object.freeze({
     headline: { start: 84, min: 48 },
     maxBytes: 1200 * 1024,
   }),
+  // Instagram feed portrait (4:5), the post's picture in Reel mode, so every
+  // post can be approved and published as a picture. No app overlays in the
+  // feed, so no extra safe zones.
+  feed: Object.freeze({
+    width: 1080,
+    height: 1350,
+    margin: 64,
+    safe: { top: 0, bottom: 0, left: 0, right: 0 },
+    textHeight: 440,
+    headline: { start: 78, min: 44 },
+    maxBytes: 1000 * 1024,
+  }),
 });
 
 export const computePhotoSquareLayout = ({
@@ -763,7 +775,12 @@ export const renderPhotoSquare = async ({
     format: "jpeg",
     layout: {
       kind: "photo",
-      frame: frame === PHOTO_FRAMES.reel ? "reel" : "square",
+      frame:
+        frame === PHOTO_FRAMES.reel
+          ? "reel"
+          : frame === PHOTO_FRAMES.feed
+            ? "feed"
+            : "square",
       logo: layout.logo,
       logoZone: layout.logoZone,
       text: placed,

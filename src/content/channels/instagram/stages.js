@@ -247,20 +247,44 @@ const brandOutput = async ({ outputs, settings, deps, text }) => {
     widthPercent: logoSettings.widthPercent,
     clearSpaceRatio: logoSettings.clearSpaceRatio,
   };
-  // Reel artwork (9:16) for portrait photos; illustrations keep the square
-  // layout (the Reel renderer fits it whole on a blurred background).
+  // Portrait photos (Reel mode) are branded twice from the same photo, no
+  // extra paid picture: a 4:5 feed picture (1080x1350, the post's picture, so
+  // it can always be approved and published as a picture) and the 9:16 Reel
+  // artwork (1080x1920) for the Reel and the Story. Illustrations keep the
+  // square layout (the Reel renderer fits it whole on a blurred background).
   const vertical = photo && outputs.image.portrait === true;
   const square = photo
     ? await renderPhotoSquare({
         photo: picture,
         ...common,
-        frame: vertical ? PHOTO_FRAMES.reel : PHOTO_FRAMES.square,
+        frame: vertical ? PHOTO_FRAMES.feed : PHOTO_FRAMES.square,
       })
     : await renderSquareBanner({ illustration: picture, ...common });
   const hash = sha256(square.buffer);
   const uploaded = await deps.uploader.uploadImage(square.buffer, {
-    publicId: `aquakart/content/${vertical ? "reel-art" : "square"}/${hash.slice(0, 32)}`,
+    publicId: `aquakart/content/${vertical ? "feed" : "square"}/${hash.slice(0, 32)}`,
   });
+  let reel = null;
+  if (vertical) {
+    const art = await renderPhotoSquare({
+      photo: picture,
+      ...common,
+      frame: PHOTO_FRAMES.reel,
+    });
+    const artHash = sha256(art.buffer);
+    const stored = await deps.uploader.uploadImage(art.buffer, {
+      publicId: `aquakart/content/reel-art/${artHash.slice(0, 32)}`,
+    });
+    reel = {
+      url: stored.secure_url,
+      publicId: stored.public_id,
+      sha256: artHash,
+      width: art.width,
+      height: art.height,
+      bytes: art.bytes,
+      layout: art.layout,
+    };
+  }
   return {
     output: {
       url: uploaded.secure_url,
@@ -271,6 +295,7 @@ const brandOutput = async ({ outputs, settings, deps, text }) => {
       bytes: square.bytes,
       quality: square.quality,
       layout: square.layout,
+      reel,
     },
     asset: {
       kind: "branded",
@@ -299,16 +324,36 @@ export const squareCheckStage = async ({ outputs }) => {
             brand.height === PHOTO_FRAMES.reel.height,
           detail: `Image is ${PHOTO_FRAMES.reel.width}×${PHOTO_FRAMES.reel.height} (9:16)`,
         }
-      : {
-          id: "square_size",
-          ok: brand.width === SQUARE.width && brand.height === SQUARE.height,
-          detail: `Image is ${SQUARE.width}×${SQUARE.height}`,
-        },
+      : brand.layout?.frame === "feed"
+        ? {
+            id: "feed_size",
+            ok:
+              brand.width === PHOTO_FRAMES.feed.width &&
+              brand.height === PHOTO_FRAMES.feed.height,
+            detail: `Image is ${PHOTO_FRAMES.feed.width}×${PHOTO_FRAMES.feed.height} (4:5, Instagram feed)`,
+          }
+        : {
+            id: "square_size",
+            ok: brand.width === SQUARE.width && brand.height === SQUARE.height,
+            detail: `Image is ${SQUARE.width}×${SQUARE.height}`,
+          },
     {
       id: "square_logo_zone",
       ok: Boolean(brand.layout?.logoZone),
       detail: "Logo placed in its reserved zone",
     },
+    ...(brand.reel
+      ? [
+          {
+            id: "reel_art",
+            ok:
+              brand.reel.width === PHOTO_FRAMES.reel.width &&
+              brand.reel.height === PHOTO_FRAMES.reel.height &&
+              Boolean(brand.reel.layout?.logoZone),
+            detail: `Reel artwork is ${PHOTO_FRAMES.reel.width}×${PHOTO_FRAMES.reel.height} (9:16) with the logo in its zone`,
+          },
+        ]
+      : []),
     {
       id: "caption",
       ok: !problem,
@@ -350,6 +395,20 @@ const createDraft = async ({
   } catch (error) {
     throw toStageError(error, "Storing the Instagram image failed");
   }
+  // The 9:16 Reel artwork made alongside the 4:5 feed picture: stored the
+  // same way and attached to the post for the Reel and the Story.
+  let reelMedia = null;
+  if (brand.reel?.url) {
+    try {
+      const buffer = await deps.download(brand.reel.url);
+      ({ media: reelMedia } = await deps.drafts.uploadBanner({
+        buffer,
+        idempotencyKey: `content:${job.key}:reel-art:${brand.reel.sha256.slice(0, 24)}`,
+      }));
+    } catch (error) {
+      throw toStageError(error, "Storing the Reel artwork failed");
+    }
+  }
 
   // Reel artwork gets its own idempotency key: drafts tried before Reel
   // artwork was accepted stored a non-retryable INVALID_ASPECT_RATIO under
@@ -373,6 +432,7 @@ const createDraft = async ({
       },
       idempotencyKey: `content:${job.key}:${reelArtwork ? "reel-social" : "social"}:${brand.sha256.slice(0, 24)}`,
       reelArtwork,
+      reelArtworkMediaId: reelMedia?.mediaId || undefined,
     }));
   } catch (error) {
     throw toStageError(error, "Creating the Instagram draft failed");

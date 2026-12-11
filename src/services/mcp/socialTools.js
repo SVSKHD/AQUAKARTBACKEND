@@ -641,6 +641,13 @@ export const createSocialTools = ({
             assertPoster(media, fields.platforms, {
               allowReelArtwork: ctx.reelArtwork === true,
             });
+            // The automation's 9:16 artwork kept with a 4:5 feed poster
+            // (context only; MCP clients can't set it).
+            let reelArtwork = null;
+            if (ctx.reelArtworkMediaId) {
+              const art = await activeMedia(ctx.reelArtworkMediaId);
+              if (isReelArtwork(art)) reelArtwork = mediaSnapshot(art);
+            }
 
             const contentKey = contentKeyOf(
               media.sha256,
@@ -663,6 +670,7 @@ export const createSocialTools = ({
                 caption,
                 status: "draft",
                 media: mediaSnapshot(media),
+                ...(reelArtwork ? { reelArtwork } : {}),
                 source: drivePart
                   ? {
                       type: "google_drive",

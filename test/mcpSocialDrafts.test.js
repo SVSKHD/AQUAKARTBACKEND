@@ -1033,3 +1033,32 @@ test("9:16 Reel artwork is drafted only for the automation, and Reels don't need
   const { post: reel } = await social.getSocialDraft({ postId: post.postId });
   assert.ok(!reel.checks.problems.some((p) => p.check === "aspectRatio"));
 });
+
+test("a 4:5 feed poster can carry the automation's 9:16 Reel artwork; other shapes are ignored", async () => {
+  const { social, seedMedia } = setup();
+  const feed = await seedMedia({ width: 1080, height: 1350 });
+  const art = await seedMedia({ width: 1080, height: 1920 });
+  const { post } = await social.createSocialDraft(
+    draftArgs(String(feed._id), {
+      platforms: ["instagram"],
+      idempotencyKey: "feed-art-0001",
+    }),
+    { ...SOCIAL, reelArtworkMediaId: String(art._id) },
+  );
+  assert.equal(post.image.height, 1350);
+  assert.equal(post.reelArtwork.height, 1920);
+  assert.equal(post.needsFeedPicture, false);
+  assert.equal(post.checks.readyForReview, true);
+
+  const square = await seedMedia({ width: 1080, height: 1080 });
+  const other = await seedMedia({ width: 1080, height: 1350 });
+  const { post: plain } = await social.createSocialDraft(
+    draftArgs(String(other._id), {
+      platforms: ["instagram"],
+      idempotencyKey: "feed-art-0002",
+      caption: `${CAPTION} Two.`,
+    }),
+    { ...SOCIAL, reelArtworkMediaId: String(square._id) },
+  );
+  assert.equal(plain.reelArtwork, null);
+});
