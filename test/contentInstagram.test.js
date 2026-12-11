@@ -326,4 +326,10 @@ test("the social client can only create and read drafts", async () => {
   });
   assert.deepEqual(calls[1].ctx.origin, { imageProvider: "gemini" });
   assert.equal(calls[1].args.origin, undefined);
+  assert.equal(calls[1].ctx.reelArtwork, undefined);
+
+  // Reel artwork is allowed only through the context, never as an argument.
+  await facade.createDraft({ idempotencyKey: "k3", reelArtwork: true });
+  assert.equal(calls[2].ctx.reelArtwork, true);
+  assert.equal(calls[2].args.reelArtwork, undefined);
 });

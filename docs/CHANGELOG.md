@@ -18,6 +18,16 @@ tests, or docs:
 - Limitations/follow-up: ... (or None).
 ```
 
+## 2026-12-11
+
+### Image Studio / automatic Instagram drafts failed with "aspect ratio between 4:5 and 1.91:1"
+
+- Request/problem: Image Studio jobs failed at the draft step ("Instagram posters must be at least 320px wide with an aspect ratio between 4:5 and 1.91:1"), so they never reached review. Since V2, Reel mode makes 9:16 (1080×1920) artwork, but the social draft check still allowed only feed shapes. Every automatic post in Reel mode was affected.
+- Changes/result: `posterProblems` accepts 9:16 Reel artwork (width ≥ 540) when the automation facade passes `reelArtwork` in the context (never from MCP arguments) or when the post is a Reel; picture posts with Reel artwork stay blocked from publishing as pictures; caption edits keep the accepted poster. Reel-artwork drafts use a new idempotency key (`…:reel-social:…`) because the earlier non-retryable failure would otherwise replay on Retry.
+- Files: `src/services/mcp/socialTools.js`, `src/content/channels/blog/deps.js`, `src/content/channels/instagram/stages.js`, `test/mcpSocialDrafts.test.js` (+1), `test/contentInstagram.test.js`, `test/contentImageStudio.test.js`, `docs/SOCIAL_V2.md`.
+- Validation: `npm test` 758 tests, 757 pass; the one failure is the existing `test/invoiceViews.test.js` case, untouched. No production writes, nothing published.
+- Limitations/follow-up: failed jobs need Retry in the CRM after deploy (the paid picture is reused). The draft is then turned into a Reel by `prepareReel`; if that step fails, staff make the Reel in the review drawer.
+
 ## 2026-12-10
 
 ### Blog write step no longer fails on a slightly long banner subline

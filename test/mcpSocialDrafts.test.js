@@ -991,3 +991,45 @@ test("Picture post Publish to Instagram runs the after-publish steps once publis
   );
   assert.equal(ok.success, true);
 });
+
+test("9:16 Reel artwork is drafted only for the automation, and Reels don't need a feed shape", async () => {
+  const { social, seedMedia, store } = setup();
+  const reelArt = await seedMedia({ width: 1080, height: 1920 });
+  const args = draftArgs(String(reelArt._id), { platforms: ["instagram"] });
+  // MCP clients (no ctx.reelArtwork) still get the feed-shape rule.
+  await rejects(
+    social.createSocialDraft(
+      { ...args, idempotencyKey: "reel-art-mcp-0001" },
+      SOCIAL,
+    ),
+    "INVALID_ASPECT_RATIO",
+  );
+  const { post } = await social.createSocialDraft(
+    { ...args, idempotencyKey: "reel-art-auto-0001" },
+    {
+      ...SOCIAL,
+      reelArtwork: true,
+    },
+  );
+  assert.equal(post.status, "draft");
+  // Still a picture post: it can't be published as a picture yet.
+  assert.ok(
+    post.checks.problems.some((p) => p.check === "aspectRatio"),
+    "picture post with Reel artwork is flagged",
+  );
+  // Caption edits keep the accepted poster.
+  const edited = await social.updateSocialDraft(
+    {
+      idempotencyKey: "social-edit-reel-01",
+      postId: post.postId,
+      expectedRevision: post.revision,
+      caption: `${CAPTION} Free water test.`,
+    },
+    SOCIAL,
+  );
+  assert.match(edited.post.caption, /Free water test/);
+  // Once it is a Reel, the artwork shape is no longer a problem.
+  store.socialPosts[0].format = "reel";
+  const { post: reel } = await social.getSocialDraft({ postId: post.postId });
+  assert.ok(!reel.checks.problems.some((p) => p.check === "aspectRatio"));
+});

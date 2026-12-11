@@ -351,6 +351,10 @@ const createDraft = async ({
     throw toStageError(error, "Storing the Instagram image failed");
   }
 
+  // Reel artwork gets its own idempotency key: drafts tried before Reel
+  // artwork was accepted stored a non-retryable INVALID_ASPECT_RATIO under
+  // the old key, which a Retry would otherwise replay.
+  const reelArtwork = brand.layout?.frame === "reel";
   let post;
   try {
     ({ post } = await deps.social.createDraft({
@@ -367,7 +371,8 @@ const createDraft = async ({
         captionModel: write.model || undefined,
         ...origin,
       },
-      idempotencyKey: `content:${job.key}:social:${brand.sha256.slice(0, 24)}`,
+      idempotencyKey: `content:${job.key}:${reelArtwork ? "reel-social" : "social"}:${brand.sha256.slice(0, 24)}`,
+      reelArtwork,
     }));
   } catch (error) {
     throw toStageError(error, "Creating the Instagram draft failed");
