@@ -291,13 +291,25 @@ export const probeFile = async (path, run = runProcess) => {
   }
 };
 
-// Keyframe timestamps (seconds) from ffprobe's packet list.
-export const parseKeyframes = (probe) =>
-  (probe?.packets || [])
-    .filter((p) => String(p.flags || "").includes("K"))
-    .map((p) => Number(p.pts_time))
-    .filter(Number.isFinite)
-    .sort((a, b) => a - b);
+// Keyframe times (seconds) from ffprobe's packet list, measured from the
+// stream's first frame. With B-frames and no edit list (Meta wants none)
+// the first frame's pts is the composition delay (e.g. 2 frames), not 0;
+// measuring from it keeps "starts on a keyframe" true for a valid video and
+// false when the first frame isn't a keyframe.
+export const parseKeyframes = (probe) => {
+  const packets = (probe?.packets || [])
+    .map((p) => ({
+      time: Number(p.pts_time),
+      key: String(p.flags || "").includes("K"),
+    }))
+    .filter((p) => Number.isFinite(p.time));
+  if (!packets.length) return [];
+  const start = packets.reduce((min, p) => Math.min(min, p.time), Infinity);
+  return packets
+    .filter((p) => p.key)
+    .map((p) => Math.round((p.time - start) * 1e6) / 1e6)
+    .sort((x, y) => x - y);
+};
 
 export const probeKeyframes = async (path, run = runProcess) => {
   const { stdout } = await run(FFPROBE, buildKeyframeArgs(path), {

@@ -487,6 +487,30 @@ test("MP4 boxes: fast start and nested edit lists are found", () => {
     }),
     [0, 2],
   );
+  // Real x264 output: B-frames and no edit list put the first frame at the
+  // composition delay (2 frames at 30 fps), in decode order. Still a video
+  // that starts on a keyframe.
+  assert.deepEqual(
+    parseKeyframes({
+      packets: [
+        { pts_time: "0.066667", flags: "K__" },
+        { pts_time: "0.200000", flags: "___" },
+        { pts_time: "0.100000", flags: "___" },
+        { pts_time: "2.066667", flags: "K__" },
+      ],
+    }),
+    [0, 2],
+  );
+  // First frame not a keyframe: the first keyframe is later than 0.
+  assert.deepEqual(
+    parseKeyframes({
+      packets: [
+        { pts_time: "0.066667", flags: "___" },
+        { pts_time: "1.066667", flags: "K__" },
+      ],
+    }),
+    [1],
+  );
   assert.equal(ENCODING_PROFILES.fallback.width, 720);
 });
 
