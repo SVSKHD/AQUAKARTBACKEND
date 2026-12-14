@@ -1,0 +1,46 @@
+# Real FFmpeg/FFprobe Reel checks (Social Automation V3 M1) in the same
+# Alpine image as production (Dockerfile.reels-test). Builds and runs the
+# test image only: no secrets, no database, no uploads, nothing posted, no
+# deploy (deploys stay in Jenkins on main). The full output, including the
+# before/after FFprobe report, is kept as an artifact.
+name: Reels Docker tests
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "src/social/reels/**"
+      - "test/media/**"
+      - "src/scripts/reels-probe-report.js"
+      - "src/scripts/lib/reelTestMedia.js"
+      - "Dockerfile.reels-test"
+      - ".github/workflows/reels-docker-test.yml"
+  push:
+    branches:
+      - "feat/reels-**"
+
+permissions:
+  contents: read
+
+jobs:
+  ffmpeg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the test image
+        run: docker build -f Dockerfile.reels-test -t aquakart-reels-test .
+
+      - name: Run FFmpeg tests and the probe report
+        run: |
+          set -o pipefail
+          docker run --rm aquakart-reels-test 2>&1 | tee reels-docker-test.log
+
+      - name: Keep the output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reels-docker-test-log
+          path: reels-docker-test.log
+          if-no-files-found: ignore

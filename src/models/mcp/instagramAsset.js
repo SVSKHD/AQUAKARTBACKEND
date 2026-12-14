@@ -53,8 +53,14 @@ const InstagramAssetSchema = new mongoose.Schema(
     altText: String,
     containerId: String,
     containerStatus: String,
+    containerCreatedAt: Date,
     publishOperationId: String,
     publishLockedUntil: Date,
+    // Operation that holds publishLockedUntil; renewals and the PUBLISHING
+    // marker are written only by it (stale-worker protection).
+    publishLockOwner: String,
+    // REELS: share_to_feed sent with the container.
+    shareToFeed: Boolean,
     publishAttemptAt: Date,
     publishAttempts: { type: Number, default: 0 },
     instagramMediaId: { type: String, default: null },
@@ -62,7 +68,21 @@ const InstagramAssetSchema = new mongoose.Schema(
     publishedAt: { type: Date, default: null },
     verifiedAt: Date,
     reconcileAttempts: { type: Number, default: 0 },
-    lastError: { code: String, message: String, at: Date },
+    lastError: {
+      code: String,
+      message: String,
+      at: Date,
+      retryable: Boolean,
+      step: String,
+      httpStatus: Number,
+      graphCode: Number,
+      graphSubcode: Number,
+      graphType: String,
+      fbtraceId: String,
+      userMessage: String,
+      containerStatus: String,
+      metaErrorCode: Number,
+    },
 
     cleanupStatus: {
       type: String,

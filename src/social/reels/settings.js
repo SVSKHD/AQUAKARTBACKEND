@@ -22,13 +22,78 @@ export const MAX_VOLUME = 2;
 export const MAX_FADE = 10;
 // Bumped when the renderer's output changes for the same settings, so a
 // stored video is never mistaken for one made by a newer renderer.
-export const RENDERER_VERSION = 1;
+// 2: encoding profiles (capped bitrate, closed 2 s GOP, AAC-LC 128 kb/s,
+// no edit lists) and the optional video-only silent Reel.
+export const RENDERER_VERSION = 2;
+
+// Encoding profiles (V3 M1). Meta's Reels spec (IG User Media reference):
+// MP4, H.264 progressive, closed GOP, 4:2:0, 23-60 fps, max 25 Mb/s VBR,
+// AAC up to 48 kHz, 1-2 channels, 128 kb/s, moov atom first, no edit lists.
+// Standard is the default; Compatibility (lower bitrate, Main profile) and
+// Fallback (720x1280) exist for videos Meta refuses (corrective renders are
+// M2). The profile is a technical choice: it is not part of the config hash,
+// so changing it never drops a post's approval.
+export const AUDIO_BITRATE_KBPS = 128;
+export const ENCODING_PROFILES = Object.freeze({
+  standard: Object.freeze({
+    id: "standard",
+    width: 1080,
+    height: 1920,
+    fps: 30,
+    crf: 20,
+    maxrateKbps: 6000,
+    bufsizeKbps: 12000,
+    profile: "high",
+    level: "4.1",
+  }),
+  compatibility: Object.freeze({
+    id: "compatibility",
+    width: 1080,
+    height: 1920,
+    fps: 30,
+    crf: 23,
+    maxrateKbps: 3000,
+    bufsizeKbps: 6000,
+    profile: "main",
+    level: "4.0",
+  }),
+  fallback: Object.freeze({
+    id: "fallback",
+    width: 720,
+    height: 1280,
+    fps: 30,
+    crf: 23,
+    maxrateKbps: 2000,
+    bufsizeKbps: 4000,
+    profile: "main",
+    level: "3.1",
+  }),
+});
+export const PROFILE_IDS = Object.keys(ENCODING_PROFILES);
+export const DEFAULT_PROFILE = "standard";
+export const profileOf = (id) =>
+  ENCODING_PROFILES[id] || ENCODING_PROFILES[DEFAULT_PROFILE];
+// Meta's own Reel limits (our settings allow 5-90 s).
+export const META_MIN_DURATION = 3;
+export const META_MAX_DURATION = 15 * 60;
+export const META_MAX_BYTES = 300 * 1024 * 1024;
+
+// How a Reel gets its audio:
+//   automatic - the server picks a licensed track; none fits -> silent Reel
+//   manual    - a person picked the track (Audio Library)
+//   none      - intentionally silent
+export const AUDIO_MODES = ["automatic", "manual", "none"];
+// A silent Reel carries a silent AAC track (default, most compatible) or no
+// audio stream at all (video-only MP4).
+export const SILENT_TRACKS = ["aac", "none"];
+export const DEFAULT_SILENT_TRACK = "aac";
 
 export const DEFAULT_REEL_CONFIG = Object.freeze({
   durationSec: DEFAULT_DURATION,
   effect: "none",
   background: "blur",
   fadeVideo: false,
+  silentTrack: DEFAULT_SILENT_TRACK,
   audio: null,
 });
 
@@ -115,7 +180,31 @@ export const normalizeReelConfig = (input = {}, audio = null) => {
       fadeOutSec,
     };
   }
-  return { durationSec, effect, background, fadeVideo, audio: clip };
+  // Only meaningful without audio; a Reel with a track always has AAC.
+  const silentTrack = clip
+    ? DEFAULT_SILENT_TRACK
+    : (input.silentTrack ?? DEFAULT_SILENT_TRACK);
+  if (!SILENT_TRACKS.includes(silentTrack))
+    throw invalid(
+      "silentTrack",
+      `silentTrack must be one of ${SILENT_TRACKS.join(", ")}`,
+    );
+  return {
+    durationSec,
+    effect,
+    background,
+    fadeVideo,
+    silentTrack,
+    audio: clip,
+  };
+};
+
+// The Reel's audio mode, also for records saved before modes existed:
+// autoAudio -> automatic, a picked track -> manual, otherwise none.
+export const audioModeOf = (reel) => {
+  if (AUDIO_MODES.includes(reel?.audioMode)) return reel.audioMode;
+  if (reel?.autoAudio) return "automatic";
+  return reel?.config?.audio?.audioId ? "manual" : "none";
 };
 
 // Stable hash of everything that shapes the video: settings, the picture,
@@ -131,6 +220,9 @@ export const reelConfigHash = (config, { imageSha, audioSha }) =>
         effect: config.effect,
         background: config.background,
         fadeVideo: config.fadeVideo,
+        silentTrack: config.audio
+          ? null
+          : config.silentTrack || DEFAULT_SILENT_TRACK,
         audio: config.audio
           ? {
               audioId: config.audio.audioId,

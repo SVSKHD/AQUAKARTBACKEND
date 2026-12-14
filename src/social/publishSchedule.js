@@ -1,5 +1,6 @@
 import { BlogToolError } from "../services/mcp/errors.js";
 import { revisionOf } from "../services/mcp/socialTools.js";
+import { errorRecord } from "../services/mcp/metaErrors.js";
 import { publishBlockers, reelVideoReady, scheduleView } from "./views.js";
 
 export { publishBlockers, scheduleView };
@@ -27,7 +28,9 @@ const RETRYABLE = new Set([
   "META_UNAVAILABLE",
   "META_RATE_LIMITED",
   "CONTAINER_PROCESSING",
-  "CONTAINER_FAILED",
+  // CONTAINER_FAILED is retried only when marked retryable (an expired
+  // container or Meta failing to fetch the media): re-sending a video Meta
+  // couldn't process doesn't help (corrective renders come in M2).
   "PUBLISH_UNCERTAIN",
   "PUBLISH_UNVERIFIED",
   "PUBLISH_IN_PROGRESS",
@@ -46,6 +49,9 @@ export const createPublishScheduler = ({
   clock = () => new Date(),
   audit = async () => {},
   log = console,
+  // Blog Automation settings (silent Reels); the same source the CRM view
+  // uses, so a Reel the CRM shows as publishable is publishable here too.
+  getSettings = async () => ({}),
 }) => {
   const event = (status, by, note) => ({
     status,
@@ -74,10 +80,13 @@ export const createPublishScheduler = ({
       );
   };
 
-  const blockersOf = (post) =>
-    publishBlockers(socialTools.view(post), {
+  const blockersOf = async (post) => {
+    const settings = await getSettings().catch(() => ({}));
+    return publishBlockers(socialTools.view(post), {
       instagramConfigured: Boolean(config.instagram?.configured),
+      allowSilentPublish: settings?.social?.reels?.allowSilentPublish !== false,
     });
+  };
 
   return {
     blockersOf,
@@ -103,7 +112,7 @@ export const createPublishScheduler = ({
           ),
           { retryable: true },
         );
-      const blockers = blockersOf(post);
+      const blockers = await blockersOf(post);
       if (blockers.length)
         throw new BlogToolError(blockers[0].code, blockers[0].message, {
           blockers,
@@ -301,14 +310,11 @@ export const createPublishScheduler = ({
             current?.status !== "draft" &&
             current?.status !== "rejected";
           const delayMs = Math.min(2 ** schedule.attempts * 60000, 30 * 60000);
-          const error = {
-            code,
-            message: String(caught?.message || "Publishing failed").slice(
-              0,
-              400,
-            ),
-            at: clock(),
-          };
+          const error = errorRecord(
+            caught?.code ? caught : { code, message: "Publishing failed" },
+            { at: clock() },
+          );
+          error.retryable = retry;
           await store
             .updateSocialPost(
               postId,

@@ -187,7 +187,7 @@ test("duplicate publish requests never post twice", async () => {
   );
 });
 
-test("failed container processing keeps the asset for retry", async () => {
+test("a container Meta couldn't process isn't resent blindly; a fresh attempt makes a new container", async () => {
   const env = setup();
   const { asset } = await env.tools.uploadInstagramImage(
     { idempotencyKey: "ig-up-0001", imageBase64: creative() },
@@ -210,9 +210,31 @@ test("failed container processing keeps the asset for retry", async () => {
   assert.equal(record.cleanupStatus, "none");
   assert.equal(env.uploader.destroyed.length, 0);
   assert.equal(env.graph.calls.publishContainer, 0);
-  // Retry with the same key creates a fresh container and succeeds.
+  // The failure is about the media itself: not retryable, and the details
+  // Meta gave are kept.
+  assert.equal(record.lastError.retryable, false);
+  assert.equal(record.lastError.step, "processing");
+  assert.ok(record.lastError.containerStatus);
+  // The same key replays the stored failure without calling Meta again.
+  await rejects(
+    env.tools.publishInstagram(
+      {
+        idempotencyKey: "ig-pub-0001",
+        assetId: asset.assetId,
+        caption: "Hello",
+      },
+      CTX,
+    ),
+    "CONTAINER_FAILED",
+  );
+  assert.equal(env.graph.calls.createContainer, 1);
+  // A person's fresh attempt (new key) creates a fresh container.
   const retried = await env.tools.publishInstagram(
-    { idempotencyKey: "ig-pub-0001", assetId: asset.assetId, caption: "Hello" },
+    {
+      idempotencyKey: "ig-pub-0001-a1",
+      assetId: asset.assetId,
+      caption: "Hello",
+    },
     CTX,
   );
   assert.equal(retried.asset.status, "CLEANUP_PENDING");

@@ -1,4 +1,5 @@
 import { BlogToolError } from "./errors.js";
+import { sanitizeText } from "./metaErrors.js";
 
 // Minimal client for Meta's Instagram Content Publishing API:
 //   POST /{ig-user-id}/media           -> container id
@@ -7,16 +8,48 @@ import { BlogToolError } from "./errors.js";
 //   GET  /{media-id}?fields=id,permalink,timestamp,media_type,caption
 //   GET  /{ig-user-id}/media           -> recent media (for reconciliation)
 // The access token travels only in the Authorization header. Errors are
-// mapped to stable codes; `transient` marks ones safe to retry.
+// mapped to stable codes; `transient` marks ones safe to retry. Every error
+// keeps Meta's sanitized details on `error.meta` (code, subcode, type, trace
+// id, user message, HTTP status) for the post's error record.
 
 const RATE_LIMIT_CODES = new Set([4, 17, 32, 613, 80002]);
 
 export class GraphError extends BlogToolError {
-  constructor(code, message, { transient = false, status, graphCode } = {}) {
-    super(code, message, graphCode ? { graphCode } : undefined);
+  constructor(
+    code,
+    message,
+    { transient = false, status, graphCode, graph = null } = {},
+  ) {
+    const meta = {
+      httpStatus: status,
+      graphCode,
+      graphSubcode: Number(graph?.error_subcode) || undefined,
+      graphType: graph?.type ? sanitizeText(graph.type, 80) : undefined,
+      fbtraceId: graph?.fbtrace_id
+        ? sanitizeText(graph.fbtrace_id, 80)
+        : undefined,
+      userMessage:
+        graph?.error_user_msg || graph?.error_user_title
+          ? sanitizeText(
+              [graph.error_user_title, graph.error_user_msg]
+                .filter(Boolean)
+                .join(": "),
+            )
+          : undefined,
+    };
+    const details = Object.fromEntries(
+      Object.entries({
+        graphCode,
+        graphSubcode: meta.graphSubcode,
+        fbtraceId: meta.fbtraceId,
+        httpStatus: status,
+      }).filter(([, value]) => value !== undefined),
+    );
+    super(code, message, Object.keys(details).length ? details : undefined);
     this.transient = transient;
     this.retryable = transient;
     this.httpStatus = status;
+    this.meta = meta;
   }
 }
 
@@ -79,6 +112,7 @@ export const createInstagramGraph = (
         {
           status: response.status,
           graphCode,
+          graph,
         },
       );
     }
@@ -90,6 +124,7 @@ export const createInstagramGraph = (
           transient: true,
           status: response.status,
           graphCode,
+          graph,
         },
       );
     }
@@ -97,6 +132,7 @@ export const createInstagramGraph = (
       throw new GraphError("META_NOT_FOUND", "Object not found on Instagram", {
         status: response.status,
         graphCode,
+        graph,
       });
     }
     const transient =
@@ -106,9 +142,9 @@ export const createInstagramGraph = (
       graphCode === 1;
     throw new GraphError(
       transient ? "META_UNAVAILABLE" : "META_REQUEST_REJECTED",
-      // Meta's own message: never contains the token.
-      String(graph.message || `Meta answered ${response.status}`).slice(0, 300),
-      { transient, status: response.status, graphCode },
+      // Meta's own message (sanitized; it never should contain the token).
+      sanitizeText(graph.message || `Meta answered ${response.status}`),
+      { transient, status: response.status, graphCode, graph },
     );
   };
 

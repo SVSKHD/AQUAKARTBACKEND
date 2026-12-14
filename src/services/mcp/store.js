@@ -196,14 +196,21 @@ export const mongoStore = {
           after,
         ).lean()
       : null,
-  // Reel render queue: the oldest queued Reel, or one whose render lease
-  // expired (crash/restart) and still has attempts left.
+  // Reel render queue: the oldest queued Reel whose retry time (if any) has
+  // come, or one whose render lease expired (crash/restart) and still has
+  // attempts left.
   claimReelRender: (now, lockUntil, maxAttempts) =>
     SocialPost.findOneAndUpdate(
       {
         format: "reel",
         $or: [
-          { "reel.render.status": "queued" },
+          {
+            "reel.render.status": "queued",
+            $or: [
+              { "reel.render.nextAttemptAt": null },
+              { "reel.render.nextAttemptAt": { $lte: now } },
+            ],
+          },
           {
             "reel.render.status": "rendering",
             "reel.render.lockedUntil": { $lt: now },
@@ -221,6 +228,37 @@ export const mongoStore = {
       },
       { ...after, sort: { "reel.render.queuedAt": 1 } },
     ).lean(),
+  // Renders abandoned by a crash on their last attempt (lease expired, no
+  // attempts left) become failed, so "Render again" can queue them.
+  failAbandonedRenders: async (now, maxAttempts, error) => {
+    const result = await SocialPost.updateMany(
+      {
+        format: "reel",
+        "reel.render.status": "rendering",
+        "reel.render.lockedUntil": { $lt: now },
+        "reel.render.attempts": { $gte: maxAttempts },
+      },
+      {
+        $set: {
+          "reel.render.status": "failed",
+          "reel.render.lockedUntil": null,
+          "reel.render.finishedAt": now,
+          "reel.render.error": error,
+        },
+      },
+    );
+    return result.modifiedCount || 0;
+  },
+  // Direct publishes left in "publishing" by a restart (lease expired, no
+  // scheduled run owns them): reconciled by the publish job.
+  findStalePublishing: (now, limit) =>
+    SocialPost.find({
+      status: "publishing",
+      "publishing.lockedUntil": { $lt: now },
+      "publishSchedule.state": { $ne: "publishing" },
+    })
+      .limit(limit)
+      .lean(),
   // Scheduled publishing: an approved post with a due, explicit schedule,
   // or one whose publish lease expired (crash/restart).
   claimDuePublish: (now, lockUntil) =>
@@ -551,6 +589,13 @@ export const mongoStore = {
       },
       after,
     ).lean(),
+  // Heartbeat of a long-running operation (Reel publishing): extends its
+  // lock while it is still processing.
+  renewOperation: (operationId, lockedUntil) =>
+    McpOperation.updateOne(
+      { operationId, status: "processing" },
+      { $set: { lockedUntil } },
+    ),
   finishOperation: (operationId, set) =>
     withRetry(() => McpOperation.updateOne({ operationId }, { $set: set })),
 

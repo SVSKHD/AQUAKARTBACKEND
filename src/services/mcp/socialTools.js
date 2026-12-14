@@ -1,12 +1,14 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { BlogToolError } from "./errors.js";
 import { hashArgs } from "./operations.js";
 import { createDriveImporter, versionOf } from "./driveImport.js";
 import { downloadTrustedFile } from "./imageInput.js";
-import { validateCaption } from "./instagramTools.js";
+import { startHeartbeat, validateCaption } from "./instagramTools.js";
+import { errorRecord, errorView, publishOutcomeOf } from "./metaErrors.js";
 import {
   campaignView,
   cleanupView,
+  publishStateOf,
   reelVideoReady,
   reelView,
   scheduleView,
@@ -71,14 +73,25 @@ export const checkCaption = (caption, platforms) => {
   return clean;
 };
 
+// isReel: the post publishes a rendered video, whose still frame fits the
+// whole picture into 9:16, so the feed's 4:5-1.91:1 rule doesn't apply;
+// the picture only has to be big enough to render from.
 const posterProblems = (
   media,
   platforms,
-  { allowReelArtwork = false } = {},
+  { allowReelArtwork = false, isReel = false } = {},
 ) => {
   const problems = [];
   if (!media?.publicId) {
     problems.push({ check: "image", message: "No poster attached" });
+    return problems;
+  }
+  if (isReel) {
+    if (media.width && media.width < 320)
+      problems.push({
+        check: "imageSize",
+        message: "The Reel's picture must be at least 320px wide",
+      });
     return problems;
   }
   if (
@@ -261,9 +274,11 @@ export const createSocialTools = ({
           externalId: entry.externalId || null,
           permalink: entry.permalink || null,
           publishedAt: iso(entry.publishedAt),
-          lastError: entry.lastError?.code
-            ? { code: entry.lastError.code, message: entry.lastError.message }
-            : null,
+          step: entry.status === "pending" ? entry.step || null : null,
+          stepAt: entry.status === "pending" ? iso(entry.stepAt) : null,
+          outcome: entry.status === "failed" ? entry.outcome || null : null,
+          attempt: entry.attempt || 0,
+          lastError: errorView(entry.lastError),
         }
       : null;
 
@@ -272,6 +287,7 @@ export const createSocialTools = ({
     // post with Reel artwork still can't be published as a picture.
     const problems = posterProblems(post.media, post.platforms || [], {
       allowReelArtwork: post.format === "reel",
+      isReel: post.format === "reel",
     }).map((problem) =>
       problem.check === "aspectRatio" && isReelArtwork(post.media)
         ? {
@@ -315,7 +331,13 @@ export const createSocialTools = ({
     return { readyForReview: problems.length === 0, problems, warnings };
   };
 
-  const view = (post) => ({
+  const view = (post) => {
+    const built = baseView(post);
+    built.publishState = publishStateOf(built);
+    return built;
+  };
+
+  const baseView = (post) => ({
     postId: String(post._id),
     title: post.title,
     platforms: post.platforms || [],
@@ -920,6 +942,100 @@ export const createSocialTools = ({
       return { deleted: true, postId, alreadyDeleted: false };
     },
 
+    // A publish left in "publishing" by a restart (lease expired; no
+    // scheduled run owns it). Never publishes: it asks Meta what happened
+    // through the Instagram asset and records that.
+    //   published     -> the post is marked published (caller runs the
+    //                    after-publish steps)
+    //   not_published -> back to approved; nothing went live
+    //   uncertain     -> back to approved with outcome "uncertain"; any
+    //                    retry reconciles before publishing
+    async recoverStalePublish(postId) {
+      const post = await loadPost(postId);
+      const lease = post.publishing?.lockedUntil;
+      if (post.status !== "publishing" || !lease || new Date(lease) >= now())
+        return { state: "skipped" };
+      const stale = {
+        status: "publishing",
+        "publishing.lockedUntil": lease,
+        "publishing.owner": post.publishing?.owner ?? null,
+      };
+      const ig = post.publishing?.instagram || {};
+      let asset = ig.assetId ? await store.findAsset?.(ig.assetId) : null;
+      if (!asset) {
+        const sha =
+          post.format === "reel"
+            ? post.reel?.render?.video?.sha256
+            : post.media?.sha256;
+        asset = sha ? await store.findAssetBySha?.(sha) : null;
+      }
+      let outcome = "not_published";
+      let view = null;
+      if (asset) {
+        const result = await instagramTools.reconcileAsset(asset.assetId);
+        outcome = result.outcome;
+        view = result.asset;
+      }
+      if (outcome === "in_progress") return { state: "skipped" };
+      if (outcome === "published") {
+        const at = view.publishedAt ? new Date(view.publishedAt) : now();
+        await store.updateSocialPost(postId, stale, {
+          $set: {
+            status: "published",
+            publishedAt: at,
+            "publishing.lockedUntil": null,
+            "publishing.owner": null,
+            "publishing.instagram": {
+              status: "published",
+              assetId: view.assetId,
+              externalId: view.instagramMediaId,
+              permalink: view.permalink,
+              publishedAt: at,
+              attempt: ig.attempt || 0,
+            },
+          },
+          $push: pushHistory(
+            event(
+              "published",
+              null,
+              "confirmed with Instagram after a restart",
+            ),
+          ),
+        });
+        return { state: "published" };
+      }
+      const uncertain = outcome !== "not_published";
+      await store.updateSocialPost(postId, stale, {
+        $set: {
+          status: "approved",
+          "publishing.lockedUntil": null,
+          "publishing.owner": null,
+          "publishing.instagram.status": "failed",
+          "publishing.instagram.step": null,
+          "publishing.instagram.outcome": uncertain ? "uncertain" : "not_sent",
+          "publishing.instagram.lastError": {
+            code: uncertain ? "PUBLISH_UNCERTAIN" : "PUBLISH_INTERRUPTED",
+            message: uncertain
+              ? "The server restarted while posting and Instagram hasn't confirmed what happened; it is checked again before any retry"
+              : "The server restarted before this was posted; nothing went live",
+            at: now(),
+            retryable: true,
+            step: ig.step || undefined,
+          },
+        },
+        $push: pushHistory(
+          event(
+            "approved",
+            null,
+            uncertain
+              ? "publish interrupted by a restart; outcome uncertain"
+              : "publish interrupted by a restart; nothing posted",
+          ),
+        ),
+      });
+      return { state: uncertain ? "uncertain" : "not_published" };
+    },
+
     // Publishes an APPROVED post to Instagram (CRM button or the MCP tool).
     // The permanent poster is copied to Instagram's temporary folder by
     // instagramTools, which owns container creation, the never-twice
@@ -950,6 +1066,24 @@ export const createSocialTools = ({
           "The Reel's video isn't rendered and checked yet",
         );
       const lockedUntil = new Date(now().getTime() + config.operationLockMs);
+      // The lease owner: only this call renews the lease and writes the
+      // outcome. A takeover after a crash gets a new owner, so a stale
+      // worker's late writes are ignored.
+      const owner = randomUUID();
+      // Fresh attempt: after a confirmed failure whose stored error would
+      // otherwise be replayed (not retryable: e.g. an expired token, since
+      // fixed), the next publish uses new idempotency keys. Uncertain
+      // outcomes never get one: they are reconciled with Meta first. The
+      // Instagram asset (one per picture/video) still refuses to publish
+      // twice and reconciles anything uncertain.
+      const previous = post.publishing?.instagram;
+      const attempt =
+        (previous?.attempt || 0) +
+        (previous?.status === "failed" &&
+        ["failed", "not_sent"].includes(previous.outcome) &&
+        previous.lastError?.retryable === false
+          ? 1
+          : 0);
       const claimed = await store.updateSocialPost(
         postId,
         {
@@ -962,10 +1096,23 @@ export const createSocialTools = ({
           $set: {
             status: "publishing",
             "publishing.lockedUntil": lockedUntil,
+            "publishing.owner": owner,
             "publishing.requestedBy": ctx.auth.adminUserId,
             "publishing.instagram.status": "pending",
+            "publishing.instagram.step": "preparing",
+            "publishing.instagram.stepAt": now(),
+            "publishing.instagram.outcome": null,
+            "publishing.instagram.attempt": attempt,
           },
-          $push: pushHistory(event("publishing", ctx.auth.adminUserId)),
+          $push: pushHistory(
+            event(
+              "publishing",
+              ctx.auth.adminUserId,
+              attempt > (previous?.attempt || 0)
+                ? `fresh attempt ${attempt}`
+                : undefined,
+            ),
+          ),
         },
       );
       if (!claimed) {
@@ -987,12 +1134,38 @@ export const createSocialTools = ({
         );
       }
       post = claimed;
+      const mine = { status: "publishing", "publishing.owner": owner };
+      const stopHeartbeat = startHeartbeat(
+        () =>
+          store.updateSocialPost(postId, mine, {
+            $set: {
+              "publishing.lockedUntil": new Date(
+                now().getTime() + config.operationLockMs,
+              ),
+            },
+          }),
+        Math.floor(config.operationLockMs / 3),
+      );
+      const stepCtx = {
+        ...ctx,
+        onStep: (step) => {
+          store
+            .updateSocialPost(postId, mine, {
+              $set: {
+                "publishing.instagram.step": step,
+                "publishing.instagram.stepAt": now(),
+              },
+            })
+            ?.catch?.(() => {});
+        },
+      };
       // Reels hand Meta the rendered video (validated, stored in
       // Cloudinary) by URL; the IMAGE branch is unchanged.
       const video = isReel ? post.reel.render.video : null;
+      const suffix = attempt > 0 ? `-a${attempt}` : "";
       const tag = isReel
-        ? `${postId}-reel-${sha256(`${video.sha256}\n${post.caption}`).slice(0, 16)}`
-        : `${postId}-${sha256(`${post.media.sha256}\n${post.caption}\n${post.altText || ""}`).slice(0, 16)}`;
+        ? `${postId}-reel-${sha256(`${video.sha256}\n${post.caption}`).slice(0, 16)}${suffix}`
+        : `${postId}-${sha256(`${post.media.sha256}\n${post.caption}\n${post.altText || ""}`).slice(0, 16)}${suffix}`;
       try {
         let assetId;
         if (isReel) {
@@ -1012,17 +1185,31 @@ export const createSocialTools = ({
           );
           assetId = upload.asset.assetId;
         }
+        // Remember the asset while publishing: a publish interrupted by a
+        // restart is reconciled through it (recoverStalePublish).
+        await store
+          .updateSocialPost(postId, mine, {
+            $set: { "publishing.instagram.assetId": assetId },
+          })
+          ?.catch?.(() => {});
         const published = await instagramTools.publishInstagram(
           {
             idempotencyKey: `social-ig-publish-${tag}`,
             assetId,
             caption: post.caption,
             ...(post.altText && !isReel ? { altText: post.altText } : {}),
+            // Only sent when off, so older keys/arguments stay identical.
+            ...(isReel && post.reel?.shareToFeed === false
+              ? { shareToFeed: false }
+              : {}),
           },
-          ctx,
+          stepCtx,
         );
+        stopHeartbeat();
         const asset = published.asset;
         const at = asset.publishedAt ? new Date(asset.publishedAt) : now();
+        // Published and verified on Instagram: recorded even if this
+        // worker's lease was taken over meanwhile (the asset is the truth).
         const done = await store.updateSocialPost(
           postId,
           { status: "publishing" },
@@ -1031,12 +1218,14 @@ export const createSocialTools = ({
               status: "published",
               publishedAt: at,
               "publishing.lockedUntil": null,
+              "publishing.owner": null,
               "publishing.instagram": {
                 status: "published",
                 assetId: asset.assetId,
                 externalId: asset.instagramMediaId,
                 permalink: asset.permalink,
                 publishedAt: at,
+                attempt,
               },
               ...(post.platforms.includes("facebook")
                 ? { "publishing.facebook": { status: "unsupported" } }
@@ -1063,34 +1252,38 @@ export const createSocialTools = ({
           alreadyPublished: Boolean(published.alreadyPublished),
         };
       } catch (caught) {
+        stopHeartbeat();
         const code = caught?.code || "INTERNAL_ERROR";
-        await store
-          .updateSocialPost(
-            postId,
-            { status: "publishing" },
-            {
-              $set: {
-                status: "approved",
-                "publishing.lockedUntil": null,
-                "publishing.instagram.status": "failed",
-                "publishing.instagram.lastError": {
-                  code,
-                  message:
-                    caught instanceof BlogToolError
-                      ? caught.message
-                      : "Publishing failed",
-                  at: now(),
-                },
+        const record = errorRecord(
+          caught instanceof BlogToolError
+            ? caught
+            : {
+                code,
+                message: "Publishing failed",
+                retryable: caught?.retryable,
               },
-              $push: pushHistory(
-                event(
-                  "approved",
-                  ctx.auth.adminUserId,
-                  `publish failed: ${code}`,
-                ),
-              ),
+          { at: now() },
+        );
+        // Only the lease owner writes the outcome.
+        await store
+          .updateSocialPost(postId, mine, {
+            $set: {
+              status: "approved",
+              "publishing.lockedUntil": null,
+              "publishing.owner": null,
+              "publishing.instagram.status": "failed",
+              "publishing.instagram.step": null,
+              "publishing.instagram.outcome": publishOutcomeOf(code),
+              "publishing.instagram.lastError": record,
             },
-          )
+            $push: pushHistory(
+              event(
+                "approved",
+                ctx.auth.adminUserId,
+                `publish failed: ${code}`,
+              ),
+            ),
+          })
           .catch(() => {});
         logEvent({
           event: "social.publish",

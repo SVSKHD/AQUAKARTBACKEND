@@ -1,5 +1,6 @@
 import { BlogToolError } from "../services/mcp/errors.js";
 import { storyView } from "./views.js";
+import { errorRecord } from "../services/mcp/metaErrors.js";
 
 export { storyView };
 
@@ -14,7 +15,10 @@ export { storyView };
 //   timeout after media_publish) is reconciled from the account's live
 //   Stories; if it can't be matched the Story becomes "uncertain" and waits
 //   for a person instead of being posted again;
-// - an expired/failed container (not published) gets a fresh one.
+// - an expired/failed container (not published) gets a fresh one;
+// - "verified" needs evidence: Instagram returns the media for that id.
+//   Until it does the Story is retried as STORY_UNVERIFIED (verify only,
+//   never re-posted) and ends "uncertain" if it never confirms.
 //
 // States: pending → publishing → verified | failed | uncertain
 // (plus "skipped" when Stories are off for that post).
@@ -47,6 +51,18 @@ export const createStoryPublisher = ({
 
   const verified = async (postId, mediaId, extra = {}) => {
     const media = await graph.getMedia(mediaId).catch(() => null);
+    if (media?.id !== mediaId) {
+      await set(postId, owned, { "story.mediaId": mediaId, ...extra }).catch(
+        () => {},
+      );
+      throw Object.assign(
+        new BlogToolError(
+          "STORY_UNVERIFIED",
+          "The Story was posted but Instagram hasn't confirmed it yet; it is checked again (not posted again)",
+        ),
+        { retryable: true },
+      );
+    }
     await set(postId, owned, {
       "story.state": "verified",
       "story.mediaId": mediaId,
@@ -241,11 +257,15 @@ export const createStoryPublisher = ({
           const retry =
             (RETRYABLE.has(code) || caught?.retryable === true) &&
             attempts < MAX_STORY_ATTEMPTS;
-          const error = {
-            code,
-            message: String(caught?.message || "Story failed").slice(0, 400),
-            at: clock(),
-          };
+          const error = errorRecord(
+            caught?.code ? caught : { code, message: "Story failed" },
+            { at: clock() },
+          );
+          error.retryable = retry;
+          // Posted but never confirmed: uncertain, not failed (a person
+          // checks Instagram before retrying).
+          const finalState =
+            code === "STORY_UNVERIFIED" ? "uncertain" : "failed";
           await set(
             postId,
             owned,
@@ -260,7 +280,7 @@ export const createStoryPublisher = ({
                   "story.lastError": error,
                 }
               : {
-                  "story.state": "failed",
+                  "story.state": finalState,
                   "story.lockedUntil": null,
                   "story.lastError": error,
                 },

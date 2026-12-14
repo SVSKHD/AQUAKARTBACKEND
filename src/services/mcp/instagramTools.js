@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { BlogToolError } from "./errors.js";
 import { INSTAGRAM_TEMP_FOLDER } from "./config.js";
 import { readImageInput } from "./imageInput.js";
+import { errorRecord, errorView, metaErrorCodeOf } from "./metaErrors.js";
 
 // Instagram publishing behind the Aquakart MCP tools, with temporary
 // Cloudinary storage that is deleted only after Meta's publication has been
@@ -15,6 +16,11 @@ import { readImageInput } from "./imageInput.js";
 // - cleanup needs PUBLISHED_VERIFIED, a passed cleanupAfter, a recheck, and
 //   a public id inside aquakart/instagram-temp/ that matches the record
 // - deleting an already-missing image counts as cleaned (crash recovery)
+// - the publish lock has an owner (the operation): only the owner renews it
+//   (heartbeat) and writes the PUBLISHING marker, so a stale worker whose
+//   lock expired can never reach media_publish as well
+// - a READY container is checked again before use and re-made after 23 h
+//   (Meta expires containers after 24 h)
 
 export const TEMP_PUBLIC_ID = /^aquakart\/instagram-temp\/ig_[a-f0-9]{32}$/;
 const PUBLISHED_STATES = ["PUBLISHED_VERIFIED", "CLEANUP_PENDING", "CLEANED"];
@@ -28,6 +34,23 @@ const PUBLISHABLE_STATES = [
 const MIN_RATIO = 4 / 5;
 const MAX_RATIO = 1.91;
 const MAX_HISTORY = 40;
+const CONTAINER_MAX_AGE_MS = 23 * 60 * 60 * 1000;
+// Container ERROR texts that point at Meta fetching the media (worth one
+// more try with a fresh container) rather than the media itself.
+const FETCH_PROBLEM = /time(d)?\s*out|fetch|download|unreachable|temporar/i;
+
+// Renews a lease every intervalMs until stopped (unref'd: never keeps the
+// process alive).
+export const startHeartbeat = (renew, intervalMs) => {
+  if (!(intervalMs > 0)) return () => {};
+  const timer = setInterval(() => {
+    Promise.resolve()
+      .then(renew)
+      .catch(() => {});
+  }, intervalMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
+};
 
 export const isTempPublicId = (publicId) =>
   typeof publicId === "string" && TEMP_PUBLIC_ID.test(publicId);
@@ -98,9 +121,8 @@ export const createInstagramTools = ({
     cleanupStatus: asset.cleanupStatus || "none",
     cleanupAfter: iso(asset.cleanupAfter),
     cleanedAt: iso(asset.cleanedAt),
-    lastError: asset.lastError?.code
-      ? { code: asset.lastError.code, message: asset.lastError.message }
-      : null,
+    lastError: errorView(asset.lastError),
+    containerStatus: asset.containerStatus || null,
     createdAt: iso(asset.createdAt),
   });
 
@@ -126,11 +148,9 @@ export const createInstagramTools = ({
   const update = (assetId, condition, change) =>
     store.updateAsset(assetId, condition, change);
 
-  const errorInfo = (error) => ({
-    code: error.code || "INTERNAL_ERROR",
-    message: String(error.message).slice(0, 300),
-    at: now(),
-  });
+  const errorInfo = (error, step) => errorRecord(error, { step, at: now() });
+  const mediaWord = (asset) =>
+    asset?.mediaType === "REELS" ? "video" : "image";
 
   // Records verified publication and the cleanup requirement in ONE write,
   // before any success is reported.
@@ -270,8 +290,16 @@ export const createInstagramTools = ({
                 containerStatus: code,
                 lastError: {
                   code: `CONTAINER_${code}`,
-                  message: container?.status || code,
+                  message: String(container?.status || code).slice(0, 300),
                   at: now(),
+                  step: "processing",
+                  containerStatus: String(container?.status || code).slice(
+                    0,
+                    300,
+                  ),
+                  ...(metaErrorCodeOf(container?.status)
+                    ? { metaErrorCode: metaErrorCodeOf(container?.status) }
+                    : {}),
                 },
               },
               $push: push(event("FAILED", `container ${code}`)),
@@ -341,6 +369,12 @@ export const createInstagramTools = ({
           alreadyPublishedContainer: true,
         };
       if (code === "ERROR" || code === "EXPIRED") {
+        const statusText = String(container?.status || code).slice(0, 300);
+        const metaErrorCode = metaErrorCodeOf(statusText);
+        // EXPIRED or a fetch problem: a fresh container may work. Anything
+        // else is about the media itself: re-sending the same file won't
+        // help, so it is not retried automatically.
+        const retryable = code === "EXPIRED" || FETCH_PROBLEM.test(statusText);
         await update(
           current.assetId,
           {},
@@ -351,8 +385,12 @@ export const createInstagramTools = ({
               containerStatus: code,
               lastError: {
                 code: `CONTAINER_${code}`,
-                message: String(container?.status || code).slice(0, 300),
+                message: statusText,
                 at: now(),
+                retryable,
+                step: "processing",
+                containerStatus: statusText,
+                ...(metaErrorCode ? { metaErrorCode } : {}),
               },
             },
             $push: push(event("FAILED", `container ${code}`)),
@@ -361,10 +399,22 @@ export const createInstagramTools = ({
         throw Object.assign(
           new BlogToolError(
             "CONTAINER_FAILED",
-            `Instagram could not process the image (${code})`,
-            { status: container?.status },
+            `Instagram could not process the ${mediaWord(current)} (${code}): ${statusText}`,
+            {
+              status: statusText,
+              containerStatus: code,
+              mediaType: current.mediaType || "IMAGE",
+              ...(metaErrorCode ? { metaErrorCode } : {}),
+            },
           ),
-          { retryable: true },
+          {
+            retryable,
+            meta: {
+              containerStatus: statusText,
+              metaErrorCode,
+              step: "processing",
+            },
+          },
         );
       }
       if (current.status !== "PROCESSING") {
@@ -384,24 +434,57 @@ export const createInstagramTools = ({
       new BlogToolError(
         "CONTAINER_PROCESSING",
         current.mediaType === "REELS"
-          ? "Instagram is still processing the video; it will be retried shortly"
-          : "Instagram is still processing the image; call aquakart_publish_instagram again shortly",
+          ? "Instagram is still processing the video. Nothing has been posted yet; try again in a few minutes"
+          : "Instagram is still processing the image. Nothing has been posted yet; try again shortly",
       ),
       { retryable: true },
     );
   };
 
-  const publishFlow = async (asset, caption, altText, operation) => {
+  // A READY container may have expired (24 h) or failed since: check it
+  // once more before publishing from it.
+  const stillReady = async (asset) => {
+    const age =
+      now().getTime() -
+      new Date(asset.containerCreatedAt || asset.updatedAt || 0).getTime();
+    if (age > CONTAINER_MAX_AGE_MS) return false;
+    try {
+      const container = await graph.getContainer(asset.containerId);
+      return container?.status_code === "FINISHED";
+    } catch (error) {
+      if (error?.code === "META_NOT_FOUND") return false;
+      throw error;
+    }
+  };
+
+  const publishFlow = async (asset, caption, altText, operation, opts) => {
+    const { shareToFeed, onStep = () => {} } = opts || {};
     let current = asset;
-    const captionHash = hashText(`${caption}\n${altText || ""}`);
+    const owner = operation.operationId;
+    const captionHash = hashText(
+      `${caption}\n${altText || ""}${current.mediaType === "REELS" ? `\nfeed:${shareToFeed !== false}` : ""}`,
+    );
+    if (
+      current.status === "READY" &&
+      current.containerId &&
+      current.captionHash === captionHash &&
+      !(await stillReady(current))
+    )
+      current = { ...current, status: "FAILED" };
     if (
       !current.containerId ||
       current.captionHash !== captionHash ||
       current.status === "FAILED"
     ) {
+      onStep("container");
       const containerId = await graph.createContainer(
         current.mediaType === "REELS"
-          ? { mediaType: "REELS", videoUrl: current.deliveryUrl, caption }
+          ? {
+              mediaType: "REELS",
+              videoUrl: current.deliveryUrl,
+              caption,
+              shareToFeed: shareToFeed !== false,
+            }
           : { imageUrl: current.deliveryUrl, caption, altText },
       );
       current = await update(
@@ -412,15 +495,22 @@ export const createInstagramTools = ({
             status: "CONTAINER_CREATED",
             containerId,
             containerStatus: null,
+            containerCreatedAt: now(),
             caption,
             captionHash,
             altText: altText || null,
+            ...(current.mediaType === "REELS"
+              ? { shareToFeed: shareToFeed !== false }
+              : {}),
           },
           $push: push(event("CONTAINER_CREATED", containerId)),
         },
       );
     }
-    if (current.status !== "READY") current = await pollContainer(current);
+    if (current.status !== "READY") {
+      onStep("processing");
+      current = await pollContainer(current);
+    }
     if (current.alreadyPublishedContainer) {
       const result = await reconcile({
         ...current,
@@ -437,10 +527,11 @@ export const createInstagramTools = ({
     }
 
     // Persist the attempt BEFORE calling Meta, so a crash or lost response
-    // is recognisable and reconciled instead of re-published.
-    current = await update(
+    // is recognisable and reconciled instead of re-published. Only the lock
+    // owner may do this: a worker whose lock was taken over stops here.
+    const marked = await update(
       current.assetId,
-      {},
+      { publishLockOwner: owner, status: { $in: PUBLISHABLE_STATES } },
       {
         $set: {
           status: "PUBLISHING",
@@ -451,6 +542,16 @@ export const createInstagramTools = ({
         $push: push(event("PUBLISHING")),
       },
     );
+    if (!marked)
+      throw Object.assign(
+        new BlogToolError(
+          "PUBLISH_IN_PROGRESS",
+          "Another worker took over this publish; nothing was sent from here",
+        ),
+        { retryable: true },
+      );
+    current = marked;
+    onStep("publishing");
 
     let mediaId;
     try {
@@ -466,7 +567,10 @@ export const createInstagramTools = ({
           current.assetId,
           {},
           {
-            $set: { status: "READY", lastError: errorInfo(error) },
+            $set: {
+              status: "READY",
+              lastError: errorInfo(error, "publishing"),
+            },
             $push: push(event("READY", error.code)),
           },
         );
@@ -476,7 +580,10 @@ export const createInstagramTools = ({
         current.assetId,
         {},
         {
-          $set: { status: "PUBLISH_UNCERTAIN", lastError: errorInfo(error) },
+          $set: {
+            status: "PUBLISH_UNCERTAIN",
+            lastError: errorInfo(error, "publishing"),
+          },
           $push: push(event("PUBLISH_UNCERTAIN", error?.code)),
         },
       );
@@ -503,6 +610,7 @@ export const createInstagramTools = ({
       {},
       { $set: { instagramMediaId: mediaId } },
     );
+    onStep("verifying");
     let media;
     try {
       media = await graph.getMedia(mediaId);
@@ -511,7 +619,10 @@ export const createInstagramTools = ({
         current.assetId,
         {},
         {
-          $set: { status: "PUBLISH_UNCERTAIN", lastError: errorInfo(error) },
+          $set: {
+            status: "PUBLISH_UNCERTAIN",
+            lastError: errorInfo(error, "verifying"),
+          },
           $push: push(event("PUBLISH_UNCERTAIN", "verify failed")),
         },
       );
@@ -892,10 +1003,35 @@ export const createInstagramTools = ({
       };
     },
 
+    // Works out what happened to an asset on Meta without publishing
+    // (recovery of a publish abandoned by a restart).
+    async reconcileAsset(assetId) {
+      const asset = await loadAsset(assetId);
+      if (PUBLISHED_STATES.includes(asset.status) && asset.instagramMediaId)
+        return { outcome: "published", asset: view(asset) };
+      if (!["PUBLISH_UNCERTAIN", "PUBLISHING"].includes(asset.status))
+        return { outcome: "not_published", asset: view(asset) };
+      if (
+        asset.status === "PUBLISHING" &&
+        asset.publishLockedUntil &&
+        new Date(asset.publishLockedUntil) > now()
+      )
+        return { outcome: "in_progress", asset: view(asset) };
+      const result = await reconcile(asset);
+      return { outcome: result.outcome, asset: view(result.asset || asset) };
+    },
+
     async publishInstagram(args, ctx) {
       requireConfigured();
       const caption = validateCaption(args.caption);
       const altText = args.altText ? String(args.altText).trim() : undefined;
+      const onStep = (step) => {
+        try {
+          ctx?.onStep?.(step);
+        } catch (_error) {
+          // progress reporting never fails a publish
+        }
+      };
       const outcome = await run(
         ctx,
         "aquakart_publish_instagram",
@@ -911,7 +1047,7 @@ export const createInstagramTools = ({
           if (asset.status === "CLEANED") {
             throw new BlogToolError(
               "ASSET_CLEANED",
-              "The temporary image was deleted; upload it again",
+              "The temporary Instagram copy was deleted; upload it again",
             );
           }
           if (
@@ -963,6 +1099,7 @@ export const createInstagramTools = ({
                 publishLockedUntil: new Date(
                   now().getTime() + config.operationLockMs,
                 ),
+                publishLockOwner: operation.operationId,
               },
             },
           );
@@ -975,14 +1112,35 @@ export const createInstagramTools = ({
               { retryable: true },
             );
           }
+          // Heartbeat: Reel processing can outlast the lock, so the owner
+          // keeps its asset lock and its operation lock alive while it works.
+          const stopHeartbeat = startHeartbeat(
+            async () => {
+              const until = new Date(now().getTime() + config.operationLockMs);
+              await update(
+                asset.assetId,
+                { publishLockOwner: operation.operationId },
+                { $set: { publishLockedUntil: until } },
+              );
+              await store.renewOperation?.(operation.operationId, until);
+            },
+            Math.floor(config.operationLockMs / 3),
+          );
           let published;
           try {
-            published = await publishFlow(locked, caption, altText, operation);
+            published = await publishFlow(locked, caption, altText, operation, {
+              shareToFeed: args.shareToFeed,
+              onStep,
+            });
           } finally {
+            stopHeartbeat();
             await update(
               asset.assetId,
-              { status: { $ne: "PUBLISHING" } },
-              { $set: { publishLockedUntil: null } },
+              {
+                status: { $ne: "PUBLISHING" },
+                publishLockOwner: operation.operationId,
+              },
+              { $set: { publishLockedUntil: null, publishLockOwner: null } },
             ).catch(() => {});
           }
           await audit({

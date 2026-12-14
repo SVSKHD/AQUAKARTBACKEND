@@ -93,31 +93,44 @@ The workflow is:
   - `loop`: repeats the part to fill the video;
   - `fadeInSec`, `fadeOutSec`: 0–10.
 
-**Output:**
+**Output (V3 M1 encoding profiles, `settings.js ENCODING_PROFILES`):**
 
-- 1080×1920, 30 fps, H.264 (high, level 4.1, CRF 20, yuv420p);
-- AAC 160 kbit/s, 48 kHz stereo;
-- MP4 with `+faststart`.
+| Profile              | Size      | Video                                             | Use                                                    |
+| -------------------- | --------- | ------------------------------------------------- | ------------------------------------------------------ |
+| `standard` (default) | 1080×1920 | H.264 High 4.1, CRF 20, max 6 Mb/s (buffer 12 Mb) | every new Reel                                         |
+| `compatibility`      | 1080×1920 | H.264 Main 4.0, CRF 23, max 3 Mb/s                | Meta refuses a Standard video (corrective renders: M2) |
+| `fallback`           | 720×1280  | H.264 Main 3.1, CRF 23, max 2 Mb/s                | last resort                                            |
 
-The picture keeps its aspect ratio: the whole picture sits centred on a blurred, darkened copy of itself, or on a dark or light brand colour. Without audio, a silent track is added.
+All profiles: 30 fps constant, yuv420p, closed GOP of 2 s (`-g 60 -keyint_min 60 -sc_threshold 0 -flags +cgop`), BT.709 tags, progressive, square pixels, MP4 with `+faststart` and no edit lists (`-use_editlist 0`). Audio: AAC-LC 128 kb/s, 48 kHz stereo (Meta's IG User Media reference: AAC up to 48 kHz, 1–2 channels, 128 kb/s). `reels.profile` picks the profile for new videos; it is stored on `reel.render.profile` and is not part of the config hash (changing it never drops approval).
+
+The picture keeps its aspect ratio: the whole picture sits centred on a blurred, darkened copy of itself, or on a dark or light brand colour. A Reel without a track carries a silent AAC track (`silentTrack: "aac"`, default) or no audio stream at all (`"none"`, video-only MP4); `reels.silentTrack` sets it for new Reels and it is part of the hash.
+
+**Audio modes** (`reel.audioMode`; older records derive it with `audioModeOf`):
+
+- `automatic` (default, automation): the server picks a licensed track; with none that fits the Reel is rendered silent and `reel.audioNote` says why. It is never turned into a picture post automatically.
+- `manual`: a person picked the track (required).
+- `none`: silent on purpose.
+
+Silent Reels are allowed unless an administrator switches `reels.allowSilentPublish` off (default on since M1); then `none` is refused (`SILENT_REELS_OFF`) and a track-less automatic Reel waits for audio (`waiting_audio`) as before. "Post as a picture" stays a person's explicit choice.
 
 **Pipeline** (`src/social/reels/`):
 
 1. `renderer.js`: sharp composes the still. Zoom effects get a 2× still so the zoom stays smooth.
 2. `ffmpeg.js` builds the argument list and runs `ffmpeg` with `child_process.spawn`. The shell is disabled, there are 2 threads, and the process is killed after 10 min.
-3. `ffprobe` checks the result:
-   - MP4 container, H.264 at 1080×1920 yuv420p and 30 fps;
-   - AAC at 48 kHz;
-   - duration within ±0.35 s;
-   - at most 100 MB;
-   - `moov` before `mdat`, i.e. fast start.
-4. Any problem fails the render with `RENDER_INVALID` and the list of problems.
+3. `ffprobe` (streams + a keyframe packet scan) and an MP4 box walk check the result against the profile:
+   - MP4 container; H.264 with the profile's size, H.264 profile and maximum level; yuv420p; 30 fps and not variable; square pixels; no rotation; progressive;
+   - video bitrate within the profile's cap (+15 %); first frame is a keyframe; keyframes at most 5 s apart (2 s by design);
+   - with audio: AAC-LC, 48 kHz, 1–2 channels, at most 128 kb/s (+10 %), audio and video streams the same length (±0.25 s); without audio only a video-only Reel passes;
+   - duration within ±0.35 s and inside Meta's 3 s–15 min; at most 100 MB;
+   - `moov` before `mdat` (fast start) and no `elst` edit list.
+   - A Reel with a track must be audible (volumedetect max above −45 dB).
+4. Any problem fails the render with `RENDER_INVALID`; the problems and the probe summary are stored on `reel.render.validation` (also on success, `ok: true`).
 
 **Queue:**
 
 - The `social-reel-render` scheduled job runs every minute and never overlaps itself, so one render at a time. It claims the oldest `queued` Reel with a 15-minute lease.
-- A lease that expires (crash or restart) is picked up again, up to 3 attempts.
-- Storage, download and timeout errors are retried. Others fail, and staff can press "Render again".
+- A lease that expires (crash or restart) is picked up again, up to 3 attempts. A render abandoned on its last attempt is marked failed (`RENDER_INTERRUPTED`) by the job (`recoverAbandonedRenders`), so "Render again" works.
+- Storage, download and timeout errors are retried with backoff (1, 2, 4 … min, `reel.render.nextAttemptAt`). Others fail, and staff can press "Render again".
 - A render that finishes after the settings changed is thrown away and its upload deleted.
 - Saving settings starts the job at once (`runJobNow`).
 
@@ -164,6 +177,8 @@ Times are stored in UTC; the CRM shows Asia/Kolkata.
 ## Operations
 
 - **Docker image:** `apk add ffmpeg`, which brings `ffmpeg`, `ffprobe` and libx264. The build checks that libx264 is present.
+- **Real-FFmpeg checks (Docker):** `npm run reels:docker-test` builds `Dockerfile.reels-test` (same `node:22-alpine` + Alpine ffmpeg as production), runs `test/media/*.test.js` (every profile with a track, silent AAC, video-only, a silent "track" refused, zoom on the fallback profile; each re-probed independently) and `npm run reels:probe-report` (before/after FFprobe table: pre-M1 encoder settings vs each profile). No DB, network or paid service. The media tests skip where FFmpeg isn't installed.
+- **M1 migration and stuck-post recovery:** `npm run reels:m1-migrate` (dry run) / `-- --apply`; see [SOCIAL_V3.md](SOCIAL_V3.md).
 - **Self-test after a deploy:** `docker exec aquakartbackend_container npm run reels:selftest`. It renders a test Reel (and the default 10 s still Reel) from a generated picture and tone into the temp folder, checks that a silent track is refused, makes an MP3 preview, reports Aureon health and prints the FFprobe summary; exits 1 if a check fails. Nothing is uploaded or posted.
 - **CPU:** one render at a time, `-threads 2`, `veryfast` preset.
 
@@ -180,6 +195,6 @@ Times are stored in UTC; the CRM shows Asia/Kolkata.
 - the REELS publish branch;
 - scheduling: old `scheduledFor` is never published, due-only, reschedule, cancel, edit or reject cancels, retry and failure alerts, crash recovery.
 
-No FFmpeg runs in the unit tests.
+No FFmpeg runs in the unit tests. `test/socialReelsM1.test.js` covers V3 M1 (profiles, checks, audio modes, recovery, lease owners, fresh attempts, error details, publish states, Story verification); `test/media/` runs real FFmpeg in Docker.
 
 V2 (Aureon library, Stories, SEO, cleanup, campaigns): see [SOCIAL_V2.md](SOCIAL_V2.md).

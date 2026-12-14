@@ -1,0 +1,24 @@
+# Production-equivalent image for the real FFmpeg/FFprobe Reel checks
+# (Social Automation V3 M1): same base image and the same Alpine ffmpeg
+# package as ./Dockerfile. Nothing is uploaded, stored or posted; no DB,
+# no network calls, no paid services.
+#
+#   npm run reels:docker-test
+#   (= docker build -f Dockerfile.reels-test -t aquakart-reels-test . &&
+#      docker run --rm aquakart-reels-test)
+FROM node:22-alpine
+
+WORKDIR /usr/src/app
+
+RUN apk add --no-cache fontconfig ffmpeg \
+    && ffmpeg -hide_banner -encoders | grep -q libx264 \
+    && ffprobe -version >/dev/null
+
+COPY package*.json ./
+RUN npm ci --omit=dev --ignore-scripts
+
+COPY config.js ./
+COPY src ./src
+COPY test/media ./test/media
+
+CMD ["sh", "-c", "ffmpeg -hide_banner -version | head -1 && node --test test/media/*.test.js && node src/scripts/reels-probe-report.js"]

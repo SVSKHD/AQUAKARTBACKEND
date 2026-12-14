@@ -1,11 +1,13 @@
 import { spawn } from "node:child_process";
 import { BlogToolError } from "../../services/mcp/errors.js";
 import {
+  AUDIO_BITRATE_KBPS,
   AUDIO_SAMPLE_RATE,
-  REEL_FPS,
-  REEL_HEIGHT,
-  REEL_WIDTH,
+  META_MAX_BYTES,
+  META_MAX_DURATION,
+  META_MIN_DURATION,
   clipPlan,
+  profileOf,
 } from "./settings.js";
 
 // FFmpeg/FFprobe for Reels. The executables come from the Docker image
@@ -17,15 +19,19 @@ export const FFMPEG = "ffmpeg";
 export const FFPROBE = "ffprobe";
 // Instagram accepts Reels up to 300 MB; Cloudinary's upload limit is lower.
 export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+// Keyframe every 2 s (Meta: 2-5 s); the check allows up to 5 s.
+export const GOP_SECONDS = 2;
+export const MAX_KEYFRAME_GAP_SEC = 5;
 const ZOOM = 0.08; // slow zoom: 8% over the whole video
 
 const fixed = (value) => Number(value).toFixed(3);
 
-// Video: the still (already 1080x1920, or 2x for zoom) with the effect and
-// the optional fade in from / out to black.
-const videoChain = (config) => {
+// Video: the still (already the profile's size, or 2x for zoom) with the
+// effect and the optional fade in from / out to black.
+const videoChain = (config, profile) => {
   const d = config.durationSec;
-  const frames = Math.round(d * REEL_FPS);
+  const { width, height, fps } = profile;
+  const frames = Math.round(d * fps);
   const parts = [];
   if (config.effect === "zoom_in" || config.effect === "zoom_out") {
     const z =
@@ -33,10 +39,10 @@ const videoChain = (config) => {
         ? `1+${ZOOM}*on/${frames - 1}`
         : `${1 + ZOOM}-${ZOOM}*on/${frames - 1}`;
     parts.push(
-      `zoompan=z='${z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${REEL_WIDTH}x${REEL_HEIGHT}:fps=${REEL_FPS}`,
+      `zoompan=z='${z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${width}x${height}:fps=${fps}`,
     );
   } else {
-    parts.push(`scale=${REEL_WIDTH}:${REEL_HEIGHT}`, `fps=${REEL_FPS}`);
+    parts.push(`scale=${width}:${height}`, `fps=${fps}`);
   }
   parts.push("setsar=1");
   if (config.fadeVideo) {
@@ -77,16 +83,25 @@ const audioChain = (config) => {
   return `[1:a]${parts.join(",")}[a]`;
 };
 
+// Does the rendered Reel carry an audio stream? A track always; without
+// one, a silent AAC track unless the Reel is video-only.
+export const expectsAudio = (config) =>
+  Boolean(config?.audio) || config?.silentTrack !== "none";
+
 // Full ffmpeg argument list. `stillPath` is the prepared frame, `audioPath`
-// the downloaded audio file or null for a silent track.
+// the downloaded audio file or null (silent AAC track or video-only).
 export const buildRenderArgs = ({
   config,
+  profile: profileId,
   stillPath,
   audioPath,
   outPath,
   comment,
 }) => {
+  const profile = profileOf(profileId);
   const d = fixed(config.durationSec);
+  const withAudio = Boolean(audioPath) || expectsAudio(config);
+  const gop = String(profile.fps * GOP_SECONDS);
   return [
     "-hide_banner",
     "-nostdin",
@@ -96,57 +111,86 @@ export const buildRenderArgs = ({
     "-loop",
     "1",
     "-framerate",
-    String(REEL_FPS),
+    String(profile.fps),
     "-t",
     d,
     "-i",
     stillPath,
     ...(audioPath
       ? ["-i", audioPath]
-      : [
-          "-f",
-          "lavfi",
-          "-t",
-          d,
-          "-i",
-          `anullsrc=channel_layout=stereo:sample_rate=${AUDIO_SAMPLE_RATE}`,
-        ]),
+      : withAudio
+        ? [
+            "-f",
+            "lavfi",
+            "-t",
+            d,
+            "-i",
+            `anullsrc=channel_layout=stereo:sample_rate=${AUDIO_SAMPLE_RATE}`,
+          ]
+        : []),
     "-filter_complex",
-    `${videoChain(config)};${audioChain(config)}`,
+    withAudio
+      ? `${videoChain(config, profile)};${audioChain(audioPath ? config : { ...config, audio: null })}`
+      : videoChain(config, profile),
     "-map",
     "[v]",
-    "-map",
-    "[a]",
+    ...(withAudio ? ["-map", "[a]"] : []),
     "-c:v",
     "libx264",
     "-preset",
     "veryfast",
     "-crf",
-    "20",
+    String(profile.crf),
+    "-maxrate",
+    `${profile.maxrateKbps}k`,
+    "-bufsize",
+    `${profile.bufsizeKbps}k`,
     "-profile:v",
-    "high",
+    profile.profile,
     "-level:v",
-    "4.1",
+    profile.level,
     "-pix_fmt",
     "yuv420p",
     "-r",
-    String(REEL_FPS),
+    String(profile.fps),
     "-g",
-    String(REEL_FPS * 2),
-    "-c:a",
-    "aac",
-    "-b:a",
-    "160k",
-    "-ar",
-    String(AUDIO_SAMPLE_RATE),
-    "-ac",
-    "2",
+    gop,
+    "-keyint_min",
+    gop,
+    "-sc_threshold",
+    "0",
+    "-flags",
+    "+cgop",
+    "-colorspace",
+    "bt709",
+    "-color_primaries",
+    "bt709",
+    "-color_trc",
+    "bt709",
+    "-color_range",
+    "tv",
+    ...(withAudio
+      ? [
+          "-c:a",
+          "aac",
+          "-profile:a",
+          "aac_low",
+          "-b:a",
+          `${AUDIO_BITRATE_KBPS}k`,
+          "-ar",
+          String(AUDIO_SAMPLE_RATE),
+          "-ac",
+          "2",
+        ]
+      : ["-an"]),
     "-t",
     d,
     "-threads",
     "2",
     "-movflags",
     "+faststart",
+    "-use_editlist",
+    "0",
     ...(comment ? ["-metadata", `comment=${comment}`] : []),
     outPath,
   ];
@@ -159,6 +203,19 @@ export const buildProbeArgs = (path) => [
   "json",
   "-show_format",
   "-show_streams",
+  path,
+];
+
+// Keyframe times of the first video stream (packet flags "K").
+export const buildKeyframeArgs = (path) => [
+  "-v",
+  "error",
+  "-select_streams",
+  "v:0",
+  "-show_entries",
+  "packet=pts_time,flags",
+  "-print_format",
+  "json",
   path,
 ];
 
@@ -234,6 +291,40 @@ export const probeFile = async (path, run = runProcess) => {
   }
 };
 
+// Keyframe times (seconds) from ffprobe's packet list, measured from the
+// stream's first frame. With B-frames and no edit list (Meta wants none)
+// the first frame's pts is the composition delay (e.g. 2 frames), not 0;
+// measuring from it keeps "starts on a keyframe" true for a valid video and
+// false when the first frame isn't a keyframe.
+export const parseKeyframes = (probe) => {
+  const packets = (probe?.packets || [])
+    .map((p) => ({
+      time: Number(p.pts_time),
+      key: String(p.flags || "").includes("K"),
+    }))
+    .filter((p) => Number.isFinite(p.time));
+  if (!packets.length) return [];
+  const start = packets.reduce((min, p) => Math.min(min, p.time), Infinity);
+  return packets
+    .filter((p) => p.key)
+    .map((p) => Math.round((p.time - start) * 1e6) / 1e6)
+    .sort((x, y) => x - y);
+};
+
+export const probeKeyframes = async (path, run = runProcess) => {
+  const { stdout } = await run(FFPROBE, buildKeyframeArgs(path), {
+    timeoutMs: 60000,
+  });
+  try {
+    return parseKeyframes(JSON.parse(stdout));
+  } catch (_error) {
+    throw new BlogToolError(
+      "PROBE_FAILED",
+      "ffprobe returned unreadable keyframe output",
+    );
+  }
+};
+
 const rate = (value) => {
   const [a, b] = String(value || "0/1")
     .split("/")
@@ -241,27 +332,81 @@ const rate = (value) => {
   return b ? a / b : a;
 };
 
-// Top-level MP4 boxes: fast start means "moov" comes before "mdat".
-export const moovBeforeMdat = (buffer) => {
-  let offset = 0;
-  let moov = -1;
-  let mdat = -1;
-  while (offset + 8 <= buffer.length) {
+// MP4 boxes. Containers we walk into to find nested boxes.
+const CONTAINER_BOXES = new Set(["moov", "trak", "edts", "mdia", "minf"]);
+const walkBoxes = (buffer, start, end, visit, depth = 0) => {
+  let offset = start;
+  while (offset + 8 <= end) {
     let size = buffer.readUInt32BE(offset);
     const type = buffer.toString("latin1", offset + 4, offset + 8);
-    if (size === 1 && offset + 16 <= buffer.length)
+    let header = 8;
+    if (size === 1 && offset + 16 <= end) {
       size = Number(buffer.readBigUInt64BE(offset + 8));
-    if (type === "moov" && moov < 0) moov = offset;
-    if (type === "mdat" && mdat < 0) mdat = offset;
-    if (size < 8) break;
+      header = 16;
+    } else if (size === 0) size = end - offset;
+    if (size < header) break;
+    visit(type, offset, depth);
+    if (CONTAINER_BOXES.has(type) && depth < 6)
+      walkBoxes(
+        buffer,
+        offset + header,
+        Math.min(offset + size, end),
+        visit,
+        depth + 1,
+      );
     offset += size;
   }
+};
+
+// Top-level MP4 boxes: fast start means "moov" comes before "mdat".
+export const moovBeforeMdat = (buffer) => {
+  let moov = -1;
+  let mdat = -1;
+  walkBoxes(buffer, 0, buffer.length, (type, offset, depth) => {
+    if (depth !== 0) return;
+    if (type === "moov" && moov < 0) moov = offset;
+    if (type === "mdat" && mdat < 0) mdat = offset;
+  });
   return moov >= 0 && mdat >= 0 && moov < mdat;
 };
 
+// Edit lists (moov/trak/edts/elst): Meta asks for none.
+export const hasEditList = (buffer) => {
+  let found = false;
+  walkBoxes(buffer, 0, buffer.length, (type) => {
+    if (type === "elst") found = true;
+  });
+  return found;
+};
+
+const rotationOf = (stream) => {
+  const side = (stream?.side_data_list || []).find(
+    (item) => item.rotation !== undefined,
+  );
+  const value = Number(side?.rotation ?? stream?.tags?.rotate ?? 0);
+  return Number.isFinite(value) ? value : 0;
+};
+const LEVELS = { 3.1: 31, "4.0": 40, 4.1: 41, 4.2: 42 };
+const round2 = (value) => Math.round(value * 100) / 100;
+
 // Instagram Reel checks on ffprobe's answer. Returns the stream summary and
 // a list of problems (empty when the video is good).
-export const checkReelProbe = (probe, { durationSec, bytes, buffer }) => {
+//   profile     - the encoding profile the video was made with
+//   expectAudio - the Reel should carry an audio stream (a track, or the
+//                 silent AAC track); a video-only Reel is fine without one
+//   keyframes   - keyframe times from probeKeyframes (optional)
+export const checkReelProbe = (
+  probe,
+  {
+    durationSec,
+    bytes,
+    buffer,
+    profile: profileId,
+    expectAudio = true,
+    keyframes = null,
+  },
+) => {
+  const profile = profileOf(profileId);
   const streams = probe?.streams || [];
   const video = streams.find((s) => s.codec_type === "video");
   const audio = streams.find((s) => s.codec_type === "audio");
@@ -269,46 +414,144 @@ export const checkReelProbe = (probe, { durationSec, bytes, buffer }) => {
   const problems = [];
   if (!String(probe?.format?.format_name || "").includes("mp4"))
     problems.push("Container is not MP4");
+  let fps = null;
+  let videoBitRate = null;
+  let maxGap = null;
   if (!video) problems.push("No video stream");
   else {
     if (video.codec_name !== "h264") problems.push("Video is not H.264");
-    if (video.width !== REEL_WIDTH || video.height !== REEL_HEIGHT)
-      problems.push(`Video is ${video.width}x${video.height}, not 1080x1920`);
+    if (video.width !== profile.width || video.height !== profile.height)
+      problems.push(
+        `Video is ${video.width}x${video.height}, not ${profile.width}x${profile.height}`,
+      );
     if (video.pix_fmt !== "yuv420p")
-      problems.push("Pixel format is not yuv420p");
+      problems.push("Pixel format is not yuv420p (4:2:0)");
+    fps = rate(video.avg_frame_rate || video.r_frame_rate);
+    if (Math.abs(fps - profile.fps) > 0.5)
+      problems.push(`Frame rate is ${round2(fps)} fps, not ${profile.fps}`);
     if (
-      Math.abs(rate(video.avg_frame_rate || video.r_frame_rate) - REEL_FPS) >
-      0.5
+      video.r_frame_rate &&
+      video.avg_frame_rate &&
+      Math.abs(rate(video.r_frame_rate) - rate(video.avg_frame_rate)) > 0.5
     )
-      problems.push("Frame rate is not 30 fps");
+      problems.push("Frame rate is variable");
+    const sar = String(video.sample_aspect_ratio || "1:1");
+    if (sar !== "1:1" && sar !== "0:1")
+      problems.push(`Pixels are not square (SAR ${sar})`);
+    if (rotationOf(video) !== 0)
+      problems.push("Video carries a rotation; it must be upright");
+    if (
+      video.field_order &&
+      !["progressive", "unknown"].includes(video.field_order)
+    )
+      problems.push("Video is interlaced");
+    const wantedProfile = profile.profile === "high" ? "High" : "Main";
+    if (video.profile && video.profile !== wantedProfile)
+      problems.push(`H.264 profile is ${video.profile}, not ${wantedProfile}`);
+    const level = Number(video.level);
+    if (Number.isFinite(level) && level > (LEVELS[profile.level] || 41))
+      problems.push(`H.264 level ${level / 10} is above ${profile.level}`);
+    videoBitRate = Number(video.bit_rate) || null;
+    // A short still-image video's average can sit near the cap; allow 15%.
+    if (videoBitRate && videoBitRate > profile.maxrateKbps * 1000 * 1.15)
+      problems.push(
+        `Video bitrate ${Math.round(videoBitRate / 1000)} kb/s is above ${profile.maxrateKbps} kb/s`,
+      );
+    if (Array.isArray(keyframes)) {
+      if (!keyframes.length) problems.push("No keyframes found");
+      else {
+        // The last stretch runs to the video stream's own end (the file's
+        // duration also counts the start delay and the audio).
+        const streamEnd = Number(video.duration);
+        const end =
+          Number.isFinite(streamEnd) && streamEnd > 0 ? streamEnd : duration;
+        const points = [...keyframes, Math.max(end, keyframes.at(-1))];
+        maxGap = 0;
+        for (let i = 1; i < points.length; i += 1)
+          maxGap = Math.max(maxGap, points[i] - points[i - 1]);
+        maxGap = round2(maxGap);
+        if (keyframes[0] > 0.05)
+          problems.push("Video doesn't start on a keyframe");
+        if (maxGap > MAX_KEYFRAME_GAP_SEC)
+          problems.push(
+            `Keyframes are ${maxGap} s apart (at most ${MAX_KEYFRAME_GAP_SEC} s)`,
+          );
+      }
+    }
+    const videoDuration = Number(video.duration);
+    if (
+      Number.isFinite(videoDuration) &&
+      Math.abs(videoDuration - durationSec) > 0.35
+    )
+      problems.push(
+        `Video stream is ${videoDuration.toFixed(2)} s, expected ${durationSec} s`,
+      );
   }
-  if (!audio) problems.push("No audio stream");
-  else {
+  const audioBitRate = Number(audio?.bit_rate) || null;
+  if (audio) {
     if (audio.codec_name !== "aac") problems.push("Audio is not AAC");
+    if (audio.profile && audio.profile !== "LC")
+      problems.push(`AAC profile is ${audio.profile}, not LC`);
     if (Number(audio.sample_rate) !== AUDIO_SAMPLE_RATE)
       problems.push("Audio is not 48 kHz");
-  }
+    if (
+      audio.channels !== undefined &&
+      !(audio.channels >= 1 && audio.channels <= 2)
+    )
+      problems.push(`Audio has ${audio.channels} channels (1 or 2 allowed)`);
+    // AAC's average can overshoot its target slightly; Meta lists 128 kb/s.
+    if (audioBitRate && audioBitRate > AUDIO_BITRATE_KBPS * 1000 * 1.1)
+      problems.push(
+        `Audio bitrate ${Math.round(audioBitRate / 1000)} kb/s is above ${AUDIO_BITRATE_KBPS} kb/s`,
+      );
+    const audioDuration = Number(audio.duration);
+    const videoDuration = Number(video?.duration);
+    if (
+      Number.isFinite(audioDuration) &&
+      Number.isFinite(videoDuration) &&
+      Math.abs(audioDuration - videoDuration) > 0.25
+    )
+      problems.push(
+        `Audio (${audioDuration.toFixed(2)} s) and video (${videoDuration.toFixed(2)} s) lengths differ`,
+      );
+  } else if (expectAudio) problems.push("No audio stream");
   if (Math.abs(duration - durationSec) > 0.35)
     problems.push(
       `Video is ${duration.toFixed(2)} s long, expected ${durationSec} s`,
     );
-  if (!bytes || bytes > MAX_VIDEO_BYTES)
+  if (duration < META_MIN_DURATION || duration > META_MAX_DURATION)
+    problems.push("Video length is outside Instagram's 3 s to 15 min");
+  if (!bytes || bytes > Math.min(MAX_VIDEO_BYTES, META_MAX_BYTES))
     problems.push("Video file is too large");
-  if (buffer && !moovBeforeMdat(buffer))
-    problems.push("Video is not fast-start (moov after mdat)");
+  let editList = null;
+  if (buffer) {
+    if (!moovBeforeMdat(buffer))
+      problems.push("Video is not fast-start (moov after mdat)");
+    editList = hasEditList(buffer);
+    if (editList) problems.push("Video has an edit list");
+  }
   return {
     problems,
     summary: {
-      durationSec: Math.round(duration * 100) / 100,
+      profile: profile.id,
+      durationSec: round2(duration),
       width: video?.width ?? null,
       height: video?.height ?? null,
-      fps: video
-        ? Math.round(rate(video.avg_frame_rate || video.r_frame_rate) * 100) /
-          100
-        : null,
+      fps: fps === null ? null : round2(fps),
       videoCodec: video?.codec_name || null,
+      videoProfile: video?.profile || null,
+      videoLevel: Number.isFinite(Number(video?.level))
+        ? Number(video.level) / 10
+        : null,
+      videoBitRate,
+      maxKeyframeGapSec: maxGap,
       audioCodec: audio?.codec_name || null,
+      audioProfile: audio?.profile || null,
       audioSampleRate: audio ? Number(audio.sample_rate) : null,
+      audioChannels: audio?.channels ?? null,
+      audioBitRate,
+      hasAudio: Boolean(audio),
+      editList,
       bytes,
     },
   };

@@ -675,6 +675,9 @@ test("A render finishing after the settings changed is thrown away; failures ret
   const retry = await t.reels.renderNext();
   assert.equal(retry.retry, true);
   assert.equal((await t.raw(other.postId)).reel.render.status, "queued");
+  // V3 M1: a retried render waits for its backoff.
+  assert.equal((await t.reels.renderNext()).rendered, 0);
+  t.clock.advance(2 * 60000);
   t.renderer.fail = Object.assign(
     new Error("The video failed its checks: No audio stream"),
     { code: "RENDER_INVALID" },
@@ -976,8 +979,17 @@ test("Publish blockers explain what's missing", () => {
     reel: { ready: false },
     checks: { problems: [{ check: "video", message: "x" }] },
   };
+  // Silent Reels are on by default (V3 M1)...
   assert.deepEqual(
     publishBlockers(view, { instagramConfigured: false }).map((b) => b.code),
+    ["SOCIAL_POST_NOT_APPROVED", "INSTAGRAM_NOT_CONFIGURED", "REEL_NOT_READY"],
+  );
+  // ...and a track is required only when an administrator switched them off.
+  assert.deepEqual(
+    publishBlockers(view, {
+      instagramConfigured: false,
+      allowSilentPublish: false,
+    }).map((b) => b.code),
     [
       "SOCIAL_POST_NOT_APPROVED",
       "INSTAGRAM_NOT_CONFIGURED",
@@ -985,7 +997,6 @@ test("Publish blockers explain what's missing", () => {
       "REEL_NOT_READY",
     ],
   );
-  // Silent Reels only when an administrator allowed them.
   assert.deepEqual(
     publishBlockers(view, {
       instagramConfigured: false,
@@ -1067,6 +1078,9 @@ const pictureReels = (t, made) =>
     fetchImage: async () => Buffer.from("img"),
     fetchAudio: async () => Buffer.from("ID3audio"),
     clock: t.clock.now,
+    getSettings: async () => ({
+      social: { reels: { allowSilentPublish: !t.silentOff } },
+    }),
     log: { log: () => {}, error: () => {} },
     makeFeedMedia: async (art) => {
       made.push(art.sha256);
@@ -1124,6 +1138,7 @@ test("Post as a picture: 9:16 artwork gets a 4:5 version, can be approved, and a
 
 test("A waiting-for-audio Reel can be posted as a picture instead", async () => {
   const t = setup();
+  t.silentOff = true;
   const reels = pictureReels(t, []);
   const post = await reelArtPost(t);
   const { post: waiting } = await reels.saveReel(
