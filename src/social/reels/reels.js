@@ -5,7 +5,15 @@ import {
   isReelArtwork,
   revisionOf,
 } from "../../services/mcp/socialTools.js";
-import { normalizeReelConfig, reelConfigHash } from "./settings.js";
+import {
+  AUDIO_MODES,
+  DEFAULT_PROFILE,
+  PROFILE_IDS,
+  audioModeOf,
+  normalizeReelConfig,
+  reelConfigHash,
+} from "./settings.js";
+import { errorRecord } from "../../services/mcp/metaErrors.js";
 import { defaultSegment } from "../audio/recommend.js";
 import { REEL_FOLDER } from "./storage.js";
 import { audioView } from "./audioLibrary.js";
@@ -20,6 +28,10 @@ export { reelView, reelVideoReady };
 // "Post as a picture" (usePicture) also works for 9:16 Reel artwork: the
 // post gets a 4:5 feed version (makeFeedMedia) and keeps the original in
 // post.reelArtwork, which a later Reel uses again.
+// Audio modes (V3 M1): automatic (the server picks a licensed track; when
+// none fits the Reel is silent), manual (a person picked the track) and
+// none (silent on purpose). Silent Reels are allowed unless an administrator
+// switched them off; then a track-less automatic Reel waits for audio.
 
 const MAX_RENDER_ATTEMPTS = 3;
 const RENDER_LEASE_MS = 15 * 60 * 1000;
@@ -34,6 +46,27 @@ const RETRYABLE_RENDER = new Set([
 ]);
 
 const sha256 = (buffer) => createHash("sha256").update(buffer).digest("hex");
+// Retried renders wait 1, 2, 4... minutes.
+const renderBackoffMs = (attempts) =>
+  Math.min(2 ** Math.max(0, attempts - 1) * 60000, 15 * 60000);
+export const NO_TRACK_NOTE =
+  "No licensed track in the Audio Library fits this post yet, so the Reel is silent";
+
+// Which audio mode a save asks for. Older callers send autoAudio or just a
+// track (or nothing).
+const requestedMode = (input) => {
+  if (input?.audioMode !== undefined) {
+    if (!AUDIO_MODES.includes(input.audioMode))
+      throw new BlogToolError(
+        "VALIDATION_FAILED",
+        `audioMode must be one of ${AUDIO_MODES.join(", ")}`,
+        { field: "audioMode" },
+      );
+    return input.audioMode;
+  }
+  if (input?.autoAudio === true) return "automatic";
+  return input?.audio?.audioId ? "manual" : "none";
+};
 
 export const createReelService = ({
   store,
@@ -115,11 +148,15 @@ export const createReelService = ({
         );
   };
 
+  const reelSettings = async () =>
+    (await getSettings().catch(() => ({})))?.social?.reels || {};
+  // Silent Reels are on unless an administrator switched them off.
   const allowSilent = async () =>
-    Boolean(
-      (await getSettings().catch(() => ({})))?.social?.reels
-        ?.allowSilentPublish,
-    );
+    (await reelSettings()).allowSilentPublish !== false;
+  const profileSetting = async () => {
+    const id = (await reelSettings()).profile;
+    return PROFILE_IDS.includes(id) ? id : DEFAULT_PROFILE;
+  };
   const topicOf = (post) => post.campaign?.topic || post.title || "";
 
   // A track for a Reel the server picks the audio for (automation, or "Pick
@@ -171,9 +208,31 @@ export const createReelService = ({
       // A picture made from Reel artwork goes back to the 9:16 original.
       const art = loaded.reelArtwork?.sha256 ? loaded.reelArtwork : null;
       const post = art ? { ...loaded, media: art } : loaded;
-      const autoAudio = config?.autoAudio === true;
-      let input = config || {};
+      const settings = await reelSettings();
+      const silentOk = settings.allowSilentPublish !== false;
+      const audioMode = requestedMode(config);
+      const autoAudio = audioMode === "automatic";
+      let input = {
+        ...(config || {}),
+        silentTrack:
+          config?.silentTrack ??
+          (settings.silentTrack === "none" ? "none" : "aac"),
+      };
       let pick = null;
+      if (audioMode === "none") {
+        if (!silentOk)
+          throw new BlogToolError(
+            "SILENT_REELS_OFF",
+            "Silent Reels are switched off in Blog Automation → Settings; pick a track or use automatic audio",
+          );
+        input = { ...input, audio: null };
+      }
+      if (audioMode === "manual" && !input.audio?.audioId)
+        throw new BlogToolError(
+          "VALIDATION_FAILED",
+          "Pick a track from the Audio Library",
+          { field: "audio.audioId" },
+        );
       if (autoAudio && !input.audio?.audioId) {
         pick = await pickAudio(post, Number(input.durationSec) || 10, {
           fade: input.audioFade !== false,
@@ -187,7 +246,14 @@ export const createReelService = ({
         ? await audioLibrary.load(input.audio.audioId).catch(() => null)
         : null;
       const normalized = normalizeReelConfig(input, audio);
-      const waiting = !normalized.audio && !(await allowSilent());
+      // Only an automatic Reel with no fitting track while silent Reels are
+      // off waits for audio; otherwise it is rendered silent.
+      const waiting = !normalized.audio && !silentOk;
+      const audioNote =
+        autoAudio && !normalized.audio && !waiting ? NO_TRACK_NOTE : null;
+      const profile = PROFILE_IDS.includes(settings.profile)
+        ? settings.profile
+        : DEFAULT_PROFILE;
       const hash = reelConfigHash(normalized, {
         imageSha: post.media.sha256,
         audioSha: audio?.sha256,
@@ -200,7 +266,7 @@ export const createReelService = ({
         ["queued", "rendering", "ready", "waiting_audio"].includes(
           renderStatus,
         ) &&
-        Boolean(post.reel?.autoAudio) === autoAudio
+        audioModeOf(post.reel) === audioMode
       )
         return { post, unchanged: true };
 
@@ -225,6 +291,9 @@ export const createReelService = ({
             "reel.config": normalized,
             "reel.configHash": hash,
             "reel.autoAudio": autoAudio,
+            "reel.audioMode": audioMode,
+            "reel.audioNote": audioNote,
+            "reel.shareToFeed": settings.shareToFeed !== false,
             "reel.audioPick": pick
               ? { reasons: pick.reasons, pickedAt: now }
               : null,
@@ -234,6 +303,7 @@ export const createReelService = ({
               status: waiting ? "waiting_audio" : "queued",
               configHash: hash,
               attempts: 0,
+              profile,
               queuedAt: now,
             },
           },
@@ -243,7 +313,9 @@ export const createReelService = ({
               ctx.auth.adminUserId,
               waiting
                 ? "reel settings changed; waiting for audio"
-                : "reel settings changed; video queued",
+                : audioNote
+                  ? "reel settings changed; no fitting track, silent video queued"
+                  : "reel settings changed; video queued",
             ),
           ),
         },
@@ -273,6 +345,7 @@ export const createReelService = ({
         metadata: {
           configHash: hash,
           audioId: normalized.audio?.audioId || null,
+          audioMode,
         },
       });
       if (!waiting) await kickRender().catch(() => {});
@@ -283,12 +356,57 @@ export const createReelService = ({
     // library has a usable track, pick it and queue the video. Runs with the
     // render job and after every new library track. Never touches a Reel a
     // person set the audio for.
+    // With silent Reels allowed (the default), a waiting Reel with no
+    // fitting track is queued as a silent video instead of waiting forever.
     async resumeWaitingForAudio({ max = 10 } = {}) {
       const waiting = await store.findWaitingForAudio(max);
       let resumed = 0;
+      const silentOk = waiting.length ? await allowSilent() : false;
+      const profile = waiting.length ? await profileSetting() : DEFAULT_PROFILE;
       for (const post of waiting) {
         const config = post.reel?.config || {};
         const pick = await pickAudio(post, config.durationSec || 10);
+        if (!pick && silentOk) {
+          const normalized = normalizeReelConfig(
+            { ...config, audio: null },
+            null,
+          );
+          const hash = reelConfigHash(normalized, {
+            imageSha: post.media?.sha256,
+          });
+          const now = clock();
+          const updated = await store.updateSocialPost(
+            String(post._id),
+            {
+              "reel.render.status": "waiting_audio",
+              updatedAt: post.updatedAt ?? null,
+            },
+            {
+              $set: {
+                "reel.config": normalized,
+                "reel.configHash": hash,
+                "reel.audioMode": "automatic",
+                "reel.audioNote": NO_TRACK_NOTE,
+                "reel.render": {
+                  status: "queued",
+                  configHash: hash,
+                  attempts: 0,
+                  profile,
+                  queuedAt: now,
+                },
+              },
+              $push: pushHistory(
+                event(
+                  post.status,
+                  null,
+                  "no fitting track; silent video queued (silent Reels are on)",
+                ),
+              ),
+            },
+          );
+          if (updated) resumed += 1;
+          continue;
+        }
         if (!pick) break; // nothing in the library yet
         const { reasons, ...clip } = pick;
         const audio = await audioLibrary.load(clip.audioId).catch(() => null);
@@ -313,10 +431,13 @@ export const createReelService = ({
               "reel.config": normalized,
               "reel.configHash": hash,
               "reel.audioPick": { reasons, pickedAt: now },
+              "reel.audioMode": "automatic",
+              "reel.audioNote": null,
               "reel.render": {
                 status: "queued",
                 configHash: hash,
                 attempts: 0,
+                profile,
                 queuedAt: now,
               },
             },
@@ -364,6 +485,7 @@ export const createReelService = ({
               status: "queued",
               configHash: post.reel.configHash,
               attempts: 0,
+              profile: post.reel.render?.profile || (await profileSetting()),
               queuedAt: clock(),
             },
           },
@@ -493,6 +615,25 @@ export const createReelService = ({
 
     // One render (the scheduled job calls this; concurrency is one because
     // the job never overlaps itself and each render holds a lease).
+    // Renders left in "rendering" by a crash after their last attempt can't
+    // be claimed again: mark them failed so "Render again" works.
+    async recoverAbandonedRenders() {
+      const now = clock();
+      const count = await store.failAbandonedRenders?.(
+        now,
+        MAX_RENDER_ATTEMPTS,
+        {
+          code: "RENDER_INTERRUPTED",
+          message:
+            "The server restarted while the video was being made; use Render again",
+          at: now,
+          retryable: false,
+          step: "rendering",
+        },
+      );
+      return { failed: count || 0 };
+    },
+
     async renderNext() {
       const now = clock();
       const post = await store.claimReelRender(
@@ -504,6 +645,9 @@ export const createReelService = ({
       const postId = String(post._id);
       const hash = post.reel.configHash;
       const started = Date.now();
+      const profile = PROFILE_IDS.includes(post.reel.render?.profile)
+        ? post.reel.render.profile
+        : await profileSetting();
       try {
         const config = post.reel.config;
         if (!config.audio?.audioId && !(await allowSilent()))
@@ -521,6 +665,7 @@ export const createReelService = ({
           image,
           audio,
           config,
+          profile,
           comment: `aquakart-reel:${postId}:${hash.slice(0, 16)}`,
         });
         const stored = await storage.uploadVideo(buffer, {
@@ -535,6 +680,14 @@ export const createReelService = ({
               "reel.render.finishedAt": clock(),
               "reel.render.lockedUntil": null,
               "reel.render.error": null,
+              "reel.render.profile": profile,
+              "reel.render.validation": {
+                profile,
+                ok: true,
+                problems: [],
+                checkedAt: clock(),
+                summary,
+              },
               "reel.render.video": {
                 publicId: stored.publicId,
                 url: stored.url,
@@ -548,6 +701,15 @@ export const createReelService = ({
                 audioSampleRate: summary.audioSampleRate,
                 audioMaxDb: summary.audioMaxDb ?? null,
                 audioMeanDb: summary.audioMeanDb ?? null,
+                profile,
+                videoProfile: summary.videoProfile ?? null,
+                videoLevel: summary.videoLevel ?? null,
+                videoBitRate: summary.videoBitRate ?? null,
+                maxKeyframeGapSec: summary.maxKeyframeGapSec ?? null,
+                audioProfile: summary.audioProfile ?? null,
+                audioChannels: summary.audioChannels ?? null,
+                audioBitRate: summary.audioBitRate ?? null,
+                hasAudio: Boolean(summary.hasAudio),
                 sha256: sha256(buffer),
                 renderedAt: clock(),
               },
@@ -583,14 +745,32 @@ export const createReelService = ({
                 "reel.render.status": retry ? "queued" : "failed",
                 "reel.render.lockedUntil": null,
                 "reel.render.finishedAt": retry ? null : clock(),
-                "reel.render.error": {
-                  code,
-                  message: String(caught?.message || "Render failed").slice(
-                    0,
-                    400,
-                  ),
-                  at: clock(),
-                },
+                "reel.render.nextAttemptAt": retry
+                  ? new Date(
+                      clock().getTime() +
+                        renderBackoffMs(post.reel.render.attempts || 1),
+                    )
+                  : null,
+                "reel.render.error": errorRecord(
+                  {
+                    ...caught,
+                    code,
+                    message: caught?.message || "Render failed",
+                    retryable: retry,
+                  },
+                  { step: "rendering", at: clock() },
+                ),
+                ...(code === "RENDER_INVALID" && caught?.details?.problems
+                  ? {
+                      "reel.render.validation": {
+                        profile,
+                        ok: false,
+                        problems: caught.details.problems.slice(0, 20),
+                        checkedAt: clock(),
+                        summary: caught.details.summary || null,
+                      },
+                    }
+                  : {}),
               },
             },
           )

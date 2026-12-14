@@ -10,7 +10,7 @@ Builds on [SOCIAL_REELS.md](SOCIAL_REELS.md). Nothing in V2 publishes on its own
 | Signed streaming                  | `src/social/audio/streamToken.js`, `src/routes/socialAudioStream.js`                          | `GET/HEAD /v1/social/audio/:id/stream?exp&sig`. Supports Range requests. Links are HMAC-signed with a key derived from `JWT_SECRET` and expire after 2 h. The browser never sees storage paths or credentials.                                                                                                                                   |
 | Provider order and fallback       | `settings.social.audio.providerOrder`                                                         | The first healthy provider stores new files. Import from https only, from hosts listed in `importHosts`.                                                                                                                                                                                                                                         |
 | Recommendation                    | `src/social/audio/recommend.js`                                                               | Scores tracks by mood and word overlap with the topic. Recently and often used tracks score lower, so the same one isn't repeated. Long tracks start after a 10% intro.                                                                                                                                                                          |
-| Non-blocking audio                | `reels.saveReel`, `resumeWaitingForAudio`                                                     | With no audio, a Reel's render status is `waiting_audio`. Blog, artwork, SEO and caption work carry on. Adding a track resumes the render, with no new artwork and no repeated paid requests. Publishing is blocked (`AUDIO_REQUIRED`) unless `allowSilentPublish` is on.                                                                        |
+| Non-blocking audio                | `reels.saveReel`, `resumeWaitingForAudio`                                                     | V3 M1: with no fitting track an automatic Reel is rendered silent (silent Reels are on by default). Only when `allowSilentPublish` is switched off does it wait (`waiting_audio`) and publishing is blocked (`AUDIO_REQUIRED`). No new artwork and no repeated paid requests either way.                                                         |
 | 1080×1920 artwork                 | `src/content/lib/banner.js` (`PHOTO_FRAMES.reel`), `src/content/channels/instagram/stages.js` | OpenAI 1024x1536, then the official logo is composited (never redrawn), within safe areas. Square output is unchanged; `settings.social.reels.automatic=false` brings the square drafts back.                                                                                                                                                    |
 | Reel checks                       | `src/social/reels/renderer.js`, `ffmpeg.js`                                                   | 10 s still image (no zoom, no fades) by default, then FFprobe validation. A Reel with audio must peak above −45 dB, otherwise it is `RENDER_INVALID`.                                                                                                                                                                                            |
 | Story                             | `src/social/storyPublisher.js`                                                                | After a Reel publishes (`share_to_feed`), the same video is posted as a Story, tracked separately. Idempotent: the container id is saved first, and a container that may already be published is reconciled from the account's live Stories, otherwise it becomes `uncertain`. Up to 6 attempts with backoff. A person can retry only the Story. |
@@ -57,12 +57,12 @@ attached as `post.reelArtwork` (`ctx.reelArtworkMediaId` from the automation
 facade only). The Reel and picture Stories use the 9:16 artwork. Both have the
 logo in its own reserved zone; the validate step checks both sizes.
 
-### Picture instead of a Reel (no audio)
+### Picture instead of a Reel (a person's choice)
 
-When an automatic post is prepared and the Audio Library has no usable track
-(and silent Reels are off), it is not left "waiting for audio": it becomes a
-picture post ready for approval. `POST /:id/picture` does the same for any
-post (also a Reel waiting for audio). 9:16 Reel artwork can't be a feed
+V3 M1: automatic posts are no longer turned into picture posts when the Audio
+Library has no usable track; they become silent Reels (see
+[SOCIAL_REELS.md](SOCIAL_REELS.md), audio modes). `POST /:id/picture` ("Post
+as a picture") stays available for any post, also a Reel. 9:16 Reel artwork can't be a feed
 picture, so the server makes a 4:5 (1080×1350) version
 (`src/social/feedPicture.js`: the whole artwork, logo included, scaled to fit
 on a blurred copy of itself; nothing cropped, logo not redrawn), stores it like
@@ -86,13 +86,13 @@ failure to queue never fails the publish. Cleanup waits for the Story.
 
 ## Settings (`CONTENT_AUTOMATION.social`, edited in Blog Automation → Settings)
 
-| Group          | Defaults                                                                                                                                       |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `reels`        | `automatic` true, `durationSec` 10, `audioFade` true, `allowSilentPublish` false, `publishStory` true, `shareToFeed` true                      |
-| `publishTimes` | morning 09:30, afternoon 13:30, evening 18:30                                                                                                  |
-| `audio`        | `providerOrder` aureon, cloudinary; `importHosts` empty                                                                                        |
-| `cleanup`      | `enabled` true, `dryRun` true, `graceDays` 7                                                                                                   |
-| `seo`          | `enabled` true, `maxHashtags` 12, `location` Hyderabad; competitors KENT, Pentair, Ion Exchange, ZeroB and Aquaguard, all with empty usernames |
+| Group          | Defaults                                                                                                                                                                    |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reels`        | `automatic` true, `durationSec` 10, `audioFade` true, `allowSilentPublish` true (V3 M1), `silentTrack` "aac", `profile` "standard", `publishStory` true, `shareToFeed` true |
+| `publishTimes` | morning 09:30, afternoon 13:30, evening 18:30                                                                                                                               |
+| `audio`        | `providerOrder` aureon, cloudinary; `importHosts` empty                                                                                                                     |
+| `cleanup`      | `enabled` true, `dryRun` true, `graceDays` 7                                                                                                                                |
+| `seo`          | `enabled` true, `maxHashtags` 12, `location` Hyderabad; competitors KENT, Pentair, Ion Exchange, ZeroB and Aquaguard, all with empty usernames                              |
 
 ## Deployment
 

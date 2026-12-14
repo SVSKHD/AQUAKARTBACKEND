@@ -83,7 +83,17 @@ const publishState = z
     externalId: z.string().nullable(),
     permalink: z.string().nullable(),
     publishedAt: z.string().nullable(),
-    lastError: z.object({ code: z.string(), message: z.string() }).nullable(),
+    // V3 M1: progress of a running publish, the last outcome (not_sent |
+    // failed | uncertain) and the fresh-attempt number.
+    step: z.string().nullable().optional(),
+    stepAt: z.string().nullable().optional(),
+    outcome: z.string().nullable().optional(),
+    attempt: z.number().optional(),
+    // Sanitized Meta details (Graph code, subcode, trace id, ...) may be
+    // added to the error.
+    lastError: z
+      .looseObject({ code: z.string(), message: z.string() })
+      .nullable(),
   })
   .nullable();
 export const socialPostShape = z.object({
@@ -156,6 +166,9 @@ export const socialPostShape = z.object({
     .nullable()
     .optional(),
   needsFeedPicture: z.boolean().optional(),
+  // queued | scheduled | rendering | processing | publishing | verified |
+  // uncertain | failed, or null.
+  publishState: z.string().nullable().optional(),
   seo: z.looseObject({ status: z.string() }).nullable().optional(),
   cleanup: z.looseObject({ state: z.string() }).nullable().optional(),
   campaign: z.looseObject({}).nullable().optional(),

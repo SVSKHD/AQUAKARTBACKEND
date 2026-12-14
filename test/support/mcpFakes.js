@@ -242,7 +242,13 @@ export const createMemoryStore = (clock) => {
           matches(p, {
             format: "reel",
             $or: [
-              { "reel.render.status": "queued" },
+              {
+                "reel.render.status": "queued",
+                $or: [
+                  { "reel.render.nextAttemptAt": null },
+                  { "reel.render.nextAttemptAt": { $lte: now } },
+                ],
+              },
               {
                 "reel.render.status": "rendering",
                 "reel.render.lockedUntil": { $lt: now },
@@ -266,6 +272,40 @@ export const createMemoryStore = (clock) => {
       });
       return clone(doc);
     },
+    failAbandonedRenders: async (now, maxAttempts, error) => {
+      let count = 0;
+      for (const p of socialPosts)
+        if (
+          matches(p, {
+            format: "reel",
+            "reel.render.status": "rendering",
+            "reel.render.lockedUntil": { $lt: now },
+            "reel.render.attempts": { $gte: maxAttempts },
+          })
+        ) {
+          applyUpdate(p, {
+            $set: {
+              "reel.render.status": "failed",
+              "reel.render.lockedUntil": null,
+              "reel.render.finishedAt": now,
+              "reel.render.error": clone(error),
+            },
+          });
+          count += 1;
+        }
+      return count;
+    },
+    findStalePublishing: async (now, limit) =>
+      socialPosts
+        .filter(
+          (p) =>
+            p.status === "publishing" &&
+            p.publishing?.lockedUntil &&
+            p.publishing.lockedUntil < now &&
+            p.publishSchedule?.state !== "publishing",
+        )
+        .slice(0, limit)
+        .map(clone),
     findWaitingForAudio: async (limit) =>
       socialPosts
         .filter(
@@ -434,6 +474,12 @@ export const createMemoryStore = (clock) => {
         attempts: doc.attempts + 1,
       });
       return clone(doc);
+    },
+    renewOperation: async (operationId, lockedUntil) => {
+      const doc = operations.find(
+        (o) => o.operationId === operationId && o.status === "processing",
+      );
+      if (doc) doc.lockedUntil = lockedUntil;
     },
     finishOperation: async (operationId, set) => {
       Object.assign(
@@ -604,8 +650,15 @@ export const createFakeGraph = (clock) => {
     failPublish: null, // "timeout-after-publish" | "timeout-before-publish" | GraphError
     failGetContainer: false,
     failCreate: null,
-    createContainer: async ({ imageUrl, videoUrl, mediaType, caption }) => {
+    createContainer: async ({
+      imageUrl,
+      videoUrl,
+      mediaType,
+      caption,
+      shareToFeed,
+    }) => {
       graph.calls.createContainer += 1;
+      graph.lastShareToFeed = shareToFeed;
       if (graph.failCreate) throw graph.failCreate;
       const id = `1789${graph.containers.size + 1}`;
       graph.containers.set(id, {

@@ -22,6 +22,28 @@ export const SOCIAL_STATUSES = [
   "published",
 ];
 
+// Errors keep the sanitized details Meta gave (never a token): Graph error
+// code/subcode/trace id, the HTTP status, the container status text and the
+// step that failed. Older records only have code, message and at.
+const ErrorSchema = new mongoose.Schema(
+  {
+    code: String,
+    message: String,
+    at: Date,
+    retryable: Boolean,
+    step: String,
+    httpStatus: Number,
+    graphCode: Number,
+    graphSubcode: Number,
+    graphType: String,
+    fbtraceId: String,
+    userMessage: String,
+    containerStatus: String,
+    metaErrorCode: Number,
+  },
+  { _id: false },
+);
+
 const PlatformPublishSchema = new mongoose.Schema(
   {
     status: {
@@ -32,13 +54,21 @@ const PlatformPublishSchema = new mongoose.Schema(
     externalId: String, // Instagram media id
     permalink: String,
     publishedAt: Date,
-    lastError: { code: String, message: String, at: Date },
+    // Where a running publish is: preparing | container | processing |
+    // publishing | verifying (shown in the CRM).
+    step: String,
+    stepAt: Date,
+    // The last attempt's outcome when it did not publish:
+    //   not_sent  - stopped before Meta was asked to publish
+    //   failed    - Meta refused or could not process it (nothing posted)
+    //   uncertain - Meta may have published it; reconciled before any retry
+    outcome: { type: String, enum: ["not_sent", "failed", "uncertain"] },
+    // Fresh-attempt number: part of the idempotency keys, so a confirmed
+    // failure (e.g. an expired token, since fixed) can be tried again
+    // instead of replaying the stored error. 0 for every older record.
+    attempt: { type: Number, default: 0 },
+    lastError: { type: ErrorSchema, default: undefined },
   },
-  { _id: false },
-);
-
-const ErrorSchema = new mongoose.Schema(
-  { code: String, message: String, at: Date },
   { _id: false },
 );
 
@@ -51,6 +81,8 @@ const ReelSchema = new mongoose.Schema(
       effect: String,
       background: String,
       fadeVideo: Boolean,
+      // Silent Reels: "aac" (silent AAC track) or "none" (video-only).
+      silentTrack: String,
       audio: {
         type: new mongoose.Schema(
           {
@@ -71,6 +103,13 @@ const ReelSchema = new mongoose.Schema(
     // The server picks the track (automation): it may re-pick when the
     // library changes while the Reel waits for audio.
     autoAudio: { type: Boolean, default: false },
+    // automatic (server picks a track, silent when none fits) | manual |
+    // none (silent on purpose). Older records: derived (audioModeOf).
+    audioMode: { type: String, enum: ["automatic", "manual", "none"] },
+    // Why an automatic Reel is silent ("no licensed track fits").
+    audioNote: String,
+    // Show the published Reel in the profile grid too (settings at save).
+    shareToFeed: { type: Boolean, default: true },
     audioPick: {
       reasons: [String],
       pickedAt: Date,
@@ -86,11 +125,29 @@ const ReelSchema = new mongoose.Schema(
       },
       configHash: String,
       attempts: { type: Number, default: 0 },
+      // Encoding profile (standard | compatibility | fallback).
+      profile: String,
       queuedAt: Date,
+      // Retry backoff: a retried render waits until then.
+      nextAttemptAt: Date,
       startedAt: Date,
       finishedAt: Date,
       lockedUntil: Date,
       error: { type: ErrorSchema, default: undefined },
+      // The last validation: problems found and the probe summary.
+      validation: {
+        type: new mongoose.Schema(
+          {
+            profile: String,
+            ok: Boolean,
+            problems: [String],
+            checkedAt: Date,
+            summary: mongoose.Schema.Types.Mixed,
+          },
+          { _id: false },
+        ),
+        default: undefined,
+      },
       video: {
         type: new mongoose.Schema(
           {
@@ -106,6 +163,15 @@ const ReelSchema = new mongoose.Schema(
             audioSampleRate: Number,
             audioMaxDb: Number,
             audioMeanDb: Number,
+            profile: String,
+            videoProfile: String,
+            videoLevel: Number,
+            videoBitRate: Number,
+            maxKeyframeGapSec: Number,
+            audioProfile: String,
+            audioChannels: Number,
+            audioBitRate: Number,
+            hasAudio: Boolean,
             sha256: String,
             renderedAt: Date,
           },
@@ -318,6 +384,9 @@ const SocialPostSchema = new mongoose.Schema(
       instagram: { type: PlatformPublishSchema, default: undefined },
       facebook: { type: PlatformPublishSchema, default: undefined },
       lockedUntil: { type: Date, default: null },
+      // Lease owner: only the worker holding it renews the lease or writes
+      // the outcome (a stale worker's late writes are ignored).
+      owner: { type: String, default: null },
       requestedBy: {
         type: mongoose.Schema.Types.ObjectId,
         ref: "AquaAdminUser",

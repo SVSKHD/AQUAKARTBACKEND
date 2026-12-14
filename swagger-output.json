@@ -17379,7 +17379,9 @@
                             "automatic": true,
                             "durationSec": 10,
                             "audioFade": true,
-                            "allowSilentPublish": false,
+                            "allowSilentPublish": true,
+                            "silentTrack": "aac",
+                            "profile": "standard",
                             "publishStory": true,
                             "shareToFeed": true
                           },
@@ -17813,7 +17815,9 @@
                             "automatic": true,
                             "durationSec": 10,
                             "audioFade": true,
-                            "allowSilentPublish": false,
+                            "allowSilentPublish": true,
+                            "silentTrack": "aac",
+                            "profile": "standard",
                             "publishStory": true,
                             "shareToFeed": true
                           },
@@ -20374,7 +20378,9 @@
                             "automatic": true,
                             "durationSec": 10,
                             "audioFade": true,
-                            "allowSilentPublish": false,
+                            "allowSilentPublish": true,
+                            "silentTrack": "aac",
+                            "profile": "standard",
                             "publishStory": true,
                             "shareToFeed": true
                           },
@@ -20915,7 +20921,9 @@
                             "automatic": true,
                             "durationSec": 10,
                             "audioFade": true,
-                            "allowSilentPublish": false,
+                            "allowSilentPublish": true,
+                            "silentTrack": "aac",
+                            "profile": "standard",
                             "publishStory": true,
                             "shareToFeed": true
                           },

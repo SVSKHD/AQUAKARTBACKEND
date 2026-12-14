@@ -220,8 +220,15 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // - reels.automatic: automation drafts become 10 s still-image Reels
   //   (1080x1920) with audio picked from the Audio Library; false keeps the
   //   older square picture drafts
-  // - reels.allowSilentPublish: a Reel without audio can only be published
-  //   when an administrator switches this on
+  // - reels.allowSilentPublish: silent Reels (on by default since V3 M1).
+  //   Automatic Reels use a licensed track when one fits and otherwise go
+  //   out silent; "No audio" Reels are silent on purpose. Switching it off
+  //   makes Reels without a track wait for audio instead
+  // - reels.silentTrack: a silent Reel carries a silent AAC track ("aac",
+  //   most compatible) or no audio stream at all ("none", video-only MP4)
+  // - reels.profile: the encoding profile new videos use (standard 1080x1920
+  //   6 Mb/s; compatibility 3 Mb/s; fallback 720x1280 2 Mb/s)
+  // - reels.shareToFeed: a published Reel also shows in the profile grid
   // - publishTimes: suggested publish time (Asia/Kolkata) per blog slot,
   //   offered by "Approve and schedule"
   // - audio.providerOrder: where the permanent Audio Library lives; the
@@ -239,7 +246,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
       automatic: true,
       durationSec: 10,
       audioFade: true,
-      allowSilentPublish: false,
+      allowSilentPublish: true,
+      silentTrack: "aac",
+      profile: "standard",
       publishStory: true,
       shareToFeed: true,
     },
@@ -441,6 +450,8 @@ export const settingsSchema = z
         durationSec: z.number().int().min(5).max(90),
         audioFade: z.boolean(),
         allowSilentPublish: z.boolean(),
+        silentTrack: z.enum(["aac", "none"]),
+        profile: z.enum(["standard", "compatibility", "fallback"]),
         publishStory: z.boolean(),
         shareToFeed: z.boolean(),
       }),

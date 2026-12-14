@@ -1,4 +1,9 @@
-import { DEFAULT_REEL_CONFIG } from "./reels/settings.js";
+import {
+  DEFAULT_PROFILE,
+  DEFAULT_REEL_CONFIG,
+  audioModeOf,
+} from "./reels/settings.js";
+import { errorView } from "../services/mcp/metaErrors.js";
 
 // Read-only views of a social post's Reel and publish schedule, shared by
 // socialTools (post views and approval checks), the Reel service and the
@@ -22,6 +27,9 @@ export const reelView = (post, audio = null) => {
     config: post.reel.config || { ...DEFAULT_REEL_CONFIG },
     configHash: post.reel.configHash || null,
     autoAudio: Boolean(post.reel.autoAudio),
+    audioMode: audioModeOf(post.reel),
+    audioNote: post.reel.audioNote || null,
+    shareToFeed: post.reel.shareToFeed !== false,
     audioPick: post.reel.audioPick?.pickedAt
       ? {
           reasons: post.reel.audioPick.reasons || [],
@@ -33,11 +41,20 @@ export const reelView = (post, audio = null) => {
     render: {
       status: current ? render.status || null : "queued",
       attempts: render.attempts || 0,
+      profile: render.profile || DEFAULT_PROFILE,
       queuedAt: iso(render.queuedAt),
+      nextAttemptAt:
+        render.status === "queued" ? iso(render.nextAttemptAt) : null,
       startedAt: iso(render.startedAt),
       finishedAt: iso(render.finishedAt),
-      error: render.error?.code
-        ? { code: render.error.code, message: render.error.message }
+      error: errorView(render.error),
+      validation: render.validation?.checkedAt
+        ? {
+            profile: render.validation.profile || null,
+            ok: Boolean(render.validation.ok),
+            problems: render.validation.problems || [],
+            checkedAt: iso(render.validation.checkedAt),
+          }
         : null,
     },
     video: video
@@ -52,6 +69,18 @@ export const reelView = (post, audio = null) => {
           audioCodec: video.audioCodec || null,
           audioSampleRate: video.audioSampleRate ?? null,
           audioMaxDb: video.audioMaxDb ?? null,
+          profile: video.profile || null,
+          videoProfile: video.videoProfile || null,
+          videoLevel: video.videoLevel ?? null,
+          videoBitRate: video.videoBitRate ?? null,
+          maxKeyframeGapSec: video.maxKeyframeGapSec ?? null,
+          audioProfile: video.audioProfile || null,
+          audioChannels: video.audioChannels ?? null,
+          audioBitRate: video.audioBitRate ?? null,
+          hasAudio:
+            typeof video.hasAudio === "boolean"
+              ? video.hasAudio
+              : Boolean(video.audioCodec),
           renderedAt: iso(video.renderedAt),
         }
       : null,
@@ -71,13 +100,7 @@ export const scheduleView = (post) => {
     attempts: s.attempts || 0,
     nextAttemptAt: s.state === "scheduled" ? iso(s.nextAttemptAt) : null,
     finishedAt: iso(s.finishedAt),
-    lastError: s.lastError?.code
-      ? {
-          code: s.lastError.code,
-          message: s.lastError.message,
-          at: iso(s.lastError.at),
-        }
-      : null,
+    lastError: errorView(s.lastError),
     note: s.note || null,
   };
 };
@@ -99,13 +122,7 @@ export const storyView = (post) => {
     mediaId: s.mediaId || null,
     publishedAt: iso(s.publishedAt),
     verifiedAt: iso(s.verifiedAt),
-    lastError: s.lastError?.code
-      ? {
-          code: s.lastError.code,
-          message: s.lastError.message,
-          at: iso(s.lastError.at),
-        }
-      : null,
+    lastError: errorView(s.lastError),
   };
 };
 
@@ -176,12 +193,43 @@ export const campaignView = (post) => {
   };
 };
 
+// One word for where a post is on its way to Instagram (V3 M1), from its
+// view. Distinguishes:
+//   rendering  - the Reel's video is being made or waits for its turn
+//   queued     - "Publish now" accepted; the server will post it shortly
+//   scheduled  - waits for the time a person picked
+//   processing - Instagram is processing the media (container)
+//   publishing - being posted / verified right now
+//   verified   - published and confirmed on Instagram
+//   uncertain  - Instagram may have posted it; being checked, don't repost
+//   failed     - the last try didn't post it (see the error)
+//   null       - none of these (draft, approved and idle, ...)
+export const publishStateOf = (view) => {
+  const ig = view?.publishing?.instagram;
+  if (view?.status === "published") return "verified";
+  if (view?.status === "publishing")
+    return ig?.step === "processing" ? "processing" : "publishing";
+  const schedule = view?.publishSchedule;
+  if (schedule?.state === "publishing") return "publishing";
+  if (ig?.status === "failed" && ig.outcome === "uncertain") return "uncertain";
+  if (schedule?.state === "scheduled")
+    return schedule.mode === "now" ? "queued" : "scheduled";
+  if (
+    view?.format === "reel" &&
+    ["queued", "rendering"].includes(view.reel?.render?.status)
+  )
+    return "rendering";
+  if (ig?.status === "failed" || schedule?.state === "failed") return "failed";
+  return null;
+};
+
 // Why a post can't be published yet (empty when it can), from its view.
-// allowSilentPublish: a Reel without audio is only publishable when an
-// administrator switched silent Reels on (Blog Automation → Settings).
+// allowSilentPublish (on by default): a Reel without audio is publishable
+// unless an administrator switched silent Reels off (Blog Automation →
+// Settings). Callers must pass the real setting.
 export const publishBlockers = (
   view,
-  { instagramConfigured, allowSilentPublish = false },
+  { instagramConfigured, allowSilentPublish = true },
 ) => {
   const blockers = [];
   if (view.status !== "approved")
@@ -206,7 +254,8 @@ export const publishBlockers = (
   )
     blockers.push({
       code: "AUDIO_REQUIRED",
-      message: "Pick audio for the Reel (silent Reels are switched off)",
+      message:
+        "Pick audio for the Reel: silent Reels are switched off in Blog Automation → Settings",
     });
   if (view.format === "reel" && view.reel?.audio?.missing)
     blockers.push({

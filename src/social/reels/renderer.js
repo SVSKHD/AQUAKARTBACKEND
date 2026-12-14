@@ -3,22 +3,26 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
 import { BlogToolError } from "../../services/mcp/errors.js";
-import { REEL_HEIGHT, REEL_WIDTH } from "./settings.js";
+import { DEFAULT_PROFILE, profileOf } from "./settings.js";
 import {
   FFMPEG,
   SILENCE_MAX_DB,
   buildPreviewArgs,
   buildRenderArgs,
   checkReelProbe,
+  expectsAudio,
   measureVolume,
   probeFile,
+  probeKeyframes,
   runProcess,
 } from "./ffmpeg.js";
 
 // Renders one Reel: the post's picture fitted whole into a 9:16 frame over
 // a background (blurred copy of the picture, or a dark/light brand colour),
 // then FFmpeg adds the optional slow zoom and the audio clip, and FFprobe
-// validates the result. Works in its own temp folder, always removed.
+// validates the result (FFprobe streams + keyframes, MP4 boxes, loudness).
+// `profile` is the encoding profile (settings.js ENCODING_PROFILES).
+// Works in its own temp folder, always removed.
 
 const BACKGROUND_COLOURS = {
   dark: { r: 11, g: 27, b: 46, alpha: 1 },
@@ -26,9 +30,13 @@ const BACKGROUND_COLOURS = {
 };
 
 // The still frame. Zoom effects get a 2x frame so the zoom stays smooth.
-export const composeStill = async (image, { background, scale = 1 }) => {
-  const width = REEL_WIDTH * scale;
-  const height = REEL_HEIGHT * scale;
+export const composeStill = async (
+  image,
+  { background, scale = 1, profile = DEFAULT_PROFILE },
+) => {
+  const size = profileOf(profile);
+  const width = size.width * scale;
+  const height = size.height * scale;
   let base;
   if (background === "blur") {
     base = await sharp(image)
@@ -72,13 +80,14 @@ export const createReelRenderer = ({
   run = runProcess,
   probe = (file) => probeFile(file, run),
   volume = (file) => measureVolume(file, run),
+  keyframes = (file) => probeKeyframes(file, run),
   tmpRoot = tmpdir(),
   timeoutMs = 10 * 60 * 1000,
 } = {}) => ({
   // image: Buffer; audio: { buffer, format } | null; config: normalized
-  // settings. Returns { buffer, summary } or throws RENDER_INVALID with the
-  // list of problems.
-  async render({ image, audio, config, comment }) {
+  // settings; profile: encoding profile id. Returns { buffer, summary } or
+  // throws RENDER_INVALID with the list of problems and the summary.
+  async render({ image, audio, config, comment, profile = DEFAULT_PROFILE }) {
     const dir = await mkdtemp(path.join(tmpRoot, "aquakart-reel-"));
     try {
       const zoom = config.effect !== "none";
@@ -88,6 +97,7 @@ export const createReelRenderer = ({
         await composeStill(image, {
           background: config.background,
           scale: zoom ? 2 : 1,
+          profile,
         }),
       );
       let audioPath = null;
@@ -98,7 +108,14 @@ export const createReelRenderer = ({
       const outPath = path.join(dir, "reel.mp4");
       await run(
         FFMPEG,
-        buildRenderArgs({ config, stillPath, audioPath, outPath, comment }),
+        buildRenderArgs({
+          config,
+          profile,
+          stillPath,
+          audioPath,
+          outPath,
+          comment,
+        }),
         { timeoutMs },
       );
       const { size } = await stat(outPath);
@@ -108,6 +125,9 @@ export const createReelRenderer = ({
         durationSec: config.durationSec,
         bytes: size,
         buffer,
+        profile,
+        expectAudio: expectsAudio(config),
+        keyframes: await keyframes(outPath),
       });
       // A Reel with audio must actually be audible.
       if (config.audio) {
@@ -129,7 +149,7 @@ export const createReelRenderer = ({
         throw new BlogToolError(
           "RENDER_INVALID",
           `The video failed its checks: ${problems.join("; ")}`,
-          { problems },
+          { problems, summary },
         );
       return { buffer, summary };
     } finally {

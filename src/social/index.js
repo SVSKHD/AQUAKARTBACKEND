@@ -58,13 +58,15 @@ const trusted = (url, maxBytes) =>
 const notify = async ({ type, post, error, permalink }) => {
   const ok = type === "published" || type === "story_published";
   const story = type.startsWith("story_");
+  const kind = post.format === "reel" ? "Reel" : "post";
+  const scheduled = post.publishSchedule?.mode === "later";
   const title = story
     ? ok
       ? "Instagram Story published"
       : "Instagram Story failed"
     : ok
-      ? `Instagram ${post.format === "reel" ? "Reel" : "post"} published`
-      : `Scheduled Instagram post failed`;
+      ? `Instagram ${kind} published`
+      : `${scheduled ? "Scheduled " : ""}Instagram ${kind} not published`;
   const message = story
     ? ok
       ? `The Story for "${post.title}" is live.`
@@ -215,7 +217,9 @@ export const socialServices = async () => {
         $set: {
           "campaign.approvedAt": post.review?.at || null,
           "campaign.approvedBy": post.review?.by || null,
-          "campaign.reelMediaId": post.publishing?.instagram?.mediaId || null,
+          // The Instagram media id is stored as externalId.
+          "campaign.reelMediaId":
+            post.publishing?.instagram?.externalId || null,
           "campaign.reelPermalink":
             post.publishing?.instagram?.permalink || null,
           ...(audioSnapshot ? { "campaign.audio": audioSnapshot } : {}),
@@ -265,6 +269,7 @@ export const socialServices = async () => {
     notify,
     afterPublished,
     audit,
+    getSettings,
   });
 
   // Adds the Reel's audio details and what still blocks publishing to
@@ -282,10 +287,10 @@ export const socialServices = async () => {
       audio.filter((a) => a.status === "active"),
     );
     const byId = new Map(presented.map((a) => [a.audioId, a]));
-    const allowSilentPublish = Boolean(
+    // Silent Reels are on unless switched off (V3 M1).
+    const allowSilentPublish =
       (await getSettings().catch(() => ({})))?.social?.reels
-        ?.allowSilentPublish,
-    );
+        ?.allowSilentPublish !== false;
     for (const view of views) {
       if (view.reel?.config?.audio?.audioId) {
         const record = byId.get(view.reel.config.audio.audioId);
@@ -357,6 +362,7 @@ export const runReelRenderJob = async ({ signal } = {}) => {
   const { reels } = await socialServices();
   const started = Date.now();
   const summary = { rendered: 0, failed: 0, stale: 0 };
+  summary.interrupted = (await reels.recoverAbandonedRenders()).failed;
   summary.audioPicked = (await reels.resumeWaitingForAudio()).resumed;
   while (!signal?.aborted && Date.now() - started < 12 * 60 * 1000) {
     const result = await reels.renderNext();
@@ -371,7 +377,24 @@ export const runReelRenderJob = async ({ signal } = {}) => {
 // Scheduled job: publish due posts.
 // Then the Stories of published Reels, then cleanups that are due.
 export const runScheduledPublishJob = async () => {
-  const { scheduler, stories, cleanup } = await socialServices();
+  const { scheduler, stories, cleanup, socialTools, afterPublished } =
+    await socialServices();
+  // Direct publishes a restart left half-way: ask Instagram what happened
+  // (never publishes) and record it.
+  const recovered = { published: 0, notPublished: 0, uncertain: 0 };
+  for (const stale of await mongoStore.findStalePublishing(new Date(), 5)) {
+    const postId = String(stale._id);
+    try {
+      const result = await socialTools.recoverStalePublish(postId);
+      if (result.state === "published") {
+        recovered.published += 1;
+        await afterPublished(postId).catch(() => {});
+      } else if (result.state === "not_published") recovered.notPublished += 1;
+      else if (result.state === "uncertain") recovered.uncertain += 1;
+    } catch (error) {
+      console.error("Stale publish recovery failed:", postId, error?.message);
+    }
+  }
   const posts = await scheduler.publishDue({ max: 5 });
   const storySummary = await stories.publishDue({ max: 5 });
   if (storySummary.verified) {
@@ -399,13 +422,20 @@ export const runScheduledPublishJob = async () => {
     }
   }
   const cleanups = await cleanup.runDue({ max: 5 });
-  return { ...posts, stories: storySummary, cleanup: cleanups };
+  return {
+    ...posts,
+    recovered,
+    stories: storySummary,
+    cleanup: cleanups,
+  };
 };
 
 // Blog Automation: an automated Instagram draft becomes a still-image Reel
-// (settings.social.reels: length, audio fades) whose track the server picks
-// from the Audio Library; with no usable track it waits as "waiting for
-// audio" and is queued once one is added. Approval is still required.
+// (settings.social.reels: length, audio fades) in automatic audio mode: the
+// server picks a licensed track from the Audio Library, and with none that
+// fits the Reel is silent (V3 M1: it is never turned into a picture post
+// automatically; "Post as a picture" stays a person's choice). With silent
+// Reels switched off it waits for audio instead. Approval is still required.
 export const prepareAutomatedReel = async (
   postId,
   { topic, slot, blogTitle } = {},
@@ -428,19 +458,6 @@ export const prepareAutomatedReel = async (
   const post = await mongoStore.findSocialPost(postId);
   if (!post || post.format === "reel") return { post, unchanged: true };
   const ctx = { auth: { clientId: "content-automation", scopes: [] } };
-  // No usable audio (and silent Reels off): don't wait for a video, post it
-  // as a picture so it can be approved and published now.
-  if (
-    reelSettings.allowSilentPublish !== true &&
-    !(await reels.audioAvailable(postId))
-  )
-    return reels.usePicture(
-      {
-        postId,
-        note: "no audio in the library yet; ready as a picture post (4:5 version of the Reel artwork)",
-      },
-      ctx,
-    );
   return reels.saveReel(
     {
       postId,
@@ -449,7 +466,7 @@ export const prepareAutomatedReel = async (
         effect: "none",
         background: "blur",
         fadeVideo: false,
-        autoAudio: true,
+        audioMode: "automatic",
         audioFade: reelSettings.audioFade !== false,
       },
     },

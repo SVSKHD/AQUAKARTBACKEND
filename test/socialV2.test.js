@@ -241,6 +241,7 @@ test("Loudness: volumedetect output is parsed; silent Reels are refused", async 
       },
       probe: async () => goodProbe,
       volume: async () => ({ meanDb: -30, maxDb }),
+      keyframes: async () => [0, 2, 4, 6, 8],
     });
   const config = {
     durationSec: 10,
@@ -584,7 +585,7 @@ test("Audio Library: imports only from allowed https hosts", async () => {
 
 // --- automatic audio and "waiting for audio" ---------------------------------
 
-test("Automated Reel waits for audio, then the server picks a track and queues the video", async () => {
+test("Silent Reels switched off: an automated Reel waits for audio, then the server picks a track and queues the video", async () => {
   const clock = createClock("2026-12-10T04:00:00.000Z");
   const store = createMemoryStore(clock);
   const track = {
@@ -623,6 +624,10 @@ test("Automated Reel waits for audio, then the server picks a track and queues t
     kickRender: async () => {
       kicks += 1;
     },
+    // An administrator switched silent Reels off (default: on).
+    getSettings: async () => ({
+      social: { reels: { allowSilentPublish: false } },
+    }),
     clock: clock.now,
     log: { log: () => {}, error: () => {} },
   });
@@ -1217,7 +1222,10 @@ test("SEO research: live Meta data with sources; permission problem falls back t
 test("Settings: social section defaults validate; bad values are refused", () => {
   const ok = validateSettings(structuredClone(DEFAULT_SETTINGS));
   assert.equal(ok.social.reels.durationSec, 10);
-  assert.equal(ok.social.reels.allowSilentPublish, false);
+  // V3 M1: silent Reels on by default, silent AAC track, Standard profile.
+  assert.equal(ok.social.reels.allowSilentPublish, true);
+  assert.equal(ok.social.reels.silentTrack, "aac");
+  assert.equal(ok.social.reels.profile, "standard");
   assert.equal(ok.social.cleanup.dryRun, true);
   const bad = structuredClone(DEFAULT_SETTINGS);
   bad.social.audio.providerOrder = ["aureon", "aureon"];
