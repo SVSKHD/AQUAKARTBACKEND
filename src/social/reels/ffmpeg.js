@@ -460,7 +460,12 @@ export const checkReelProbe = (
     if (Array.isArray(keyframes)) {
       if (!keyframes.length) problems.push("No keyframes found");
       else {
-        const points = [...keyframes, duration];
+        // The last stretch runs to the video stream's own end (the file's
+        // duration also counts the start delay and the audio).
+        const streamEnd = Number(video.duration);
+        const end =
+          Number.isFinite(streamEnd) && streamEnd > 0 ? streamEnd : duration;
+        const points = [...keyframes, Math.max(end, keyframes.at(-1))];
         maxGap = 0;
         for (let i = 1; i < points.length; i += 1)
           maxGap = Math.max(maxGap, points[i] - points[i - 1]);

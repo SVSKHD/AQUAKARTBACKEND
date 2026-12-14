@@ -73,6 +73,10 @@ const renderAndReprobe = async ({ config, audio, profile }) => {
   }
 };
 
+// Keyframes every 2 s (GOP); the last stretch can be up to 3 frames longer
+// (B-frame start delay without an edit list, which Meta requires).
+const MAX_GOP_SEC = 2 + 3 / 30;
+
 for (const profileId of PROFILE_IDS) {
   test(
     `Real FFmpeg: ${profileId} profile with a licensed-style track passes Meta's checks`,
@@ -104,7 +108,7 @@ for (const profileId of PROFILE_IDS) {
         `${summary.audioBitRate}`,
       );
       assert.ok(
-        summary.maxKeyframeGapSec <= 2.05,
+        summary.maxKeyframeGapSec <= MAX_GOP_SEC,
         `${summary.maxKeyframeGapSec}`,
       );
       assert.equal(moovBeforeMdat(buffer), true);
@@ -185,6 +189,6 @@ test(
     });
     assert.equal(summary.width, 720);
     assert.equal(summary.height, 1280);
-    assert.ok(summary.maxKeyframeGapSec <= 2.05);
+    assert.ok(summary.maxKeyframeGapSec <= MAX_GOP_SEC);
   },
 );
