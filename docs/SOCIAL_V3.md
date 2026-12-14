@@ -92,3 +92,20 @@ Nothing in the procedure approves, publishes or generates images.
 - Container error texts are not documented as a stable format; `metaErrorCode` is parsed from the text when present.
 - The Docker media tests need Docker (not installed on the development PC).
 - A reconnected Instagram token still needs a restart to be used (unchanged; M2).
+
+### Real FFmpeg results (CI, 2026-12-14)
+
+GitHub Actions workflow `Reels Docker tests` (`.github/workflows/reels-docker-test.yml`) builds `Dockerfile.reels-test` (node:22-alpine + Alpine ffmpeg 9.1, same as production) and runs `test/media/*.test.js` plus `reels:probe-report`. No secrets, no DB, nothing uploaded or posted. Run 49353944434: 7/7 pass.
+
+The first two runs found two validator bugs that mocks could not: with B-frames and no edit list the first frame's pts is the composition delay (~2 frames), so "starts on a keyframe" and the last keyframe stretch are now measured from the stream's first frame to the video stream's end.
+
+| case                  | size      | H.264    | video kb/s | max GOP s | audio             | audio kb/s | edit list | problems                                     |
+| --------------------- | --------- | -------- | ---------- | --------- | ----------------- | ---------- | --------- | -------------------------------------------- |
+| before (pre-M1 args)  | 1080x1920 | High 4.1 | 223        | 2         | AAC LC 48 kHz 2ch | 159        | yes       | not yuv420p; audio 159 kb/s > 128; edit list |
+| standard + track      | 1080x1920 | High 4.1 | 242        | 2         | AAC LC 48 kHz 2ch | 127        | no        | none                                         |
+| compatibility + track | 1080x1920 | Main 4.0 | 173        | 2         | AAC LC 48 kHz 2ch | 127        | no        | none                                         |
+| fallback + track      | 720x1280  | Main 3.1 | 90         | 2         | AAC LC 48 kHz 2ch | 127        | no        | none                                         |
+| standard silent AAC   | 1080x1920 | High 4.1 | 242        | 2         | AAC LC 48 kHz 2ch | 2          | no        | none                                         |
+| standard video-only   | 1080x1920 | High 4.1 | 242        | 2         | none              | –          | no        | none                                         |
+
+No Reel was ever sent to Meta before M1, so none of the "before" problems is a confirmed cause of a Meta rejection; they are departures from Meta's published Reel spec that M1 removes. Whether Meta accepts the video-only variant is confirmed only by the M5 live test.
