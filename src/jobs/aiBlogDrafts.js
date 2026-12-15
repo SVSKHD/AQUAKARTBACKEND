@@ -131,6 +131,35 @@ export const normalizeGeneratedBlog = (
   const keywords = cleanList(raw.keywords, 12, 60);
   const keyphrases = cleanList(raw.keyphrases, 6, 100);
 
+  // Extra links the model suggests, kept only if they exist in the catalogue
+  // and are not already the primary. Stored for staff approval, never
+  // applied: a wrong suggestion cannot change a live page.
+  const suggestedIds = (ids, list, max, skip) =>
+    [
+      ...new Set(
+        (Array.isArray(ids) ? ids : [])
+          .map((id) => findById(list, id))
+          .filter(Boolean)
+          .map((item) => String(item._id)),
+      ),
+    ]
+      .filter((id) => id !== skip)
+      .slice(0, max);
+  const linkSuggestions = {
+    relatedProducts: suggestedIds(
+      raw.suggestedProductIds,
+      products,
+      4,
+      product ? String(product._id) : "",
+    ),
+    subCategories: suggestedIds(
+      raw.suggestedSubCategoryIds,
+      subCategories,
+      3,
+      subCategory ? String(subCategory._id) : "",
+    ),
+  };
+
   return {
     blog: {
       title,
@@ -155,6 +184,10 @@ export const normalizeGeneratedBlog = (
       photos: [],
       status: "draft",
       generatedBy: "ai",
+      ...(linkSuggestions.relatedProducts.length ||
+      linkSuggestions.subCategories.length
+        ? { linkSuggestions }
+        : {}),
     },
   };
 };

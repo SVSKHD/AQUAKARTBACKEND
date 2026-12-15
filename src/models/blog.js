@@ -107,6 +107,23 @@ const BlogSchema = new mongoose.Schema({
     type: [{ type: mongoose.Schema.ObjectId, ref: "AquaProduct" }],
     default: undefined,
   },
+  // Extra links blog automation suggests. Never applied or shown publicly:
+  // staff approve one by sending it as a real link (categories /
+  // subCategories / relatedProducts). Hidden from reads unless selected.
+  linkSuggestions: {
+    type: {
+      _id: false,
+      categories: [{ type: mongoose.Schema.ObjectId, ref: "AquaCategory" }],
+      subCategories: [
+        { type: mongoose.Schema.ObjectId, ref: "AquaSubCategory" },
+      ],
+      relatedProducts: [{ type: mongoose.Schema.ObjectId, ref: "AquaProduct" }],
+      source: { type: String, trim: true, maxlength: 40 },
+      createdAt: Date,
+    },
+    default: undefined,
+    select: false,
+  },
   reviews: [
     {
       user: {

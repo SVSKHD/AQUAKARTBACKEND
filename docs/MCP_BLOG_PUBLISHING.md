@@ -284,13 +284,15 @@ A missing scope returns `INSUFFICIENT_SCOPE` plus
 | `aquakart_get_coupon`              | `coupons:read`                 | `couponId` or `code`                                                                                                                       | `coupon`                                                                                                                                                       |
 | `aquakart_create_coupon`           | `coupons:write`                | `idempotencyKey`, `code`, `discountType`, `discountValue`, `endsAt`, optional limits/restrictions/status                                   | `coupon` (`draft` unless `status: "active"`)                                                                                                                   |
 
+Blog links: `aquakart_create_blog` / `aquakart_update_blog` also take `categories[]`, `subCategories[]` and `relatedProducts[]` (each replaces the stored list; the first entry becomes `category` / `subCategory` / `product`; sending only a single field replaces the primary and keeps the other entries). `aquakart_get_blog` returns the lists and `linkSuggestions` (extra links blog automation suggested: never applied or public; approve one by sending it in the matching list). Product, category and subcategory counts include list membership.
+
 Category, subcategory and SEO tools:
 
 | Tool                                                         | Scope              | Notes                                                                                         |
 | ------------------------------------------------------------ | ------------------ | --------------------------------------------------------------------------------------------- |
 | `aquakart_list_categories`, `aquakart_get_category`          | `categories:read`  | Photos, keywords, subcategory/product counts; get includes subcategories                      |
 | `aquakart_create_category`, `aquakart_update_category`       | `categories:write` | Create needs `mediaIds` (1-5); update is partial, takes `expectedRevision`                    |
-| `aquakart_delete_category`                                   | `categories:write` | Refused while subcategories/products use it (`CATEGORY_IN_USE`)                               |
+| `aquakart_delete_category`                                   | `categories:write` | Refused while subcategories/products/blogs use it (`CATEGORY_IN_USE`)                         |
 | `aquakart_list_subcategories`, `aquakart_get_subcategory`    | `categories:read`  | Optional `category` filter                                                                    |
 | `aquakart_create_subcategory`, `aquakart_update_subcategory` | `categories:write` | Needs an existing parent; can't move while products use it                                    |
 | `aquakart_delete_subcategory`                                | `categories:write` | Refused while products use it (`SUBCATEGORY_IN_USE`)                                          |
@@ -365,6 +367,13 @@ Source: `src/services/mcp/catalogTools.js`. Data access is in
   - A duplicate title (case-insensitive) gives `DUPLICATE_TITLE` and a
     duplicate SKU gives `DUPLICATE_SKU`. Category and subcategory are checked
     against the taxonomy.
+  - Several collections: send `categories[]` / `subCategories[]` instead
+    of (or with) `category` / `subCategory`; the first entry of each list is
+    the primary, and every subcategory must sit under one of the categories.
+    `relatedProducts[]` (shown first on the product page) and
+    `complementaryProducts[]` (goes-with items) must name existing products.
+    Reads return `categories[]` / `subCategories[]` as `{ id, title }`
+    (older products: the primary only) and the two link lists as ids.
   - A hidden `mcpOperation` field (`select: false`) records the creating
     operation. A retry after a crash then returns the saved product instead
     of adding a second one.

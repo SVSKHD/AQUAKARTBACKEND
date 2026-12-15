@@ -1,5 +1,6 @@
 import { BlogToolError } from "./errors.js";
 import { sanitizeBlogHtml, stripText } from "../../validators/mcp/blog.js";
+import { resolveProductTaxonomy } from "../../utils/productTaxonomy.js";
 
 // Product catalogue and coupon operations behind the Aquakart MCP tools.
 // Works on the existing AquaProduct / AquaCoupon documents through an
@@ -14,6 +15,15 @@ import { sanitizeBlogHtml, stripText } from "../../validators/mcp/blog.js";
 
 const refOf = (value) =>
   value?._id ? { id: String(value._id), title: value.title || "" } : null;
+// Lists beside the single fields; older products fall back to the primary.
+const refsOf = (list, primary) =>
+  (Array.isArray(list) && list.length ? list : [primary])
+    .map(refOf)
+    .filter(Boolean);
+const idsOf = (list) =>
+  (Array.isArray(list) ? list : [])
+    .map((value) => String(value?._id ?? value))
+    .filter(Boolean);
 const iso = (value) => {
   if (!value) return null;
   const date = new Date(value);
@@ -93,6 +103,8 @@ export const createCatalogTools = ({
     stock: num(product.stock),
     category: refOf(product.category),
     subCategory: refOf(product.subCategory),
+    categories: refsOf(product.categories, product.category),
+    subCategories: refsOf(product.subCategories, product.subCategory),
     imageUrl: product.photos?.[0]?.secure_url || null,
     merchantEnabled: product.merchantEnabled !== false,
     createdAt: iso(product.createdAt),
@@ -117,6 +129,8 @@ export const createCatalogTools = ({
       })),
     ratings: num(product.ratings) ?? 0,
     numberOfReviews: num(product.numberOfReviews) ?? 0,
+    relatedProducts: idsOf(product.relatedProducts),
+    complementaryProducts: idsOf(product.complementaryProducts),
   });
 
   const loadProduct = async (productId) => {
@@ -210,7 +224,10 @@ export const createCatalogTools = ({
           field: "discountPrice",
           message: "must be lower than price",
         });
-      if (args.subCategory && !args.category)
+      // Single fields and lists resolve together: the first list entry is
+      // the primary (src/utils/productTaxonomy.js).
+      const taxonomy = resolveProductTaxonomy(args);
+      if (taxonomy.subCategories.length && !taxonomy.categories.length)
         errors.push({
           field: "category",
           message: "is required with a subCategory",
@@ -243,9 +260,18 @@ export const createCatalogTools = ({
               { sku: args.sku },
             );
           }
+          const linked = [
+            ...new Set([
+              ...(args.relatedProducts || []),
+              ...(args.complementaryProducts || []),
+            ]),
+          ];
           const taxonomyError = await store.taxonomyError({
-            category: args.category || null,
-            subCategory: args.subCategory || null,
+            category: taxonomy.categories[0] || null,
+            subCategory: taxonomy.subCategories[0] || null,
+            categories: taxonomy.categories,
+            subCategories: taxonomy.subCategories,
+            relatedProducts: linked,
           });
           if (taxonomyError)
             throw new BlogToolError("INVALID_REFERENCE", taxonomyError);
@@ -284,13 +310,16 @@ export const createCatalogTools = ({
               ((args.price - args.discountPrice) / args.price) * 100,
             );
           }
-          if (args.category) {
-            doc.category = args.category;
-            doc.categories = [args.category];
+          if (taxonomy.categories.length) {
+            doc.category = taxonomy.categories[0];
+            doc.categories = taxonomy.categories;
           }
-          if (args.subCategory) {
-            doc.subCategory = args.subCategory;
-            doc.subCategories = [args.subCategory];
+          if (taxonomy.subCategories.length) {
+            doc.subCategory = taxonomy.subCategories[0];
+            doc.subCategories = taxonomy.subCategories;
+          }
+          for (const field of ["relatedProducts", "complementaryProducts"]) {
+            if (args[field]?.length) doc[field] = [...new Set(args[field])];
           }
           for (const field of [
             "slug",

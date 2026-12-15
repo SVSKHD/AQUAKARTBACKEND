@@ -67,6 +67,9 @@ export const articleSchema = z.object({
   categoryId: z.string().nullable(),
   subCategoryId: z.string().nullable(),
   productId: z.string().nullable(),
+  // Extra links for staff to approve; never applied automatically.
+  suggestedProductIds: z.array(z.string()).max(4).optional(),
+  suggestedSubCategoryIds: z.array(z.string()).max(3).optional(),
   editorNote: text(10, 250),
 });
 
@@ -155,6 +158,11 @@ ${lines(categories)}
 
 Store products (set productId only if the article is genuinely about one; else null):
 ${lines(products)}
+
+Optional link suggestions for staff to review (they are not applied automatically):
+- suggestedProductIds: up to 4 other products from the list above that the article genuinely helps someone choose or use. Leave empty if none fit.
+- suggestedSubCategoryIds: up to 3 other subcategories from the list above that the article is genuinely about. Leave empty if none fit.
+Use ids exactly as given. Never suggest a product or subcategory only because it is popular.
 
 SEO requirements (all are checked automatically):
 - title: 50-60 characters, primary keyword at or near the start, compelling, no clickbait, no brand name or suffix.

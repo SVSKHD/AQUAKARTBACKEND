@@ -11,6 +11,7 @@ import {
   sniffImageType,
   stripText,
 } from "../../validators/mcp/blog.js";
+import { resolveBlogTaxonomy } from "../../utils/productTaxonomy.js";
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 // 32 random bytes, base64url: the capability in a one-time upload URL.
@@ -41,6 +42,8 @@ export const contentHashOf = ({ title, description }) =>
 
 const idOf = (value) =>
   value?._id ? String(value._id) : value ? String(value) : null;
+const idsOf = (list) =>
+  Array.isArray(list) ? list.map(idOf).filter(Boolean) : [];
 
 export const createBlogTools = ({
   store,
@@ -93,6 +96,22 @@ export const createBlogTools = ({
     category: idOf(blog.category),
     subCategory: idOf(blog.subCategory),
     product: idOf(blog.product),
+    // Every collection/product the blog is linked to; the single fields
+    // above are the first entries. Older blogs fall back to them.
+    categories: blog.categories?.length
+      ? idsOf(blog.categories)
+      : idsOf([blog.category]),
+    subCategories: blog.subCategories?.length
+      ? idsOf(blog.subCategories)
+      : idsOf([blog.subCategory]),
+    relatedProducts: blog.relatedProducts?.length
+      ? idsOf(blog.relatedProducts)
+      : idsOf([blog.product]),
+    linkSuggestions: {
+      categories: idsOf(blog.linkSuggestions?.categories),
+      subCategories: idsOf(blog.linkSuggestions?.subCategories),
+      relatedProducts: idsOf(blog.linkSuggestions?.relatedProducts),
+    },
     titleImages: (blog.titleImages || []).map(({ id, secure_url: url }) => ({
       id,
       secure_url: url,
@@ -126,7 +145,20 @@ export const createBlogTools = ({
     }
   };
 
-  const checkReferences = async (merged) => {
+  // Checks the links the blog will have after this write: the single fields
+  // and the lists resolved together (src/utils/productTaxonomy.js), so every
+  // listed category, subcategory and product must exist and every
+  // subcategory must sit under one of the blog's categories.
+  const checkReferences = async (fields, current = null) => {
+    const resolved = resolveBlogTaxonomy(fields, current);
+    const merged = {
+      category: resolved.categories[0] || null,
+      subCategory: resolved.subCategories[0] || null,
+      product: resolved.relatedProducts[0] || null,
+      categories: resolved.categories,
+      subCategories: resolved.subCategories,
+      relatedProducts: resolved.relatedProducts,
+    };
     const taxonomyError = await store.taxonomyError(merged);
     if (taxonomyError)
       throw new BlogToolError("INVALID_REFERENCE", taxonomyError);
@@ -361,6 +393,7 @@ export const createBlogTools = ({
         args,
         async (operation) => {
           await checkReferences(blog);
+          if (blog.linkSuggestions) blog.linkSuggestions.createdAt = now();
           const contentHash = contentHashOf(blog);
           const sameContent = await store.findBlogByContentHash(contentHash);
           if (sameContent) {
@@ -487,20 +520,7 @@ export const createBlogTools = ({
               { slug: changes.slug },
             );
           }
-          await checkReferences({
-            category:
-              changes.category !== undefined
-                ? changes.category
-                : idOf(current.category),
-            subCategory:
-              changes.subCategory !== undefined
-                ? changes.subCategory
-                : idOf(current.subCategory),
-            product:
-              changes.product !== undefined
-                ? changes.product
-                : idOf(current.product),
-          });
+          await checkReferences(changes, current);
           const set = {
             ...changes,
             "integration.lastUpdatedByOperation": operation.operationId,
