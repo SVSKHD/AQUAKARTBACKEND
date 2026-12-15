@@ -18,6 +18,11 @@ import {
   sendCatalogError,
   uploadToCloudinary,
 } from "../utils/catalogPhotos.js";
+import AquaBlog from "../models/blog.js";
+import {
+  blogCategoryFilter,
+  productCategoryFilter,
+} from "../utils/productTaxonomy.js";
 
 const streamUpload = (buffer) =>
   new Promise((resolve, reject) => {
@@ -142,7 +147,7 @@ const getCategory = async (req, res) => {
         .status(404)
         .json({ success: false, message: "Category not found" });
     }
-    const products = await AquaProduct.find({ category: id });
+    const products = await AquaProduct.find(productCategoryFilter(id));
     return res.status(200).json({
       success: true,
       data: category,
@@ -165,7 +170,9 @@ const getCategoryByTitle = async (req, res) => {
         .json({ success: false, message: "Category not found" });
     }
 
-    const products = await AquaProduct.find({ category: category._id });
+    const products = await AquaProduct.find(
+      productCategoryFilter(category._id),
+    );
     return res.status(200).json({
       success: true,
       data: category,
@@ -278,15 +285,17 @@ const deleteCategory = async (req, res) => {
       return res
         .status(404)
         .json({ success: false, message: "Category not found" });
-    const [subcategories, products] = await Promise.all([
+    const [subcategories, products, blogs] = await Promise.all([
       AquaSubCategory.countDocuments({ category: id }),
-      AquaProduct.countDocuments({ category: id }),
+      AquaProduct.countDocuments(productCategoryFilter(id)),
+      AquaBlog.countDocuments(blogCategoryFilter(id)),
     ]);
-    if (subcategories || products)
+    if (subcategories || products || blogs)
       return res.status(409).json({
         success: false,
         message:
-          "Cannot delete category while subcategories or products reference it",
+          "Cannot delete category while subcategories, products or blogs reference it",
+        counts: { subcategories, products, blogs },
       });
     await AquaCategory.findByIdAndDelete(id);
     // After the record is gone; photos another record uses are kept.

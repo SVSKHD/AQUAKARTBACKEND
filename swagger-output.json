@@ -1610,7 +1610,7 @@
       "delete": {
         "tags": ["Categories"],
         "summary": "Delete category",
-        "description": "Returns the deleted document. Remove references before deleting. After the delete, its photos are removed from Cloudinary unless another record uses them.",
+        "description": "Returns the deleted document. Remove references before deleting; a 409 carries counts of what still uses it ({ products, blogs }, plus subcategories for a category). After the delete, its photos are removed from Cloudinary unless another record uses them.",
         "produces": ["application/json"],
         "security": [
           {
@@ -1691,14 +1691,14 @@
             }
           },
           "409": {
-            "description": "Cannot delete category while subcategories or products reference it",
+            "description": "Cannot delete category while subcategories, products or blogs reference it",
             "schema": {
               "$ref": "#/definitions/CategoryError"
             },
             "examples": {
               "application/json": {
                 "success": false,
-                "message": "Cannot delete category while subcategories or products reference it"
+                "message": "Cannot delete category while subcategories, products or blogs reference it"
               }
             }
           },
@@ -1715,7 +1715,7 @@
       "delete": {
         "tags": ["Categories"],
         "summary": "Delete category",
-        "description": "Path used by the CRM; same behaviour as /v1/category/delete/{id}. Returns the deleted document. Remove references before deleting. After the delete, its photos are removed from Cloudinary unless another record uses them.",
+        "description": "Path used by the CRM; same behaviour as /v1/category/delete/{id}. Returns the deleted document. Remove references before deleting; a 409 carries counts of what still uses it ({ products, blogs }, plus subcategories for a category). After the delete, its photos are removed from Cloudinary unless another record uses them.",
         "produces": ["application/json"],
         "security": [
           {
@@ -1796,14 +1796,14 @@
             }
           },
           "409": {
-            "description": "Cannot delete category while subcategories or products reference it",
+            "description": "Cannot delete category while subcategories, products or blogs reference it",
             "schema": {
               "$ref": "#/definitions/CategoryError"
             },
             "examples": {
               "application/json": {
                 "success": false,
-                "message": "Cannot delete category while subcategories or products reference it"
+                "message": "Cannot delete category while subcategories, products or blogs reference it"
               }
             }
           },
@@ -2177,7 +2177,7 @@
       "put": {
         "tags": ["Subcategories"],
         "summary": "Update subcategory",
-        "description": "Used by the CRM. The id comes from the path. Supply category or category_id to move it; omitted fields remain unchanged. photos (max 10) replaces the photo list; send [] or omit to keep it. Data URIs are always uploaded to subcategories/ (even with an id); URLs in Aquakart's Cloudinary account are kept with the public id read from the URL; other https entries with an id are kept; other URLs are uploaded. Invalid entries return 400. Data URIs and multipart files must really be images (checked by content: JPEG, PNG, WebP, GIF, AVIF, HEIC, BMP or TIFF; SVG is refused) and at most 10 MB each (413 otherwise); nothing is uploaded if any entry is invalid. clearPhotos: true removes all photos. Replaced photos are deleted from Cloudinary after saving unless another record uses them; if saving fails, new uploads are removed. Changing the title to one another subcategory uses returns 409. The response includes the populated parent category.",
+        "description": "Used by the CRM. The id comes from the path. Supply category or category_id to move it; omitted fields remain unchanged. photos (max 10) replaces the photo list; send [] or omit to keep it. Data URIs are always uploaded to subcategories/ (even with an id); URLs in Aquakart's Cloudinary account are kept with the public id read from the URL; other https entries with an id are kept; other URLs are uploaded. Invalid entries return 400. Data URIs and multipart files must really be images (checked by content: JPEG, PNG, WebP, GIF, AVIF, HEIC, BMP or TIFF; SVG is refused) and at most 10 MB each (413 otherwise); nothing is uploaded if any entry is invalid. clearPhotos: true removes all photos. Replaced photos are deleted from Cloudinary after saving unless another record uses them; if saving fails, new uploads are removed. Changing the title to one another subcategory uses returns 409. Moving it to another category while products or blogs use it returns 409 with counts: { products, blogs }. The response includes the populated parent category.",
         "produces": ["application/json"],
         "consumes": ["application/json"],
         "security": [
@@ -2327,7 +2327,7 @@
             }
           },
           "409": {
-            "description": "A subcategory with this title already exists",
+            "description": "A subcategory with this title already exists; or Products or blogs use this subcategory under its current category; move them first",
             "schema": {
               "$ref": "#/definitions/CategoryError"
             },
@@ -2565,7 +2565,7 @@
       "delete": {
         "tags": ["Subcategories"],
         "summary": "Delete subcategory",
-        "description": "Returns the deleted document. Remove references before deleting. After the delete, its photos are removed from Cloudinary unless another record uses them.",
+        "description": "Returns the deleted document. Remove references before deleting; a 409 carries counts of what still uses it ({ products, blogs }, plus subcategories for a category). After the delete, its photos are removed from Cloudinary unless another record uses them.",
         "produces": ["application/json"],
         "security": [
           {
@@ -2646,14 +2646,14 @@
             }
           },
           "409": {
-            "description": "Cannot delete subcategory while products reference it",
+            "description": "Cannot delete subcategory while products or blogs reference it",
             "schema": {
               "$ref": "#/definitions/CategoryError"
             },
             "examples": {
               "application/json": {
                 "success": false,
-                "message": "Cannot delete subcategory while products reference it"
+                "message": "Cannot delete subcategory while products or blogs reference it"
               }
             }
           },
@@ -2670,7 +2670,7 @@
       "delete": {
         "tags": ["Subcategories"],
         "summary": "Delete subcategory",
-        "description": "Path used by the CRM; same behaviour as /v1/subcategory/delete/{id}. Returns the deleted document. Remove references before deleting. After the delete, its photos are removed from Cloudinary unless another record uses them.",
+        "description": "Path used by the CRM; same behaviour as /v1/subcategory/delete/{id}. Returns the deleted document. Remove references before deleting; a 409 carries counts of what still uses it ({ products, blogs }, plus subcategories for a category). After the delete, its photos are removed from Cloudinary unless another record uses them.",
         "produces": ["application/json"],
         "security": [
           {
@@ -2751,14 +2751,14 @@
             }
           },
           "409": {
-            "description": "Cannot delete subcategory while products reference it",
+            "description": "Cannot delete subcategory while products or blogs reference it",
             "schema": {
               "$ref": "#/definitions/CategoryError"
             },
             "examples": {
               "application/json": {
                 "success": false,
-                "message": "Cannot delete subcategory while products reference it"
+                "message": "Cannot delete subcategory while products or blogs reference it"
               }
             }
           },

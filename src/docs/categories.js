@@ -414,12 +414,12 @@ export const applyCategoryDocs = (doc) => {
         errors: {
           400: "Invalid subcategory ID; A valid parent category is required; Parent category not found; Title is required; an invalid image; or Send either photos or clearPhotos, not both",
           404: `${label} not found`,
-          409: "A subcategory with this title already exists",
+          409: "A subcategory with this title already exists; or Products or blogs use this subcategory under its current category; move them first",
           413: "Each image must be 10 MB or smaller; or Cloudinary rejected the image as too large",
           502: "Image upload to Cloudinary failed or timed out; nothing was saved",
         },
         description:
-          "Used by the CRM. The id comes from the path. Supply category or category_id to move it; omitted fields remain unchanged. photos (max 10) replaces the photo list; send [] or omit to keep it. Data URIs are always uploaded to subcategories/ (even with an id); URLs in Aquakart's Cloudinary account are kept with the public id read from the URL; other https entries with an id are kept; other URLs are uploaded. Invalid entries return 400. Data URIs and multipart files must really be images (checked by content: JPEG, PNG, WebP, GIF, AVIF, HEIC, BMP or TIFF; SVG is refused) and at most 10 MB each (413 otherwise); nothing is uploaded if any entry is invalid. clearPhotos: true removes all photos. Replaced photos are deleted from Cloudinary after saving unless another record uses them; if saving fails, new uploads are removed. Changing the title to one another subcategory uses returns 409. The response includes the populated parent category.",
+          "Used by the CRM. The id comes from the path. Supply category or category_id to move it; omitted fields remain unchanged. photos (max 10) replaces the photo list; send [] or omit to keep it. Data URIs are always uploaded to subcategories/ (even with an id); URLs in Aquakart's Cloudinary account are kept with the public id read from the URL; other https entries with an id are kept; other URLs are uploaded. Invalid entries return 400. Data URIs and multipart files must really be images (checked by content: JPEG, PNG, WebP, GIF, AVIF, HEIC, BMP or TIFF; SVG is refused) and at most 10 MB each (413 otherwise); nothing is uploaded if any entry is invalid. clearPhotos: true removes all photos. Replaced photos are deleted from Cloudinary after saving unless another record uses them; if saving fails, new uploads are removed. Changing the title to one another subcategory uses returns 409. Moving it to another category while products or blogs use it returns 409 with counts: { products, blogs }. The response includes the populated parent category.",
       });
     }
     for (const path of [`/v1/${key}/delete/{id}`, `/v1/${key}-delete/{id}`]) {
@@ -432,14 +432,14 @@ export const applyCategoryDocs = (doc) => {
           400: `Invalid ${key} ID`,
           404: `${label} not found`,
           409: sub
-            ? "Cannot delete subcategory while products reference it"
-            : "Cannot delete category while subcategories or products reference it",
+            ? "Cannot delete subcategory while products or blogs reference it"
+            : "Cannot delete category while subcategories, products or blogs reference it",
         },
         description: path.includes("-delete/")
           ? "Path used by the CRM; same behaviour as /v1/" +
             key +
-            "/delete/{id}. Returns the deleted document. Remove references before deleting. After the delete, its photos are removed from Cloudinary unless another record uses them."
-          : "Returns the deleted document. Remove references before deleting. After the delete, its photos are removed from Cloudinary unless another record uses them.",
+            "/delete/{id}. Returns the deleted document. Remove references before deleting; a 409 carries counts of what still uses it ({ products, blogs }, plus subcategories for a category). After the delete, its photos are removed from Cloudinary unless another record uses them."
+          : "Returns the deleted document. Remove references before deleting; a 409 carries counts of what still uses it ({ products, blogs }, plus subcategories for a category). After the delete, its photos are removed from Cloudinary unless another record uses them.",
       });
     }
   }

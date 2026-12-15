@@ -17,6 +17,15 @@ import { INSTAGRAM_TEMP_FOLDER } from "./config.js";
 import { BlogToolError } from "./errors.js";
 import { downloadTrustedFile } from "./imageInput.js";
 import { isTempPublicId } from "./instagramTools.js";
+import {
+  blogCategoryFilter,
+  blogSubCategoryFilter,
+  countPerTaxonomyStages,
+  productCategoryFilter,
+  productSubCategoryFilter,
+  resolveBlogTaxonomy,
+  touchesBlogTaxonomy,
+} from "../../utils/productTaxonomy.js";
 
 // Production implementations of the store/uploader the MCP tools depend
 // on: existing Mongoose models and the Cloudinary account configured in
@@ -130,15 +139,35 @@ export const mongoStore = {
   productExists: (id) =>
     valid(id) ? AquaProduct.exists({ _id: id }).then(Boolean) : false,
   createBlog: async (doc) => {
-    const created = await AquaBlog.create(doc);
+    const created = await AquaBlog.create({
+      ...doc,
+      ...resolveBlogTaxonomy(doc, null).set,
+    });
     return AquaBlog.findById(created._id).select("+integration").lean();
   },
-  updateBlog: (id, condition, change) =>
-    valid(id)
-      ? AquaBlog.findOneAndUpdate({ _id: id, ...condition }, change, after)
-          .select("+integration")
-          .lean()
-      : null,
+  updateBlog: async (id, condition, change) => {
+    if (!valid(id)) return null;
+    let update = change;
+    // A change to the single category/subcategory/product also moves the
+    // lists, the same way the REST blog update does.
+    if (touchesBlogTaxonomy(change?.$set)) {
+      const current = await AquaBlog.findById(id)
+        .select(
+          "category subCategory product categories subCategories relatedProducts",
+        )
+        .lean();
+      update = {
+        ...change,
+        $set: {
+          ...change.$set,
+          ...resolveBlogTaxonomy(change.$set, current).set,
+        },
+      };
+    }
+    return AquaBlog.findOneAndUpdate({ _id: id, ...condition }, update, after)
+      .select("+integration")
+      .lean();
+  },
   // Mirrors GET /v1/blog-slug/:slug, which the storefront uses.
   firstPublicBlogIdBySlug: async (slug) =>
     slug
@@ -356,10 +385,11 @@ export const mongoStore = {
       AquaSubCategory.aggregate([
         { $group: { _id: "$category", n: { $sum: 1 } } },
       ]),
-      AquaProduct.aggregate([{ $group: { _id: "$category", n: { $sum: 1 } } }]),
-      AquaProduct.aggregate([
-        { $group: { _id: "$subCategory", n: { $sum: 1 } } },
-      ]),
+      // Products count under every category/subcategory they are listed in.
+      AquaProduct.aggregate(countPerTaxonomyStages("category", "categories")),
+      AquaProduct.aggregate(
+        countPerTaxonomyStages("subCategory", "subCategories"),
+      ),
     ]);
     const toMap = (rows) =>
       Object.fromEntries(
@@ -409,7 +439,11 @@ export const mongoStore = {
       : null,
   deleteSubCategory: (id) => AquaSubCategory.findByIdAndDelete(id).lean(),
   productsInSubCategory: (id) =>
-    valid(id) ? AquaProduct.countDocuments({ subCategory: id }) : 0,
+    valid(id) ? AquaProduct.countDocuments(productSubCategoryFilter(id)) : 0,
+  blogsInCategory: (id) =>
+    valid(id) ? AquaBlog.countDocuments(blogCategoryFilter(id)) : 0,
+  blogsInSubCategory: (id) =>
+    valid(id) ? AquaBlog.countDocuments(blogSubCategoryFilter(id)) : 0,
 
   // Page SEO (existing AquaSeo collection)
   listSeo: async ({ query, active, skip, limit }) => {
@@ -475,7 +509,10 @@ export const mongoStore = {
         { brand: pattern },
       ];
     }
-    if (category && valid(category)) filter.category = category;
+    if (category && valid(category)) {
+      // $and so it combines with the search $or above.
+      filter.$and = [productCategoryFilter(category)];
+    }
     if (inStock) filter.stock = { $gt: 0 };
     const [items, total] = await Promise.all([
       AquaProduct.find(filter)

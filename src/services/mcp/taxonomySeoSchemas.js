@@ -240,7 +240,7 @@ export const registerTaxonomySeoTools = (register, tools) => {
     {
       title: "Delete category",
       description:
-        "Permanently delete a category. Refused with CATEGORY_IN_USE while any subcategory or product uses it. Its photos stay in Cloudinary.",
+        "Permanently delete a category. Refused with CATEGORY_IN_USE while any subcategory, product or blog uses it. Its photos stay in Cloudinary.",
       scopes: [MCP_SCOPES.categoriesWrite],
       input: z.strictObject({
         idempotencyKey,
@@ -332,7 +332,7 @@ export const registerTaxonomySeoTools = (register, tools) => {
     {
       title: "Delete subcategory",
       description:
-        "Permanently delete a subcategory. Refused with SUBCATEGORY_IN_USE while products use it.",
+        "Permanently delete a subcategory. Refused with SUBCATEGORY_IN_USE while products or blogs use it.",
       scopes: [MCP_SCOPES.categoriesWrite],
       input: z.strictObject({
         idempotencyKey,
