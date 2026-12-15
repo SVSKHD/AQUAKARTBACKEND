@@ -482,6 +482,12 @@ test("product delete: media removed only after the DB delete, with the right res
     blogUpdates.push({ filter, update });
     return { modifiedCount: 0 };
   });
+  const productUpdates = [];
+  t.mock.method(AquaProduct, "updateMany", async (filter, update) => {
+    events.push("product-unlink");
+    productUpdates.push({ filter, update });
+    return { modifiedCount: 0 };
+  });
   const response = await call("DELETE", `product/${PRODUCT_ID}`);
   assert.equal(response.status, 200);
   await settleMediaCleanup();
@@ -491,6 +497,12 @@ test("product delete: media removed only after the DB delete, with the right res
   assert.equal(String(blogUpdates[0].update.$pull.relatedProducts), PRODUCT_ID);
   assert.equal(String(blogUpdates[1].filter.product), PRODUCT_ID);
   assert.ok(Array.isArray(blogUpdates[1].update));
+  // Other products drop it from their related / goes-with links.
+  assert.equal(events[3], "product-unlink");
+  assert.equal(
+    String(productUpdates[0].update.$pull.complementaryProducts),
+    PRODUCT_ID,
+  );
   assert.deepEqual(destroyed, [
     { id: "products/a", resource_type: "image" },
     { id: "ar_products/m.glb", resource_type: "raw" },
