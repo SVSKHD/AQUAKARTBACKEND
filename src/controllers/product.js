@@ -12,6 +12,8 @@ import {
   scheduleMediaCleanup,
   scheduleUploadCleanup,
 } from "../utils/catalogPhotos.js";
+import { isAdminRequest } from "../middleware/user.js";
+import { publicProduct, publicProducts } from "../utils/publicProduct.js";
 
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
 
@@ -668,9 +670,12 @@ const deleteProduct = async (req, res) => {
 const getAllProducts = async (req, res) => {
   try {
     const { query } = req.query;
+    // The dealer price is staff-only: an admin token is required, whatever
+    // the query says (the CRM sends query=crm with its admin token).
+    const includeDealerPrice = query !== "ecom" && (await isAdminRequest(req));
 
     let products = await populateProductTaxonomy(
-      AquaProduct.find({}).select(query === "ecom" ? "-dpPrice" : ""),
+      AquaProduct.find({}).select(includeDealerPrice ? "" : "-dpPrice"),
     );
 
     if (query === "ecom") {
@@ -687,9 +692,11 @@ const getAllProducts = async (req, res) => {
       }));
     }
 
-    return res
-      .status(200)
-      .json({ success: true, count: products.length, data: products });
+    return res.status(200).json({
+      success: true,
+      count: products.length,
+      data: includeDealerPrice ? products : publicProducts(products),
+    });
   } catch (error) {
     return handleControllerError(error, res, "Failed to fetch products");
   }
@@ -707,9 +714,11 @@ const getLimitedProducts = async (req, res) => {
     }
 
     const products = await AquaProduct.find({}).limit(limit);
-    return res
-      .status(200)
-      .json({ success: true, count: products.length, data: products });
+    return res.status(200).json({
+      success: true,
+      count: products.length,
+      data: publicProducts(products),
+    });
   } catch (error) {
     return handleControllerError(error, res, "Failed to fetch products");
   }
@@ -738,9 +747,11 @@ const getProduct = async (req, res) => {
       (p) => String(p._id) !== String(product._id),
     );
 
-    return res
-      .status(200)
-      .json({ success: true, data: product, related: relatedProducts });
+    return res.status(200).json({
+      success: true,
+      data: publicProduct(product),
+      related: publicProducts(relatedProducts),
+    });
   } catch (error) {
     return handleControllerError(error, res, "Failed to fetch product");
   }
@@ -769,9 +780,11 @@ const getProductByTitle = async (req, res) => {
       (p) => String(p._id) !== String(product._id),
     );
 
-    return res
-      .status(200)
-      .json({ success: true, data: product, related: relatedProducts });
+    return res.status(200).json({
+      success: true,
+      data: publicProduct(product),
+      related: publicProducts(relatedProducts),
+    });
   } catch (error) {
     return handleControllerError(error, res, "Failed to fetch product");
   }
@@ -820,9 +833,11 @@ const getProductByQuery = async (req, res) => {
       (p) => String(p._id) !== String(product._id),
     );
 
-    return res
-      .status(200)
-      .json({ success: true, data: product, related: relatedProducts });
+    return res.status(200).json({
+      success: true,
+      data: publicProduct(product),
+      related: publicProducts(relatedProducts),
+    });
   } catch (error) {
     return handleControllerError(error, res, "Failed to fetch product");
   }
@@ -935,7 +950,7 @@ const getProductReviews = async (req, res) => {
 
     const product = await AquaProduct.findById(id)
       .select("title ratings numberOfReviews reviews")
-      .populate("reviews.user", "firstName lastName email");
+      .populate("reviews.user", "firstName lastName");
 
     if (!product) {
       return res
@@ -948,7 +963,6 @@ const getProductReviews = async (req, res) => {
       .map((review) => {
         const fallbackName =
           `${review.user?.firstName || ""} ${review.user?.lastName || ""}`.trim() ||
-          review.user?.email ||
           "Anonymous";
 
         return {
@@ -958,7 +972,6 @@ const getProductReviews = async (req, res) => {
             review.name && review.name !== "Anonymous"
               ? review.name
               : fallbackName,
-          email: review.user?.email || null,
           rating: review.rating,
           comment: review.comment,
           createdAt: review.createdAt,

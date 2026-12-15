@@ -11,6 +11,7 @@ import {
 import AquaProduct from "../models/product.js";
 import AquaSubCategory from "../models/sub-category.js";
 import AquaCategory from "../models/category.js";
+import { publicProducts } from "../utils/publicProduct.js";
 
 const resolveCategoryId = (body = {}) => body.category ?? body.category_id;
 
@@ -121,7 +122,7 @@ const getSubCategoryByTitle = async (req, res) => {
     return res.status(200).json({
       success: true,
       data: subcategory,
-      relatedProducts: products,
+      relatedProducts: publicProducts(products),
     });
   } catch (error) {
     console.error("Error getting subcategory:", error);

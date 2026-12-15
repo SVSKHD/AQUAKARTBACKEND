@@ -3,6 +3,7 @@ import AquaBlog from "../models/blog.js";
 import AquaProduct from "../models/product.js";
 import AquaCategory from "../models/category.js";
 import AquaSubCategory from "../models/sub-category.js";
+import { publicProducts } from "../utils/publicProduct.js";
 
 const streamUpload = (buffer) =>
   new Promise((resolve, reject) => {
@@ -192,9 +193,11 @@ const getBlogById = async (req, res) => {
     const relatedProducts = await AquaProduct.find({
       category: blogById.category,
     });
-    return res
-      .status(200)
-      .json({ success: true, data: blogById, relatedProduct: relatedProducts });
+    return res.status(200).json({
+      success: true,
+      data: blogById,
+      relatedProduct: publicProducts(relatedProducts),
+    });
   } catch (error) {
     return res
       .status(400)

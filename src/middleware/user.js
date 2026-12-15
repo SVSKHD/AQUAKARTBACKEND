@@ -129,6 +129,24 @@ const checkAdmin = async (req, res, next) => {
   }
 };
 
+// True only for a valid, unrevoked token of an active admin. Never sends a
+// response, so public routes can use it to decide what to include.
+export const isAdminRequest = async (req) => {
+  const token = req.header("Authorization")?.replace("Bearer ", "");
+  if (!token) return false;
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    if (!decoded?._id) return false;
+    const [user, revoked] = await Promise.all([
+      AquaAdminUser.findById(decoded._id).populate("roleRef"),
+      isSessionRevoked(token),
+    ]);
+    return Boolean(user) && !revoked && !adminRejection(user);
+  } catch {
+    return false;
+  }
+};
+
 const userAuth = {
   isLoggedIn,
   checkAdmin,
