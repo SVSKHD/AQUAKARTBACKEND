@@ -89,7 +89,16 @@ ${pastGreetings.length ? `- Don't repeat these earlier greeting lines:\n${pastGr
 // Image studio (CRM "Generate"): staff give a topic or a blog; Claude
 // writes the whole concept (headline, scene, caption) and GPT Image makes
 // the photo from that same scene.
-export const studioSchema = festivalSchema;
+// Studio scenes often name several products the team asked for (e.g. a
+// softener and a sand filter), so they get more room than festival scenes:
+// Claude is asked for at most STUDIO_SCENE_TARGET characters and validation
+// allows STUDIO_SCENE_MAX, so a slightly long answer no longer fails the
+// whole step (the GPT Image prompt allows 32,000 characters).
+export const STUDIO_SCENE_TARGET = 700;
+export const STUDIO_SCENE_MAX = 1200;
+export const studioSchema = festivalSchema.extend({
+  scene: text(40, STUDIO_SCENE_MAX),
+});
 
 export const buildStudioPrompt = ({
   topic,
@@ -105,7 +114,7 @@ Return:
 - eyebrow: a short line above the headline (at most 32 characters), e.g. "Water tip" or "Did you know?".
 - headline: the main message (at most 44 characters), clear at a glance.
 - subline: one supporting line (at most 90 characters). No prices, offers or claims you can't support.
-- scene: ONE photo-realistic photograph that shows this topic, in 1-3 sentences: who and what is in it, where (an Indian home, kitchen, balcony, shop or neighbourhood), the light and the mood. Show a real situation that fits the headline. No text, signs, logos or brand names in the scene. Do not show deities or religious figures. Keep the top-left corner and the bottom third calm (the logo and headline go there).
+- scene: ONE photo-realistic photograph that shows this topic, in 2-4 sentences and at most ${STUDIO_SCENE_TARGET} characters: who and what is in it, where (an Indian home, kitchen, balcony, shop or neighbourhood), the light and the mood. Show a real situation that fits the headline. No text, signs, logos or brand names in the scene. Do not show deities or religious figures. Keep the top-left corner and the bottom third calm (the logo and headline go there).${note ? " If the team names products or objects to show, include every one of them, each clearly visible and recognisable (describe its shape and where it stands), not hidden or cut off." : ""}
 - caption: a strong first line, then 2-4 short lines with one or two practical points from the topic, then one call to action such as "Follow @aquakart.co.in for more water tips" or "DM us for a free water test". At most 3 emoji. No links. End with 5-10 relevant hashtags on the last line.
 - altText: one sentence describing the photo and its headline for screen readers.
 - The scene must be clearly different from these recent ones:

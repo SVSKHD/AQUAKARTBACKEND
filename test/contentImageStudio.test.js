@@ -464,3 +464,37 @@ test("queue rows show the concept, the GPT photo, the final post and the allowed
   assert.equal(canSkip({ kind: "studio", status: "planned" }), true);
   assert.equal(canSkip({ kind: "social", status: "planned" }), false);
 });
+
+test("studio concept: a scene naming several products may be longer than a festival scene", async () => {
+  const {
+    studioSchema,
+    festivalSchema,
+    buildStudioPrompt,
+    STUDIO_SCENE_TARGET,
+  } = await import("../src/content/channels/instagram/prompts.js");
+  const concept = {
+    eyebrow: "Water tip",
+    headline: "Softener and sand filter together",
+    subline: "Clear, soft water for the whole home",
+    scene:
+      "A bright utility area of an Indian home: a tall blue water softener cylinder with its brine tank stands on the left, and a sand filter vessel with a multiport valve stands beside it on the right, both connected by neat white pipes. ".repeat(
+        3,
+      ),
+    caption:
+      "Hard water and muddy water need two different fixes. A sand filter removes dirt and silt; a softener removes hardness. Follow @aquakart.co.in for more water tips. #WaterSoftener #SandFilter #AquaKart",
+    altText: "A water softener and a sand filter installed side by side.",
+  };
+  assert.ok(concept.scene.length > 400);
+  assert.equal(festivalSchema.safeParse(concept).success, false);
+  assert.equal(studioSchema.safeParse(concept).success, true);
+  const prompt = buildStudioPrompt({
+    topic: "Softener with sand filter",
+    note: "with softener and sand filter in the image",
+  });
+  assert.match(prompt, new RegExp(`at most ${STUDIO_SCENE_TARGET} characters`));
+  assert.match(prompt, /include every one of them, each clearly visible/);
+  assert.doesNotMatch(
+    buildStudioPrompt({ topic: "RO service" }),
+    /include every one of them/,
+  );
+});

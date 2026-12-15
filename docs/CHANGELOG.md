@@ -18,6 +18,16 @@ tests, or docs:
 - Limitations/follow-up: ... (or None).
 ```
 
+## 2026-12-15
+
+### Image Studio: concepts with several products no longer fail on the scene length
+
+- Request/problem: Image Studio posts from blogs kept failing at the write step with "Failed to parse structured output: scene: Too big: expected string to have <=400 characters" (attempt 1 of 3), especially with notes like "with softener and sand filter in the image". The studio reused the festival schema (scene max 400) and the prompt never stated the limit; the overrun repair only trims fields up to 300 characters, so every retry could fail the same way.
+- Changes/result: own `studioSchema` with `scene` up to 1200 characters (`STUDIO_SCENE_MAX`); the prompt asks for 2-4 sentences and at most 700 characters (`STUDIO_SCENE_TARGET`), and when the team adds a note it asks for every named product to be clearly visible and recognisable. Festival and blog Instagram schemas are unchanged.
+- Files: `src/content/channels/instagram/prompts.js`, `test/contentImageStudio.test.js` (+1).
+- Validation: `node --test test/content*.test.js` 181 pass. No production writes, no Claude or image calls.
+- Limitations/follow-up: needs deploy; failed studio jobs then succeed with Retry or New concept. Product-accurate subject planning and vision QA are V3 M3.
+
 ## 2026-12-14
 
 ### Social Automation V3 M1: Reel publishing reliability
