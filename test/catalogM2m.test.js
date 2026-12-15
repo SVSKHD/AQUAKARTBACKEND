@@ -270,12 +270,16 @@ test("REST subcategory cannot move to another category while products or blogs u
 test("deleting a product unlinks it from blogs and promotes the next related product", async () => {
   const calls = [];
   const Blog = {
-    updateMany: async (filter, update) => calls.push({ filter, update }),
+    updateMany: async (filter, update, options) =>
+      calls.push({ filter, update, options }),
   };
   await unlinkProductFromBlogs(Blog, P25);
   assert.equal(String(calls[0].filter.relatedProducts), P25);
   assert.equal(String(calls[0].update.$pull.relatedProducts), P25);
   assert.equal(String(calls[1].filter.product), P25);
+  // Mongoose 9 rejects an update pipeline without this option (the delete
+  // then failed after the product was already gone).
+  assert.deepEqual(calls[1].options, { updatePipeline: true });
   assert.deepEqual(calls[1].update, [
     {
       $set: {

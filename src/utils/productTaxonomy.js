@@ -318,16 +318,21 @@ export const unlinkProductFromBlogs = async (Blog, productId) => {
     { relatedProducts: id },
     { $pull: { relatedProducts: id } },
   );
-  await Blog.updateMany({ product: id }, [
-    {
-      $set: {
-        product: {
-          $ifNull: [
-            { $arrayElemAt: [{ $ifNull: ["$relatedProducts", []] }, 0] },
-            null,
-          ],
+  await Blog.updateMany(
+    { product: id },
+    [
+      {
+        $set: {
+          product: {
+            $ifNull: [
+              { $arrayElemAt: [{ $ifNull: ["$relatedProducts", []] }, 0] },
+              null,
+            ],
+          },
         },
       },
-    },
-  ]);
+    ],
+    // Mongoose 9 refuses an update pipeline unless this is set.
+    { updatePipeline: true },
+  );
 };
