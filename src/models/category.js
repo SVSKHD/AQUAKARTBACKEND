@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import collectionContentFields from "./collectionContent.js";
 
 const AquaCategorySchema = new mongoose.Schema(
   {
@@ -17,6 +18,7 @@ const AquaCategorySchema = new mongoose.Schema(
     keywords: {
       type: String,
     },
+    ...collectionContentFields,
     // MCP operation that created it (crash-safe retries); hidden.
     mcpOperation: { type: String, select: false },
   },

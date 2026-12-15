@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import collectionContentFields from "./collectionContent.js";
 
 const AquaSubCategorySchema = new mongoose.Schema(
   {
@@ -17,6 +18,7 @@ const AquaSubCategorySchema = new mongoose.Schema(
     keywords: {
       type: String,
     },
+    ...collectionContentFields,
     category: {
       type: mongoose.Schema.ObjectId,
       ref: "AquaCategory",

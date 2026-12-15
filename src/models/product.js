@@ -84,13 +84,28 @@ const AquaProductSchema = new mongoose.Schema({
       },
     },
   ],
+  // primaryCategory / primarySubCategory are read-only aliases of the
+  // primary fields (no second stored copy). Query by the stored names.
   category: {
     type: mongoose.Schema.ObjectId,
     ref: "AquaCategory",
+    alias: "primaryCategory",
   },
   subCategory: {
     type: mongoose.Schema.ObjectId,
     ref: "AquaSubCategory",
+    alias: "primarySubCategory",
+  },
+  // Every category/subcategory the product is listed under. `category` and
+  // `subCategory` above stay the primary (first) entry for older readers;
+  // see src/utils/productTaxonomy.js. Missing on products saved earlier.
+  categories: {
+    type: [{ type: mongoose.Schema.ObjectId, ref: "AquaCategory" }],
+    default: undefined,
+  },
+  subCategories: {
+    type: [{ type: mongoose.Schema.ObjectId, ref: "AquaSubCategory" }],
+    default: undefined,
   },
   blog: {
     type: mongoose.Schema.ObjectId,

@@ -379,11 +379,12 @@ export const createTaxonomySeoTools = ({
           const counts = await store.taxonomyCounts();
           const subCategories = counts.subCategories[args.categoryId] || 0;
           const products = counts.categoryProducts[args.categoryId] || 0;
-          if (subCategories || products)
+          const blogs = await store.blogsInCategory(args.categoryId);
+          if (subCategories || products || blogs)
             throw new BlogToolError(
               "CATEGORY_IN_USE",
-              "Cannot delete a category while subcategories or products use it",
-              { subCategories, products },
+              "Cannot delete a category while subcategories, products or blogs use it",
+              { subCategories, products, blogs },
             );
           await store.deleteCategory(args.categoryId);
           await audited(
@@ -504,16 +505,19 @@ export const createTaxonomySeoTools = ({
           }
           if (args.category !== undefined) {
             await parentExists(args.category);
-            const products = await store.productsInSubCategory(
-              args.subCategoryId,
-            );
             const parent = String(current.category?._id || current.category);
-            if (products && args.category !== parent)
-              throw new BlogToolError(
-                "SUBCATEGORY_IN_USE",
-                "Products use this subcategory under its current category; move or edit them in the CRM first",
-                { products },
+            if (args.category !== parent) {
+              const products = await store.productsInSubCategory(
+                args.subCategoryId,
               );
+              const blogs = await store.blogsInSubCategory(args.subCategoryId);
+              if (products || blogs)
+                throw new BlogToolError(
+                  "SUBCATEGORY_IN_USE",
+                  "Products or blogs use this subcategory under its current category; move or edit them in the CRM first",
+                  { products, blogs },
+                );
+            }
             set.category = args.category;
           }
           if (!Object.keys(set).length)
@@ -562,11 +566,12 @@ export const createTaxonomySeoTools = ({
           const products = await store.productsInSubCategory(
             args.subCategoryId,
           );
-          if (products)
+          const blogs = await store.blogsInSubCategory(args.subCategoryId);
+          if (products || blogs)
             throw new BlogToolError(
               "SUBCATEGORY_IN_USE",
-              "Cannot delete a subcategory while products use it",
-              { products },
+              "Cannot delete a subcategory while products or blogs use it",
+              { products, blogs },
             );
           await store.deleteSubCategory(args.subCategoryId);
           await audited(

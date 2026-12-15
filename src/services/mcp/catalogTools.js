@@ -284,8 +284,14 @@ export const createCatalogTools = ({
               ((args.price - args.discountPrice) / args.price) * 100,
             );
           }
-          if (args.category) doc.category = args.category;
-          if (args.subCategory) doc.subCategory = args.subCategory;
+          if (args.category) {
+            doc.category = args.category;
+            doc.categories = [args.category];
+          }
+          if (args.subCategory) {
+            doc.subCategory = args.subCategory;
+            doc.subCategories = [args.subCategory];
+          }
           for (const field of [
             "slug",
             "code",

@@ -36,6 +36,7 @@ const addTaxonomySeo = (store, clock) => {
   const subs = [];
   const seo = [];
   const productRefs = []; // { category, subCategory }
+  const blogRefs = []; // { category, subCategory }
   const stamp = () => {
     clock.advance(1);
     return clock.now();
@@ -68,6 +69,11 @@ const addTaxonomySeo = (store, clock) => {
     subDocs: subs,
     seoDocs: seo,
     productRefs,
+    blogRefs,
+    blogsInCategory: async (id) =>
+      blogRefs.filter((b) => b.category === id).length,
+    blogsInSubCategory: async (id) =>
+      blogRefs.filter((b) => b.subCategory === id).length,
     listCategories: async () => clone(categories),
     findCategory: async (id) =>
       clone(categories.find((c) => c._id === id)) || null,
@@ -407,6 +413,24 @@ test("deletes are refused while anything uses the category or subcategory", asyn
   );
 
   store.productRefs.length = 0;
+  // A blog filed under them blocks both deletes too.
+  store.blogRefs.push({
+    category: category.categoryId,
+    subCategory: subCategory.subCategoryId,
+  });
+  assert.equal(
+    await codeOf(
+      tools.deleteSubCategory(
+        {
+          idempotencyKey: "sub-del-try-02",
+          subCategoryId: subCategory.subCategoryId,
+        },
+        WRITE,
+      ),
+    ),
+    "SUBCATEGORY_IN_USE",
+  );
+  store.blogRefs.length = 0;
   const removedSub = await tools.deleteSubCategory(
     {
       idempotencyKey: "sub-del-ok-001",

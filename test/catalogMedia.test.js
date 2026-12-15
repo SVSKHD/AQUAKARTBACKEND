@@ -326,6 +326,7 @@ test("deleting a category removes its unused photos after the record is deleted"
   }));
   t.mock.method(AquaSubCategory, "countDocuments", async () => 0);
   t.mock.method(AquaProduct, "countDocuments", async () => 0);
+  t.mock.method(AquaBlog, "countDocuments", async () => 0);
   t.mock.method(AquaCategory, "findByIdAndDelete", async () => {
     throw new Error("db down");
   });
@@ -475,10 +476,21 @@ test("product delete: media removed only after the DB delete, with the right res
     events.push("db-delete");
     return { _id: PRODUCT_ID };
   });
+  const blogUpdates = [];
+  t.mock.method(AquaBlog, "updateMany", async (filter, update) => {
+    events.push("blog-unlink");
+    blogUpdates.push({ filter, update });
+    return { modifiedCount: 0 };
+  });
   const response = await call("DELETE", `product/${PRODUCT_ID}`);
   assert.equal(response.status, 200);
   await settleMediaCleanup();
   assert.equal(events[0], "db-delete");
+  // Blogs drop the deleted product and promote the next related one.
+  assert.deepEqual(events.slice(1, 3), ["blog-unlink", "blog-unlink"]);
+  assert.equal(String(blogUpdates[0].update.$pull.relatedProducts), PRODUCT_ID);
+  assert.equal(String(blogUpdates[1].filter.product), PRODUCT_ID);
+  assert.ok(Array.isArray(blogUpdates[1].update));
   assert.deepEqual(destroyed, [
     { id: "products/a", resource_type: "image" },
     { id: "ar_products/m.glb", resource_type: "raw" },

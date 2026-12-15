@@ -12,6 +12,11 @@ import AquaProduct from "../models/product.js";
 import AquaSubCategory from "../models/sub-category.js";
 import AquaCategory from "../models/category.js";
 import { publicProducts } from "../utils/publicProduct.js";
+import AquaBlog from "../models/blog.js";
+import {
+  blogSubCategoryFilter,
+  productSubCategoryFilter,
+} from "../utils/productTaxonomy.js";
 
 const resolveCategoryId = (body = {}) => body.category ?? body.category_id;
 
@@ -118,7 +123,9 @@ const getSubCategoryByTitle = async (req, res) => {
         .json({ success: false, message: "Subcategory not found" });
     }
 
-    const products = await AquaProduct.find({ subCategory: subcategory._id });
+    const products = await AquaProduct.find(
+      productSubCategoryFilter(subcategory._id),
+    );
     return res.status(200).json({
       success: true,
       data: subcategory,
@@ -171,6 +178,24 @@ const updateSubCategory = async (req, res) => {
     }
     if (description !== undefined) updatedData.description = description;
     if (keywords !== undefined) updatedData.keywords = keywords;
+    if (
+      category !== undefined &&
+      String(category) !== String(existing.category)
+    ) {
+      // Moving a subcategory would leave its products and blogs filed under
+      // a category they are not in (MCP refuses the same).
+      const [products, blogs] = await Promise.all([
+        AquaProduct.countDocuments(productSubCategoryFilter(id)),
+        AquaBlog.countDocuments(blogSubCategoryFilter(id)),
+      ]);
+      if (products || blogs)
+        return res.status(409).json({
+          success: false,
+          message:
+            "Products or blogs use this subcategory under its current category; move them first",
+          counts: { products, blogs },
+        });
+    }
     if (category !== undefined) updatedData.category = category;
     // Omitted or [] keeps the current photos; otherwise the list replaces
     // them (existing photos in the list are kept, new ones uploaded).
@@ -218,13 +243,16 @@ const deleteSubCategory = async (req, res) => {
       return res
         .status(400)
         .json({ success: false, message: "Invalid subcategory ID" });
-    const referencedProducts = await AquaProduct.countDocuments({
-      subCategory: id,
-    });
-    if (referencedProducts)
+    const [referencedProducts, referencedBlogs] = await Promise.all([
+      AquaProduct.countDocuments(productSubCategoryFilter(id)),
+      AquaBlog.countDocuments(blogSubCategoryFilter(id)),
+    ]);
+    if (referencedProducts || referencedBlogs)
       return res.status(409).json({
         success: false,
-        message: "Cannot delete subcategory while products reference it",
+        message:
+          "Cannot delete subcategory while products or blogs reference it",
+        counts: { products: referencedProducts, blogs: referencedBlogs },
       });
     const subcategory = await AquaSubCategory.findByIdAndDelete(id);
     if (!subcategory) {

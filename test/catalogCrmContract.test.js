@@ -210,6 +210,8 @@ test("the delete paths the CRM calls exist and keep the in-use checks", async (t
   let subCount = 1;
   t.mock.method(AquaSubCategory, "countDocuments", async () => subCount);
   t.mock.method(AquaProduct, "countDocuments", async () => 0);
+  let blogCount = 0;
+  t.mock.method(AquaBlog, "countDocuments", async () => blogCount);
   t.mock.method(AquaCategory, "findByIdAndDelete", async () => ({
     _id: CAT_ID,
   }));
@@ -219,6 +221,20 @@ test("the delete paths the CRM calls exist and keep the in-use checks", async (t
 
   assert.equal((await call("DELETE", `category-delete/${CAT_ID}`)).status, 409);
   subCount = 0;
+  // A blog filed under the category or subcategory also blocks the delete.
+  blogCount = 1;
+  const blocked = await call("DELETE", `category-delete/${CAT_ID}`);
+  assert.equal(blocked.status, 409);
+  assert.deepEqual((await blocked.json()).counts, {
+    subcategories: 0,
+    products: 0,
+    blogs: 1,
+  });
+  assert.equal(
+    (await call("DELETE", `subcategory-delete/${SUB_ID}`)).status,
+    409,
+  );
+  blogCount = 0;
   assert.equal((await call("DELETE", `category-delete/${CAT_ID}`)).status, 200);
   assert.equal((await call("DELETE", `category/delete/${CAT_ID}`)).status, 200);
   assert.equal(

@@ -4,6 +4,12 @@ import AquaProduct from "../models/product.js";
 import AquaCategory from "../models/category.js";
 import AquaSubCategory from "../models/sub-category.js";
 import { publicProducts } from "../utils/publicProduct.js";
+import {
+  BLOG_TAXONOMY_BODY_KEYS,
+  productCategoryFilter,
+  resolveBlogTaxonomy,
+  validateTaxonomyReferences,
+} from "../utils/productTaxonomy.js";
 
 const streamUpload = (buffer) =>
   new Promise((resolve, reject) => {
@@ -65,7 +71,58 @@ const normalizeReference = (value) => {
   return String(value);
 };
 
-export const validateTaxonomy = async ({ category, subCategory }) => {
+const lookups = {
+  findCategories: (ids) =>
+    AquaCategory.find({ _id: { $in: ids } })
+      .select("_id")
+      .lean(),
+  findSubCategories: (ids) =>
+    AquaSubCategory.find({ _id: { $in: ids } })
+      .select("_id title category")
+      .lean(),
+};
+
+// Shared with MCP (store.taxonomyError). With lists, every subcategory must
+// belong to one of the categories and every related product must exist;
+// without them, the original single-field rule applies unchanged.
+export const validateTaxonomy = async ({
+  category,
+  subCategory,
+  categories,
+  subCategories,
+  relatedProducts,
+}) => {
+  if (Array.isArray(categories) || Array.isArray(subCategories)) {
+    const errors = await validateTaxonomyReferences(
+      {
+        categories: (categories ?? (category ? [category] : [])).map(String),
+        subCategories: (
+          subCategories ?? (subCategory ? [subCategory] : [])
+        ).map(String),
+      },
+      lookups,
+    );
+    if (errors.category === "Category not found")
+      return "Selected category was not found";
+    if (errors.subCategory === "Subcategory not found")
+      return "Selected subcategory was not found";
+    const first = errors.category || errors.subCategory;
+    if (first) return first;
+  } else {
+    const legacy = await validateSingleTaxonomy({ category, subCategory });
+    if (legacy) return legacy;
+  }
+  if (Array.isArray(relatedProducts) && relatedProducts.length) {
+    const found = await AquaProduct.countDocuments({
+      _id: { $in: relatedProducts },
+    });
+    if (found !== new Set(relatedProducts.map(String)).size)
+      return "Selected product was not found";
+  }
+  return "";
+};
+
+const validateSingleTaxonomy = async ({ category, subCategory }) => {
   if (category && !(await AquaCategory.exists({ _id: category }))) {
     return "Selected category was not found";
   }
@@ -86,14 +143,25 @@ const buildBlogPayload = async (req, current = null) => {
   const subCategory = normalizeReference(
     req.body.subCategory ?? req.body.subcategory ?? req.body.subcategory_id,
   );
-  const payload = {
-    ...req.body,
-    category,
-    subCategory,
-    product: normalizeReference(req.body.product),
-  };
+  const product = normalizeReference(req.body.product);
+  const payload = { ...req.body };
+  for (const key of BLOG_TAXONOMY_BODY_KEYS) delete payload[key];
   delete payload.subcategory;
-  delete payload.subcategory_id;
+  // The CRM sends the single fields; the lists follow them (the primary is
+  // replaced, extra entries are kept). A client that sends the lists
+  // replaces them.
+  const { set } = resolveBlogTaxonomy(
+    {
+      ...req.body,
+      category,
+      subCategory,
+      product,
+      subcategory: undefined,
+      subcategory_id: undefined,
+    },
+    current,
+  );
+  Object.assign(payload, set);
   payload.titleImages = await normalizeMedia(
     req.body.titleImages ?? current?.titleImages,
     req.files?.titleImages || [],
@@ -190,9 +258,16 @@ const getBlogById = async (req, res) => {
       return res
         .status(404)
         .json({ success: false, message: "Blog not found" });
-    const relatedProducts = await AquaProduct.find({
-      category: blogById.category,
-    });
+    // The blog's own products when it lists them; otherwise its category
+    // (primary or additional), as before.
+    const linked = Array.isArray(blogById.relatedProducts)
+      ? blogById.relatedProducts
+      : [];
+    const relatedProducts = await AquaProduct.find(
+      linked.length
+        ? { _id: { $in: linked } }
+        : productCategoryFilter(blogById.category),
+    );
     return res.status(200).json({
       success: true,
       data: blogById,

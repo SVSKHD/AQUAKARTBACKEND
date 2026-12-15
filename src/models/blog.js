@@ -91,6 +91,22 @@ const BlogSchema = new mongoose.Schema({
     type: mongoose.Schema.ObjectId,
     ref: "AquaProduct",
   },
+  // Every category, subcategory and product the blog is about. The single
+  // fields above stay the primary (first) entry for older readers; see
+  // src/utils/productTaxonomy.js resolveBlogTaxonomy. Missing on blogs saved
+  // earlier until the catalog-m2m migration backfills them.
+  categories: {
+    type: [{ type: mongoose.Schema.ObjectId, ref: "AquaCategory" }],
+    default: undefined,
+  },
+  subCategories: {
+    type: [{ type: mongoose.Schema.ObjectId, ref: "AquaSubCategory" }],
+    default: undefined,
+  },
+  relatedProducts: {
+    type: [{ type: mongoose.Schema.ObjectId, ref: "AquaProduct" }],
+    default: undefined,
+  },
   reviews: [
     {
       user: {

@@ -6,6 +6,15 @@ import AquaSubCategory from "../models/sub-category.js";
 import { CloudinaryUtils } from "../utils/cloudinaryUtils/crud.js";
 import { cleanProductReference as cleanObjectIdField } from "../utils/productReferences.js";
 import {
+  TAXONOMY_BODY_KEYS,
+  currentTaxonomy,
+  unlinkProductFromBlogs,
+  productAnyCategoryFilter,
+  resolveProductTaxonomy,
+  taxonomyShapeErrors,
+  validateTaxonomyReferences,
+} from "../utils/productTaxonomy.js";
+import {
   assertImageBuffer,
   assertImageDataUri,
   removedPhotos,
@@ -14,6 +23,7 @@ import {
 } from "../utils/catalogPhotos.js";
 import { isAdminRequest } from "../middleware/user.js";
 import { publicProduct, publicProducts } from "../utils/publicProduct.js";
+import AquaBlog from "../models/blog.js";
 
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
 
@@ -241,14 +251,9 @@ const buildProductPayload = (body, extraPayload = {}) => {
     ...extraPayload,
   };
 
-  // CRM uses snake_case IDs while the product schema uses category/subCategory.
-  // Accept both contracts during migration and persist only schema fields.
-  payload.category = payload.category ?? payload.category_id;
-  payload.subCategory =
-    payload.subCategory ?? payload.subcategory_id ?? payload.sub_category_id;
-  delete payload.category_id;
-  delete payload.subcategory_id;
-  delete payload.sub_category_id;
+  // Category/subcategory fields (single or lists, CRM snake_case or schema
+  // names) are resolved separately by resolveProductTaxonomy.
+  TAXONOMY_BODY_KEYS.forEach((key) => delete payload[key]);
 
   [
     "price",
@@ -276,8 +281,6 @@ const buildProductPayload = (body, extraPayload = {}) => {
     payload.merchantEnabled = parseBoolean(payload.merchantEnabled);
   }
 
-  payload.category = cleanObjectIdField(payload.category);
-  payload.subCategory = cleanObjectIdField(payload.subCategory);
   payload.blog = cleanObjectIdField(payload.blog);
 
   Object.keys(payload).forEach((key) => {
@@ -340,54 +343,46 @@ const validateProductPayload = (body, { partial = false } = {}) => {
     errors.notes = "Notes must not exceed 300 characters";
   }
 
-  const referenceValues = {
-    category: body.category ?? body.category_id,
-    subCategory:
-      body.subCategory ?? body.subcategory_id ?? body.sub_category_id,
-    blog: body.blog,
-  };
-  Object.entries(referenceValues).forEach(([field, value]) => {
-    if (value && !isValidObjectId(cleanObjectIdField(value))) {
-      errors[field] = `Invalid ${field} id`;
-    }
-  });
+  if (body.blog && !isValidObjectId(cleanObjectIdField(body.blog))) {
+    errors.blog = "Invalid blog id";
+  }
+  Object.assign(errors, taxonomyShapeErrors(resolveProductTaxonomy(body)));
 
   return { isValid: Object.keys(errors).length === 0, errors };
 };
 
-const validateProductTaxonomy = async (payload) => {
-  const errors = {};
-  const categoryId = cleanObjectIdField(payload.category);
-  const subCategoryId = cleanObjectIdField(payload.subCategory);
+const validateProductTaxonomy = (taxonomy) =>
+  validateTaxonomyReferences(taxonomy, {
+    findCategories: (ids) =>
+      AquaCategory.find({ _id: { $in: ids } })
+        .select("_id")
+        .lean(),
+    findSubCategories: (ids) =>
+      AquaSubCategory.find({ _id: { $in: ids } })
+        .select("_id title category")
+        .lean(),
+  });
 
-  if (categoryId) {
-    const categoryExists = await AquaCategory.exists({ _id: categoryId });
-    if (!categoryExists) errors.category = "Category not found";
-  }
+const TAXONOMY_POPULATE = [
+  { path: "category", select: "_id title" },
+  { path: "subCategory", select: "_id title category" },
+  { path: "categories", select: "_id title" },
+  { path: "subCategories", select: "_id title category" },
+];
 
-  if (subCategoryId) {
-    const subCategory = await AquaSubCategory.findById(subCategoryId)
-      .select("category")
-      .lean();
-    if (!subCategory) {
-      errors.subCategory = "Subcategory not found";
-    } else if (
-      categoryId &&
-      String(subCategory.category) !== String(categoryId)
-    ) {
-      errors.subCategory = "Subcategory does not belong to selected category";
-    } else if (!categoryId) {
-      errors.category = "Category is required when subcategory is selected";
-    }
-  }
+const populateProductTaxonomy = (query) => query.populate(TAXONOMY_POPULATE);
 
-  return errors;
+// Related products: anything sharing one of this product's categories.
+const findRelatedProducts = async (product) => {
+  const { categories } = currentTaxonomy(product);
+  const related = await AquaProduct.find(
+    categories.length
+      ? productAnyCategoryFilter(categories)
+      : // Unchanged behaviour for products without a category.
+        { category: product.category },
+  );
+  return related.filter((p) => String(p._id) !== String(product._id));
 };
-
-const populateProductTaxonomy = (query) =>
-  query
-    .populate("category", "_id title")
-    .populate("subCategory", "_id title category");
 
 // ─────────────────────────────── CRUD ────────────────────────────────────
 
@@ -460,7 +455,8 @@ const CreateProduct = async (req, res) => {
       user: req.user?._id,
     });
 
-    const taxonomyErrors = await validateProductTaxonomy(payload);
+    const taxonomy = resolveProductTaxonomy(req.body);
+    const taxonomyErrors = await validateProductTaxonomy(taxonomy);
     if (Object.keys(taxonomyErrors).length) {
       return reject(400, {
         success: false,
@@ -468,12 +464,10 @@ const CreateProduct = async (req, res) => {
         errors: taxonomyErrors,
       });
     }
+    Object.assign(payload, taxonomy.set);
 
     const product = await AquaProduct.create(payload);
-    await product.populate([
-      { path: "category", select: "_id title" },
-      { path: "subCategory", select: "_id title category" },
-    ]);
+    await product.populate(TAXONOMY_POPULATE);
     return res.status(201).json({ success: true, data: product });
   } catch (error) {
     scheduleUploadCleanup(uploaded);
@@ -581,22 +575,19 @@ const updateProduct = async (req, res) => {
     delete updatePayload.ratings;
     delete updatePayload.numberOfReviews;
 
-    const taxonomyErrors = await validateProductTaxonomy({
-      category:
-        updatePayload.category === undefined
-          ? product.category
-          : updatePayload.category,
-      subCategory:
-        updatePayload.subCategory === undefined
-          ? product.subCategory
-          : updatePayload.subCategory,
-    });
-    if (Object.keys(taxonomyErrors).length) {
-      return reject(400, {
-        success: false,
-        message: "Invalid product category mapping",
-        errors: taxonomyErrors,
-      });
+    // Only checked when the request changes the taxonomy, so older
+    // products with a broken mapping can still get other edits.
+    const taxonomy = resolveProductTaxonomy(req.body, product);
+    if (Object.keys(taxonomy.set).length) {
+      const taxonomyErrors = await validateProductTaxonomy(taxonomy);
+      if (Object.keys(taxonomyErrors).length) {
+        return reject(400, {
+          success: false,
+          message: "Invalid product category mapping",
+          errors: taxonomyErrors,
+        });
+      }
+      Object.assign(updatePayload, taxonomy.set);
     }
 
     const updated = await AquaProduct.findByIdAndUpdate(id, updatePayload, {
@@ -611,10 +602,7 @@ const updateProduct = async (req, res) => {
         .json({ success: false, message: "Product not found" });
     }
 
-    await updated.populate([
-      { path: "category", select: "_id title" },
-      { path: "subCategory", select: "_id title category" },
-    ]);
+    await updated.populate(TAXONOMY_POPULATE);
 
     // After the update is saved; media another record uses is kept.
     scheduleMediaCleanup([...removedProductPhotos, ...removedArPhotos]);
@@ -652,6 +640,8 @@ const deleteProduct = async (req, res) => {
     }
 
     await AquaProduct.findByIdAndDelete(id);
+    // Blogs keep no link to a product that no longer exists.
+    await unlinkProductFromBlogs(AquaBlog, id);
     // Only after the record is gone, so a failed delete keeps its images;
     // media another record uses is kept.
     scheduleMediaCleanup([
@@ -740,12 +730,7 @@ const getProduct = async (req, res) => {
         .json({ success: false, message: "Product not found" });
     }
 
-    let relatedProducts = await AquaProduct.find({
-      category: product.category,
-    });
-    relatedProducts = relatedProducts.filter(
-      (p) => String(p._id) !== String(product._id),
-    );
+    const relatedProducts = await findRelatedProducts(product);
 
     return res.status(200).json({
       success: true,
@@ -773,12 +758,7 @@ const getProductByTitle = async (req, res) => {
         .json({ success: false, message: "Product not found" });
     }
 
-    let relatedProducts = await AquaProduct.find({
-      category: product.category,
-    });
-    relatedProducts = relatedProducts.filter(
-      (p) => String(p._id) !== String(product._id),
-    );
+    const relatedProducts = await findRelatedProducts(product);
 
     return res.status(200).json({
       success: true,
@@ -826,12 +806,7 @@ const getProductByQuery = async (req, res) => {
         .json({ success: false, message: "Product not found" });
     }
 
-    let relatedProducts = await AquaProduct.find({
-      category: product.category,
-    });
-    relatedProducts = relatedProducts.filter(
-      (p) => String(p._id) !== String(product._id),
-    );
+    const relatedProducts = await findRelatedProducts(product);
 
     return res.status(200).json({
       success: true,
