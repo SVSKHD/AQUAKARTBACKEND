@@ -26,7 +26,8 @@
     "reels:selftest": "node src/scripts/reels-selftest.js",
     "reels:probe-report": "node src/scripts/reels-probe-report.js",
     "reels:docker-test": "docker build -f Dockerfile.reels-test -t aquakart-reels-test . && docker run --rm aquakart-reels-test",
-    "reels:m1-migrate": "node src/scripts/reels-m1-migrate.js"
+    "reels:m1-migrate": "node src/scripts/reels-m1-migrate.js",
+    "catalog:m2m-migrate": "node src/scripts/catalog-m2m-migrate.js"
   },
   "keywords": [],
   "author": "",
