@@ -6,7 +6,11 @@ import {
   renderSquareBanner,
   SQUARE,
 } from "../../lib/banner.js";
-import { generatePhoto, similarScene } from "../../lib/photo.js";
+import {
+  buildStudioPhotoPrompt,
+  generatePhoto,
+  similarScene,
+} from "../../lib/photo.js";
 import { MAX_ATTEMPTS } from "../../statuses.js";
 import { StageError, toStageError } from "../blog/stages.js";
 import {
@@ -139,6 +143,7 @@ const photoOutput = async ({
   deps,
   provider: chosen,
   recent: givenRecent,
+  promptFor,
 }) => {
   const provider =
     chosen === undefined ? photoProviderFor(settings, use) : chosen;
@@ -181,6 +186,7 @@ const photoOutput = async ({
       signal,
       maxTries: provider === "openai" ? 1 : undefined,
       label: PROVIDER_LABEL[provider],
+      ...(promptFor ? { promptFor } : {}),
     });
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -765,9 +771,21 @@ const studioConcept = (concept) => ({
   headline: String(concept.headline || "").trim(),
   subline: String(concept.subline || "").trim(),
   scene: String(concept.scene || "").trim(),
+  // Older concepts have no subjects/people: the plain photo prompt is used.
+  subjects: (Array.isArray(concept.subjects) ? concept.subjects : [])
+    .map((s) => ({
+      name: String(s?.name || "").trim(),
+      look: String(s?.look || "").trim(),
+    }))
+    .filter((s) => s.name && s.look),
+  people: String(concept.people || "").trim() || null,
   caption: String(concept.caption || "").trim(),
   altText: String(concept.altText || "").trim(),
 });
+
+// Claude asks per write attempt: a scene too close to a recent post is
+// asked for again once, with that post named, before the attempt fails.
+const STUDIO_SCENE_ASKS = 2;
 
 export const studioPlanStage = async ({ job, deps }) => {
   const request = job.studio || {};
@@ -809,23 +827,31 @@ export const studioWriteStage = async ({ outputs, signal, deps }) => {
   let model = null;
   let usage = null;
   if (!concept) {
-    const result = await deps.claudeJson({
-      system: INSTAGRAM_SYSTEM_PROMPT,
-      prompt: buildStudioPrompt({
-        topic: plan.topic,
-        blog: plan.blog,
-        note: plan.note,
-        recentScenes: plan.recentScenes || [],
-      }),
-      schema: studioSchema,
-      maxTokens: 4000,
-      effort: "low",
-      timeoutMs: 90 * 1000,
-      signal,
-    });
-    concept = studioConcept(result.data);
-    ({ model, usage } = result);
-    checkScene(concept.scene, plan.recentScenes || []);
+    const recentScenes = plan.recentScenes || [];
+    let avoid = null;
+    for (let ask = 1; ask <= STUDIO_SCENE_ASKS; ask += 1) {
+      const result = await deps.claudeJson({
+        system: INSTAGRAM_SYSTEM_PROMPT,
+        prompt: buildStudioPrompt({
+          topic: plan.topic,
+          blog: plan.blog,
+          note: plan.note,
+          recentScenes,
+          avoid,
+        }),
+        schema: studioSchema,
+        maxTokens: 4000,
+        effort: "low",
+        timeoutMs: 90 * 1000,
+        signal,
+      });
+      concept = studioConcept(result.data);
+      ({ model, usage } = result);
+      const similar = similarScene(concept.scene, recentScenes);
+      if (!similar) break;
+      if (ask === STUDIO_SCENE_ASKS) checkScene(concept.scene, recentScenes);
+      avoid = similar.scene;
+    }
   }
   const problem = captionProblem(concept.caption);
   if (problem)
@@ -843,6 +869,8 @@ export const studioWriteStage = async ({ outputs, signal, deps }) => {
       caption: concept.caption,
       altText: concept.altText,
       scene: concept.scene,
+      subjects: concept.subjects,
+      people: concept.people,
       conceptReused: Boolean(plan.concept),
       model: model || (plan.concept ? "reused" : null),
       usage,
@@ -865,6 +893,14 @@ export const studioImageStage = async ({
     signal,
     deps,
     provider: studioProviderFor(settings),
+    // The products the concept is about lead the GPT Image prompt.
+    promptFor: (variation) =>
+      buildStudioPhotoPrompt({
+        scene: outputs.write.scene,
+        subjects: outputs.write.subjects,
+        people: outputs.write.people,
+        variation,
+      }),
     // Staff asked for this picture: no "too like a recent post" check that
     // would throw away a picture already paid for.
     recent: [],

@@ -75,6 +75,8 @@ export const studioView = (job, outputs = {}) => {
           headline: write.banner?.headline || null,
           subline: write.banner?.subline || null,
           scene: write.scene || null,
+          subjects: Array.isArray(write.subjects) ? write.subjects : [],
+          people: write.people || null,
           caption: write.caption || null,
           altText: write.altText || null,
           model: write.model || null,
@@ -273,6 +275,10 @@ export const createImageStudio = ({
           headline: write.banner?.headline || "",
           subline: write.banner?.subline || "",
           scene: write.scene,
+          ...(Array.isArray(write.subjects) && write.subjects.length
+            ? { subjects: write.subjects }
+            : {}),
+          ...(write.people ? { people: write.people } : {}),
           caption: write.caption || "",
           altText: write.altText || "",
         };

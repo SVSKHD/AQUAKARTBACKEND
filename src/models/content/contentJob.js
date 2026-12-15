@@ -35,6 +35,13 @@ const StudioConceptSchema = new mongoose.Schema(
     headline: String,
     subline: String,
     scene: String,
+    // The products the picture is about and the people in it (newer
+    // concepts; older ones have neither).
+    subjects: {
+      type: [{ _id: false, name: String, look: String }],
+      default: undefined,
+    },
+    people: String,
     caption: String,
     altText: String,
   },

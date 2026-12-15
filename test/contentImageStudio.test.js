@@ -464,3 +464,156 @@ test("queue rows show the concept, the GPT photo, the final post and the allowed
   assert.equal(canSkip({ kind: "studio", status: "planned" }), true);
   assert.equal(canSkip({ kind: "social", status: "planned" }), false);
 });
+
+const PRODUCTS_CONCEPT = {
+  eyebrow: "Water tip",
+  headline: "Softener and sand filter together",
+  subline: "Clear, soft water for the whole home",
+  subjects: [
+    {
+      name: "water softener",
+      look: "a tall blue FRP resin vessel with a control valve head on top, beside a white brine tank with a lid",
+    },
+    {
+      name: "sand filter",
+      look: "a tall blue FRP pressure vessel with a multiport valve and a pressure gauge on top",
+    },
+  ],
+  people:
+    "A technician in a grey uniform tightening a pipe joint while the homeowner watches",
+  scene:
+    "A bright terrace utility corner of a Hyderabad home in morning light, the water softener and the sand filter standing side by side and piped to the black overhead water tank, seen from a low three-quarter angle. ".repeat(
+      3,
+    ),
+  caption:
+    "Hard water and muddy water need two different fixes. A sand filter removes dirt and silt; a softener removes hardness. Follow @aquakart.co.in for more water tips. #WaterSoftener #SandFilter #AquaKart",
+  altText: "A water softener and a sand filter installed side by side.",
+};
+
+test("studio concept: products and people come separately and the scene may be long", async () => {
+  const {
+    studioSchema,
+    festivalSchema,
+    buildStudioPrompt,
+    STUDIO_SCENE_TARGET,
+  } = await import("../src/content/channels/instagram/prompts.js");
+  assert.ok(PRODUCTS_CONCEPT.scene.length > 400);
+  assert.equal(festivalSchema.safeParse(PRODUCTS_CONCEPT).success, false);
+  assert.equal(studioSchema.safeParse(PRODUCTS_CONCEPT).success, true);
+  // Subjects and people are required.
+  const { subjects, people, ...withoutSubjects } = PRODUCTS_CONCEPT;
+  assert.equal(studioSchema.safeParse(withoutSubjects).success, false);
+  assert.ok(subjects && people);
+  const prompt = buildStudioPrompt({
+    topic: "Softener with sand filter",
+    note: "with softener and sand filter in the image",
+  });
+  assert.match(prompt, new RegExp(`at most ${STUDIO_SCENE_TARGET} characters`));
+  assert.match(prompt, /every product or object the team names/);
+  assert.match(prompt, /multiport valve/, "product looks are given");
+  assert.match(prompt, /at least one person/);
+  assert.doesNotMatch(
+    buildStudioPrompt({ topic: "RO service" }),
+    /every product or object the team names/,
+  );
+});
+
+test("studio photo prompt: the products lead, the people never hide them", async () => {
+  const { buildStudioPhotoPrompt, buildPhotoPrompt } =
+    await import("../src/content/lib/photo.js");
+  const prompt = buildStudioPhotoPrompt(PRODUCTS_CONCEPT);
+  const main = prompt.indexOf("MAIN SUBJECT");
+  assert.ok(main >= 0 && main < prompt.indexOf("People:"));
+  assert.ok(prompt.indexOf("People:") < prompt.indexOf("Scene:"));
+  assert.match(prompt, /water softener \(a tall blue FRP resin vessel/);
+  assert.match(prompt, /sand filter \(a tall blue FRP pressure vessel/);
+  assert.match(prompt, /never block it/);
+  assert.doesNotMatch(prompt, /\. \./, "no doubled full stop");
+  // Older concepts without subjects keep the plain prompt.
+  assert.equal(
+    buildStudioPhotoPrompt({ scene: "A kitchen tap" }),
+    buildPhotoPrompt({ scene: "A kitchen tap" }),
+  );
+});
+
+test("studio write: a scene too close to a recent post is asked again with that post named", async () => {
+  const recent =
+    "A Hyderabad homeowner in a plain cotton shirt crouches beside a grey brine tank checking the salt level";
+  const plan = {
+    topic: "Softener with sand filter",
+    note: "with softener and sand filter in the image",
+    recentScenes: [recent],
+    concept: null,
+  };
+  const prompts = [];
+  const replies = [{ ...PRODUCTS_CONCEPT, scene: recent }, PRODUCTS_CONCEPT];
+  const write = (
+    await studioWriteStage({
+      outputs: { plan },
+      deps: {
+        claudeJson: async (args) => {
+          prompts.push(args.prompt);
+          return { data: replies[prompts.length - 1], model: "m", usage: {} };
+        },
+      },
+    })
+  ).output;
+  assert.equal(prompts.length, 2);
+  assert.doesNotMatch(prompts[0], /Your last scene was too close/);
+  assert.match(prompts[1], /Your last scene was too close/);
+  assert.equal(write.scene, PRODUCTS_CONCEPT.scene.trim());
+  assert.deepEqual(write.subjects, PRODUCTS_CONCEPT.subjects);
+  assert.equal(write.people, PRODUCTS_CONCEPT.people);
+
+  // Still too close after asking again: the attempt fails (retryable).
+  await assert.rejects(
+    studioWriteStage({
+      outputs: { plan },
+      deps: {
+        claudeJson: async () => ({
+          data: { ...PRODUCTS_CONCEPT, scene: recent },
+          model: "m",
+          usage: {},
+        }),
+      },
+    }),
+    /DUPLICATE_SCENE|too close/,
+  );
+});
+
+test("studio image: GPT Image gets the products as the main subject", async () => {
+  const calls = [];
+  await studioImageStage({
+    job: { key: "2026-12-15:studio-prod1234", attempts: 0 },
+    outputs: {
+      plan: {},
+      write: {
+        scene: PRODUCTS_CONCEPT.scene,
+        subjects: PRODUCTS_CONCEPT.subjects,
+        people: PRODUCTS_CONCEPT.people,
+      },
+    },
+    settings: openaiSettings(),
+    deps: {
+      uploader: fakeUploader(),
+      imageService: {
+        generate: async (request) => {
+          calls.push(request);
+          return {
+            buffer: await pngOf(),
+            url: "https://res.cloudinary.com/demo/ai.webp",
+            model: "gpt-image-2.6-flare",
+            key: request.key,
+            costUsd: 0.04,
+          };
+        },
+      },
+    },
+  });
+  assert.equal(calls.length, 1, "still one paid request");
+  assert.match(
+    calls[0].prompt,
+    /^Photo-realistic.*MAIN SUBJECT, the reason for this photo: water softener/s,
+  );
+  assert.match(calls[0].prompt, /People: A technician/);
+});
