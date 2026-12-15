@@ -237,6 +237,8 @@ export const writeStage = async ({ outputs, settings, signal, deps }) => {
       categoryId: data.categoryId,
       subCategoryId: data.subCategoryId,
       productId: data.productId,
+      suggestedProductIds: data.suggestedProductIds,
+      suggestedSubCategoryIds: data.suggestedSubCategoryIds,
     },
     catalog,
   );
@@ -585,6 +587,14 @@ export const draftStage = async ({ job, outputs, deps }) => {
       category: blog.category ? String(blog.category) : null,
       subCategory: blog.subCategory ? String(blog.subCategory) : null,
       product: blog.product ? String(blog.product) : null,
+      ...(blog.linkSuggestions
+        ? {
+            linkSuggestions: {
+              ...blog.linkSuggestions,
+              source: "content-automation",
+            },
+          }
+        : {}),
       modelUsed: model,
       idempotencyKey: key("create"),
     });

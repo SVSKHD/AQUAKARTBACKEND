@@ -158,11 +158,30 @@ export const createMemoryStore = (clock) => {
     findBlogByContentHash: async (hash) =>
       clone(blogs.find((b) => b.integration?.contentHash === hash)) || null,
     listTitles: async () => blogs.map(({ _id, title }) => ({ _id, title })),
-    taxonomyError: async ({ category, subCategory }) => {
-      if (category && !categories.has(category))
+    // categories maps a category id to its one subcategory id. Lists are
+    // checked like the real validateTaxonomy: every id exists, every
+    // subcategory sits under a selected category, every product exists.
+    taxonomyError: async ({
+      category,
+      subCategory,
+      categories: categoryList,
+      subCategories: subList,
+      relatedProducts = [],
+    }) => {
+      const cats = categoryList ?? (category ? [category] : []);
+      const subs = subList ?? (subCategory ? [subCategory] : []);
+      if (cats.some((id) => !categories.has(id)))
         return "Selected category was not found";
-      if (subCategory && categories.get(category) !== subCategory)
+      if (subs.some((sub) => !cats.some((id) => categories.get(id) === sub)))
         return "Selected subcategory does not belong to the category";
+      if (
+        relatedProducts.some(
+          (id) =>
+            !products.has(id) &&
+            !(store.productDocs || []).some((p) => p._id === id),
+        )
+      )
+        return "Selected product was not found";
       return "";
     },
     productExists: async (id) => products.has(id),

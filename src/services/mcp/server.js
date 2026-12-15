@@ -76,6 +76,24 @@ const contentFields = {
     .nullable()
     .describe("AquaSubCategory id under the category, or null"),
   product: objectId.nullable().describe("AquaProduct id or null"),
+  categories: z
+    .array(objectId)
+    .max(25)
+    .describe(
+      "Every AquaCategory the blog belongs to. Replaces the stored list; the first becomes category. Send category alone to change only the primary.",
+    ),
+  subCategories: z
+    .array(objectId)
+    .max(25)
+    .describe(
+      "Every AquaSubCategory; each must be under one of the blog's categories. Replaces the stored list; the first becomes subCategory.",
+    ),
+  relatedProducts: z
+    .array(objectId)
+    .max(24)
+    .describe(
+      "Products the blog is about (shown on their product pages). Replaces the stored list; the first becomes product.",
+    ),
 };
 const optionalShape = (shape) =>
   Object.fromEntries(
@@ -118,6 +136,18 @@ const blogFull = blogSummary.extend({
   category: z.string().nullable(),
   subCategory: z.string().nullable(),
   product: z.string().nullable(),
+  categories: z.array(z.string()),
+  subCategories: z.array(z.string()),
+  relatedProducts: z.array(z.string()),
+  linkSuggestions: z
+    .object({
+      categories: z.array(z.string()),
+      subCategories: z.array(z.string()),
+      relatedProducts: z.array(z.string()),
+    })
+    .describe(
+      "Extra links suggested by blog automation. Not applied and not public; to approve one, send it in categories / subCategories / relatedProducts.",
+    ),
   titleImages: z.array(media),
   photos: z.array(media),
   wordCount: z.number(),
@@ -195,6 +225,12 @@ const productSummary = z.object({
   stock: z.number().nullable(),
   category: ref,
   subCategory: ref,
+  categories: z
+    .array(z.object({ id: z.string(), title: z.string() }))
+    .describe("Every category the product is listed under; first = category"),
+  subCategories: z
+    .array(z.object({ id: z.string(), title: z.string() }))
+    .describe("Every subcategory; first = subCategory"),
   imageUrl: z.string().nullable(),
   merchantEnabled: z.boolean(),
   createdAt: z.string().nullable(),
@@ -212,6 +248,12 @@ const productFull = productSummary.extend({
   photos: z.array(media),
   ratings: z.number(),
   numberOfReviews: z.number(),
+  relatedProducts: z
+    .array(z.string())
+    .describe("Staff-set related product ids, shown first on its page"),
+  complementaryProducts: z
+    .array(z.string())
+    .describe("Staff-set goes-with product ids"),
 });
 const couponView = z.object({
   couponId: z.string(),
@@ -317,6 +359,32 @@ const registerCatalogTools = (register, catalogTools) => {
           ),
         category: objectId.optional(),
         subCategory: objectId.optional(),
+        categories: z
+          .array(objectId)
+          .min(1)
+          .max(25)
+          .optional()
+          .describe(
+            "Every category the product is listed under (first = primary). Use instead of category to list it in several collections.",
+          ),
+        subCategories: z
+          .array(objectId)
+          .min(1)
+          .max(25)
+          .optional()
+          .describe(
+            "Every subcategory (first = primary); each must be under one of the categories",
+          ),
+        relatedProducts: z
+          .array(objectId)
+          .max(24)
+          .optional()
+          .describe("Related products, shown first on its page"),
+        complementaryProducts: z
+          .array(objectId)
+          .max(24)
+          .optional()
+          .describe("Goes-with products (e.g. a pre-filter for an RO)"),
         shortName: z.string().max(80).optional(),
         slug: z.string().regex(SLUG).max(120).optional(),
         code: z.string().max(60).optional(),

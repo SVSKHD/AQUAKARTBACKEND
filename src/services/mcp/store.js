@@ -40,8 +40,14 @@ const MCP_BLOG_MEDIA = /^Blogs\/mcp_[a-f0-9]{32}$/;
 // Allowlists of fields the MCP product/coupon tools may read. Dealer prices
 // (dpPrice), reviews, reviewer/customer ids are deliberately absent.
 const PRODUCT_FIELDS =
-  "title ShortName slug code sku brand price discountPrice discountPriceStatus stock category subCategory photos merchantEnabled createdAt description keywords notes gtin mpn condition googleProductCategory productType shippingWeight ratings numberOfReviews";
+  "title ShortName slug code sku brand price discountPrice discountPriceStatus stock category subCategory categories subCategories relatedProducts complementaryProducts photos merchantEnabled createdAt description keywords notes gtin mpn condition googleProductCategory productType shippingWeight ratings numberOfReviews";
 const TAXONOMY_FIELDS = "title description keywords photos createdAt updatedAt";
+const PRODUCT_TAXONOMY_POPULATE = [
+  "category",
+  "subCategory",
+  "categories",
+  "subCategories",
+].map((path) => ({ path, select: "_id title" }));
 const SEO_FIELDS =
   "pageKey route title description keywords canonicalUrl robots ogTitle ogDescription ogImage twitterTitle twitterDescription twitterImage schemaJson active aiLocked aiRefreshedAt createdAt updatedAt";
 const exactTitle = (title) =>
@@ -92,10 +98,14 @@ export const mongoStore = {
   findBlog: ({ blogId, slug }) => {
     if (blogId)
       return valid(blogId)
-        ? AquaBlog.findById(blogId).select("+integration").lean()
+        ? AquaBlog.findById(blogId)
+            .select("+integration +linkSuggestions")
+            .lean()
         : null;
     return slug
-      ? AquaBlog.findOne({ slug }).select("+integration").lean()
+      ? AquaBlog.findOne({ slug })
+          .select("+integration +linkSuggestions")
+          .lean()
       : null;
   },
   listBlogs: async ({ status, query, skip, limit }) => {
@@ -517,8 +527,7 @@ export const mongoStore = {
     const [items, total] = await Promise.all([
       AquaProduct.find(filter)
         .select(PRODUCT_FIELDS)
-        .populate("category", "_id title")
-        .populate("subCategory", "_id title")
+        .populate(PRODUCT_TAXONOMY_POPULATE)
         .sort({ createdAt: -1, _id: -1 })
         .skip(skip)
         .limit(limit)
@@ -531,8 +540,7 @@ export const mongoStore = {
     valid(id)
       ? AquaProduct.findById(id)
           .select(PRODUCT_FIELDS)
-          .populate("category", "_id title")
-          .populate("subCategory", "_id title")
+          .populate(PRODUCT_TAXONOMY_POPULATE)
           .lean()
       : null,
   findProductByTitle: (title) =>

@@ -183,6 +183,8 @@ model, missing fonts, failed final validation) fail the step at once.
 | brand    | 1920×1080 WebP banner with sharp: the real logo file (16% width by default, clear space ≥ ¼ logo height, top-left reserved zone), eyebrow/headline/subline in Inter and Playfair Display, illustration on the right. Layout is checked so nothing enters the logo zone. Uploaded to `aquakart/content/banner/<sha256>` | `content_assets` branded                      |
 | validate | Re-runs the SEO checks and checks the banner (size, Cloudinary URL, logo zone); any failure fails the job                                                                                                                                                                                                              | check list and warnings                       |
 
+Link suggestions: besides the primary category, subcategory and product, the write step may suggest up to 4 more products and 3 more subcategories (ids checked against the catalogue; the primary and unknown ids are dropped). They are saved on the draft as `linkSuggestions` (hidden, `select: false`) and never applied: staff approve a suggestion by adding it as a real link (MCP `aquakart_update_blog` lists, or the CRM once Phase E ships).
+
 SEO checks (`seo.js`): draft status, title 40-65 characters (50-60 ideal),
 keyword in title/slug/meta/first 100 words/a `<h2>`, meta 120-160
 characters, at least 1000 words, at least 4 `<h2>`, an FAQs section, a list,

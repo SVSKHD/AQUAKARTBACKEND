@@ -112,6 +112,24 @@ const TEXT_FIELDS = [
 const JOINED_LIST_FIELDS = ["keywords", "keyphrases"];
 const LIST_FIELDS = ["keyHighlights", "tags"];
 const REFERENCE_FIELDS = ["category", "subCategory", "product"];
+// Lists beside the single fields; the first entry becomes the primary
+// (src/utils/productTaxonomy.js resolveBlogTaxonomy).
+const REFERENCE_LIST_FIELDS = [
+  "categories",
+  "subCategories",
+  "relatedProducts",
+];
+const SUGGESTION_LIST_FIELDS = REFERENCE_LIST_FIELDS;
+const MAX_SUGGESTIONS = 10;
+
+const idList = (value, max = Infinity) =>
+  [
+    ...new Set(
+      (Array.isArray(value) ? value : [])
+        .filter((id) => id !== null && id !== undefined && id !== "")
+        .map(String),
+    ),
+  ].slice(0, max);
 
 // Maps validated tool input onto AquaBlog fields. Fields left undefined are
 // untouched on update; null clears a text/list/reference field.
@@ -133,6 +151,26 @@ export const normalizeBlogFields = (input, { partial = false } = {}) => {
   }
   for (const field of REFERENCE_FIELDS) {
     if (input[field] !== undefined) blog[field] = input[field] || null;
+  }
+  for (const field of REFERENCE_LIST_FIELDS) {
+    if (input[field] !== undefined) blog[field] = idList(input[field]);
+  }
+  // Only the blog automation sends these (the MCP input schema has no such
+  // field); they are stored as suggestions and never applied.
+  if (input.linkSuggestions && typeof input.linkSuggestions === "object") {
+    const suggestions = {};
+    for (const field of SUGGESTION_LIST_FIELDS) {
+      const ids = idList(input.linkSuggestions[field], MAX_SUGGESTIONS);
+      if (ids.length) suggestions[field] = ids;
+    }
+    if (Object.keys(suggestions).length)
+      blog.linkSuggestions = {
+        ...suggestions,
+        source: cleanText(input.linkSuggestions.source || "automation").slice(
+          0,
+          40,
+        ),
+      };
   }
 
   let htmlSanitized = false;
