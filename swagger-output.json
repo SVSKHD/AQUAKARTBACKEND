@@ -14768,6 +14768,46 @@
         "tags": ["CRM / AI"]
       }
     },
+    "/v1/crm/ai/product-fill": {
+      "post": {
+        "description": "",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "tags": ["CRM / AI"]
+      }
+    },
+    "/v1/crm/ai/product-image": {
+      "get": {
+        "description": "",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "tags": ["CRM / AI"]
+      },
+      "post": {
+        "description": "",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        },
+        "tags": ["CRM / AI"]
+      }
+    },
     "/v1/crm/ai/generate": {
       "post": {
         "tags": ["CRM / AI"],
@@ -22541,6 +22581,45 @@
         "responses": {
           "default": {
             "description": ""
+          }
+        },
+        "tags": ["CRM / SEO"]
+      }
+    },
+    "/v1/admin/seo/claude-fill": {
+      "post": {
+        "description": "",
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "note": {
+                  "example": "any"
+                }
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "500": {
+            "description": "Internal Server Error"
+          }
+        },
+        "tags": ["CRM / SEO"]
+      }
+    },
+    "/v1/admin/seo/claude-apply": {
+      "post": {
+        "description": "",
+        "responses": {
+          "200": {
+            "description": "OK"
           }
         },
         "tags": ["CRM / SEO"]
