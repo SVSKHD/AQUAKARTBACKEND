@@ -24,6 +24,12 @@ import {
 import { isAdminRequest } from "../middleware/user.js";
 import { publicProduct, publicProducts } from "../utils/publicProduct.js";
 import AquaBlog from "../models/blog.js";
+import {
+  PRODUCT_LINK_FIELDS,
+  resolveProductLinks,
+  unlinkProductFromProducts,
+  validateProductLinks,
+} from "../utils/productLinks.js";
 
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
 
@@ -254,6 +260,8 @@ const buildProductPayload = (body, extraPayload = {}) => {
   // Category/subcategory fields (single or lists, CRM snake_case or schema
   // names) are resolved separately by resolveProductTaxonomy.
   TAXONOMY_BODY_KEYS.forEach((key) => delete payload[key]);
+  // Manual product links are resolved by resolveProductLinks.
+  PRODUCT_LINK_FIELDS.forEach((key) => delete payload[key]);
 
   [
     "price",
@@ -347,6 +355,7 @@ const validateProductPayload = (body, { partial = false } = {}) => {
     errors.blog = "Invalid blog id";
   }
   Object.assign(errors, taxonomyShapeErrors(resolveProductTaxonomy(body)));
+  Object.assign(errors, resolveProductLinks(body).errors);
 
   return { isValid: Object.keys(errors).length === 0, errors };
 };
@@ -362,6 +371,9 @@ const validateProductTaxonomy = (taxonomy) =>
         .select("_id title category")
         .lean(),
   });
+
+const countProducts = (ids) =>
+  AquaProduct.countDocuments({ _id: { $in: ids } });
 
 const TAXONOMY_POPULATE = [
   { path: "category", select: "_id title" },
@@ -465,6 +477,17 @@ const CreateProduct = async (req, res) => {
       });
     }
     Object.assign(payload, taxonomy.set);
+
+    const links = resolveProductLinks(req.body);
+    const linkErrors = await validateProductLinks(links.set, countProducts);
+    if (Object.keys(linkErrors).length) {
+      return reject(400, {
+        success: false,
+        message: "Invalid linked products",
+        errors: linkErrors,
+      });
+    }
+    Object.assign(payload, links.set);
 
     const product = await AquaProduct.create(payload);
     await product.populate(TAXONOMY_POPULATE);
@@ -590,6 +613,17 @@ const updateProduct = async (req, res) => {
       Object.assign(updatePayload, taxonomy.set);
     }
 
+    const links = resolveProductLinks(req.body, id);
+    const linkErrors = await validateProductLinks(links.set, countProducts);
+    if (Object.keys(linkErrors).length) {
+      return reject(400, {
+        success: false,
+        message: "Invalid linked products",
+        errors: linkErrors,
+      });
+    }
+    Object.assign(updatePayload, links.set);
+
     const updated = await AquaProduct.findByIdAndUpdate(id, updatePayload, {
       new: true,
       runValidators: true,
@@ -642,6 +676,7 @@ const deleteProduct = async (req, res) => {
     await AquaProduct.findByIdAndDelete(id);
     // Blogs keep no link to a product that no longer exists.
     await unlinkProductFromBlogs(AquaBlog, id);
+    await unlinkProductFromProducts(AquaProduct, id);
     // Only after the record is gone, so a failed delete keeps its images;
     // media another record uses is kept.
     scheduleMediaCleanup([

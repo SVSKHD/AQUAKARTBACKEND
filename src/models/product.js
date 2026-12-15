@@ -107,6 +107,16 @@ const AquaProductSchema = new mongoose.Schema({
     type: [{ type: mongoose.Schema.ObjectId, ref: "AquaSubCategory" }],
     default: undefined,
   },
+  // Manual links set by staff (src/utils/productLinks.js): related items
+  // shown before inferred ones, and goes-with items (never inferred).
+  relatedProducts: {
+    type: [{ type: mongoose.Schema.ObjectId, ref: "AquaProduct" }],
+    default: undefined,
+  },
+  complementaryProducts: {
+    type: [{ type: mongoose.Schema.ObjectId, ref: "AquaProduct" }],
+    default: undefined,
+  },
   blog: {
     type: mongoose.Schema.ObjectId,
     ref: "AquaBlog",
