@@ -81,6 +81,14 @@ tests, or docs:
 - Deployment: C1 (#110) was merged and deployed through Jenkins on 2026-12-15. Live checks: `/v1/status` active; the served Swagger has the new 409 texts; `/v1/all-products?query=ecom` and `/v1/allcategories` return 200 with no `dpPrice`; a product page returns its related products; the storefront `/shop` returns 200.
 - Limitations/follow-up: not run against production. Run order: deploy C1, run the dry run in the container, share the report for approval, then `--apply`. The backup lives in the container and is lost on the next deploy unless copied out with `docker cp`. The path where a document changes between the read and the write was not exercised. `src/scripts/reels-m1-migrate.js` still imports models with automatic index creation on (no effect where the indexes already exist).
 
+### Fix: product delete failed after C1 (blog unlink update pipeline)
+
+- Request/problem: found while testing C3 against a real (in-memory) MongoDB. Since C1 (#110) went live, every product delete (`DELETE /v1/product/delete/:id` and the CRM path) removed the product and then returned 500 "Failed to delete product", whether or not a blog linked the product. Mongoose 9 refuses the update pipeline in `unlinkProductFromBlogs` unless the `updatePipeline` option is set, and the check runs before the query is sent. As a result the product's images were not scheduled for cleanup, and blogs whose `product` was the deleted product kept pointing at it. The mocked unit tests could not see this.
+- Changes/result: `unlinkProductFromBlogs` passes `{ updatePipeline: true }`. Deleting a product returns 200 again, the next related product becomes a blog's primary (or null), and image cleanup is scheduled as before.
+- Files: `src/utils/productTaxonomy.js`, `test/catalogM2m.test.js`.
+- Validation: throwaway in-memory MongoDB run of the real delete handler (not committed): on main's code 4 of 7 checks fail (500 after the delete, blogs not unlinked); with the fix 7/7 pass (200; next related product promoted; cleared where none is left; legacy single-field blog cleared; unrelated blog untouched). The new assertion in `test/catalogM2m.test.js` fails on main's code and passes with the fix. Full `npm test`: 845 pass, 7 skipped, 1 fail (`test/invoiceViews.test.js`, which already fails on main).
+- Limitations/follow-up: products deleted in production between the C1 deploy and this fix may have left (a) blogs whose `product` points at a deleted product (public reads ignore a missing product; the C2 dry run lists them as missing references) and (b) unused Cloudinary images. Not deployed.
+
 ## 2026-12-14
 
 ### Social Automation V3 M1: Reel publishing reliability
