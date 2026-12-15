@@ -30,6 +30,45 @@ export const buildPhotoPrompt = ({ scene, variation = 0 }) =>
     .filter(Boolean)
     .join(" ");
 
+// Image studio: the products are the main subject. They come first, with
+// how each really looks, then the people (who must not hide them), then the
+// scene. Without subjects (older concepts) it is the plain photo prompt.
+export const buildStudioPhotoPrompt = ({
+  scene,
+  subjects = [],
+  people = null,
+  variation = 0,
+}) => {
+  const list = (subjects || []).filter((s) => s?.name && s?.look);
+  if (!list.length) return buildPhotoPrompt({ scene, variation });
+  return [
+    "Photo-realistic, high-quality photograph, natural light, shot on a",
+    "professional DSLR, sharp focus, true-to-life colours.",
+    `MAIN SUBJECT, the reason for this photo: ${list
+      .map((s) => `${s.name} (${s.look})`)
+      .join("; ")}.`,
+    "The main subject must be clearly visible, in sharp focus, fully in the",
+    "frame (not cropped, hidden, blurred or replaced by a generic tank or",
+    "appliance) and, together, fill roughly half of the picture.",
+    people
+      ? `People: ${people}. They stand beside or work on the main subject and never block it.`
+      : "",
+    `Scene: ${String(scene)
+      .trim()
+      .replace(/[.\s]+$/u, "")}.`,
+    "Setting: a real Indian home, terrace, utility area or neighbourhood,",
+    "clean and believable. Keep the top-left corner and the bottom third calm",
+    "and uncluttered (text and a logo are added there later).",
+    "Absolutely no text, letters, numbers, signage, captions, logos,",
+    "watermarks or brand names anywhere, including on any appliance.",
+    variation
+      ? `Variation ${variation}: use a clearly different camera angle, framing and arrangement.`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+};
+
 // 9x8 greyscale difference hash as 16 hex characters.
 export const imageHash = async (buffer) => {
   const { data } = await sharp(buffer, { limitInputPixels: 50_000_000 })
@@ -96,12 +135,13 @@ export const generatePhoto = async ({
   signal,
   maxTries = MAX_TRIES,
   label = "The image provider",
+  promptFor = (variation) => buildPhotoPrompt({ scene, variation }),
 }) => {
   const tried = [];
   for (let variation = 0; variation < maxTries; variation += 1) {
     const raw = await generate({
       model,
-      prompt: buildPhotoPrompt({ scene, variation }),
+      prompt: promptFor(variation),
       variation,
       signal,
     });

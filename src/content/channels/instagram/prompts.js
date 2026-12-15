@@ -96,15 +96,36 @@ ${pastGreetings.length ? `- Don't repeat these earlier greeting lines:\n${pastGr
 // whole step (the GPT Image prompt allows 32,000 characters).
 export const STUDIO_SCENE_TARGET = 700;
 export const STUDIO_SCENE_MAX = 1200;
+// subjects: the products/objects the picture is about, each with how it
+// really looks (GPT Image draws generic tanks otherwise); people: who is in
+// it and what they do. The scene says where and what happens and names the
+// products only, so two posts about the same products don't read as the
+// same scene.
+const studioSubjectSchema = z.object({
+  name: text(2, 60),
+  look: text(20, 400),
+});
 export const studioSchema = festivalSchema.extend({
   scene: text(40, STUDIO_SCENE_MAX),
+  subjects: z.array(studioSubjectSchema).min(1).max(4),
+  people: text(10, 300),
 });
+
+// How AquaKart's products look, for Claude to describe them to GPT Image.
+export const PRODUCT_LOOKS = [
+  "water softener: a tall (about 1-1.5 m) cylindrical FRP resin vessel in blue, grey or black with a round control valve head on top, plumbed in, standing next to its separate brine (salt) tank, a white or blue plastic tank with a lid",
+  "sand filter (multigrade / pressure sand filter): a tall cylindrical FRP pressure vessel in blue, grey or black with a multiport valve and a round pressure gauge on top, plumbed in",
+  "iron removal filter: looks like a sand filter (tall FRP vessel with a valve head on top), often installed beside the softener",
+  "whole-house installation: the filters stand side by side on the floor of a utility area, terrace or near the sump, joined by neat white PVC/CPVC pipes and valves to the home's water storage tank (a black or white plastic overhead or sump tank)",
+  "RO water purifier: a wall-mounted domestic purifier (white or black cabinet) with a small dispensing tap, in a kitchen",
+];
 
 export const buildStudioPrompt = ({
   topic,
   blog = null,
   note = null,
   recentScenes = [],
+  avoid = null,
 }) =>
   `Create the concept for one AquaKart Instagram post (a square photo with a short headline and the AquaKart logo on top).
 
@@ -114,8 +135,13 @@ Return:
 - eyebrow: a short line above the headline (at most 32 characters), e.g. "Water tip" or "Did you know?".
 - headline: the main message (at most 44 characters), clear at a glance.
 - subline: one supporting line (at most 90 characters). No prices, offers or claims you can't support.
-- scene: ONE photo-realistic photograph that shows this topic, in 2-4 sentences and at most ${STUDIO_SCENE_TARGET} characters: who and what is in it, where (an Indian home, kitchen, balcony, shop or neighbourhood), the light and the mood. Show a real situation that fits the headline. No text, signs, logos or brand names in the scene. Do not show deities or religious figures. Keep the top-left corner and the bottom third calm (the logo and headline go there).${note ? " If the team names products or objects to show, include every one of them, each clearly visible and recognisable (describe its shape and where it stands), not hidden or cut off." : ""}
+- subjects: the products or objects this photo is about (1-4), the main subject of the picture. Include the product the title is about${note ? " and every product or object the team names above" : ""}. For each give name and look: what the real thing looks like and where it stands, so a photographer could place it (use the product looks below). Generic tanks or unrelated appliances are wrong.
+- people: at least one person in the photo and what they do with or beside the subjects (e.g. a homeowner checking the softener's valve head, a technician connecting the sand filter's pipes), Indian, natural, not posing at the camera. They must not hide the subjects.
+- scene: ONE photo-realistic photograph in 2-4 sentences and at most ${STUDIO_SCENE_TARGET} characters: where it is (an Indian home, utility area, terrace, kitchen, shop or neighbourhood), what the people are doing, the camera angle, the light and the mood. Refer to the subjects by name only (their looks are in subjects). Show a real situation that fits the headline. No text, signs, logos or brand names. Do not show deities or religious figures. Keep the top-left corner and the bottom third calm (the logo and headline go there).
 - caption: a strong first line, then 2-4 short lines with one or two practical points from the topic, then one call to action such as "Follow @aquakart.co.in for more water tips" or "DM us for a free water test". At most 3 emoji. No links. End with 5-10 relevant hashtags on the last line.
 - altText: one sentence describing the photo and its headline for screen readers.
-- The scene must be clearly different from these recent ones:
-${recentScenes.length ? recentScenes.map((s) => `  * ${s}`).join("\n") : "  (none yet)"}`;
+- The scene (place, people, action, angle) must be clearly different from these recent ones; the same products may appear again:
+${recentScenes.length ? recentScenes.map((s) => `  * ${s}`).join("\n") : "  (none yet)"}
+${avoid ? `- Your last scene was too close to this recent one; change the place, the people, what they do and the camera angle:\n  * ${avoid}\n` : ""}
+Product looks:
+${PRODUCT_LOOKS.map((s) => `  * ${s}`).join("\n")}`;

@@ -20,6 +20,14 @@ tests, or docs:
 
 ## 2026-12-15
 
+### Image Studio: products are the main subject; humans in every picture; scene check fixed
+
+- Request/problem: with "softener and sand filter in the image" the write step failed with "Scene too close to a recent post (63% alike)", and pictures that did get made missed the products (generic tanks). The whole scene, including the fixed product wording, was compared with recent scenes, and a retry asked Claude the same question; GPT Image got the scene buried inside a generic lifestyle prompt with no idea what the products look like.
+- Changes/result: the studio concept now returns `subjects` (1-4 products with how each really looks), `people` (at least one person doing something with them) and a `scene` that names products only, so two posts about the same products are compared on place, people and action. The prompt carries a product look list (softener + brine tank, sand filter with multiport valve and gauge, iron filter, whole-house installation piped to the overhead/sump tank, RO). The GPT Image prompt for studio pictures leads with the products as the MAIN SUBJECT (fully in frame, sharp, not a generic tank, about half the picture), then the people (never blocking them), then the scene (`buildStudioPhotoPrompt`). A scene still too close to a recent one is asked again once within the attempt, naming that post. Subjects and people are stored with the concept and kept by "same concept" requeues; older concepts use the plain prompt. Still one paid picture per post.
+- Files: `src/content/channels/instagram/{prompts,stages}.js`, `src/content/lib/photo.js`, `src/content/studio.js`, `src/models/content/contentJob.js`, `test/contentImageStudio.test.js` (+4, 1 replaced).
+- Validation: `npm test` 800 tests: 792 pass, 7 skipped (Docker media), 1 failure = the existing `test/invoiceViews.test.js` case. No Claude or image calls, no production writes.
+- Limitations/follow-up: the picture itself isn't checked for the products yet (vision QA and catalogue reference images are V3 M3); a second Claude ask may happen when a scene repeats (cheap, no picture cost).
+
 ### Image Studio: concepts with several products no longer fail on the scene length
 
 - Request/problem: Image Studio posts from blogs kept failing at the write step with "Failed to parse structured output: scene: Too big: expected string to have <=400 characters" (attempt 1 of 3), especially with notes like "with softener and sand filter in the image". The studio reused the festival schema (scene max 400) and the prompt never stated the limit; the overrun repair only trims fields up to 300 characters, so every retry could fail the same way.
