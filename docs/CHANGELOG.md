@@ -56,6 +56,14 @@ tests, or docs:
 - Validation: `node --test test/content*.test.js` 181 pass. No production writes, no Claude or image calls.
 - Limitations/follow-up: needs deploy; failed studio jobs then succeed with Retry or New concept. Product-accurate subject planning and vision QA are V3 M3.
 
+### Public catalogue: dealer price and reviewer emails no longer exposed
+
+- Request/problem: the Phase A storefront audit found that anonymous `GET /v1/all-products` (any `query` except `ecom`), `/product/:id`, `/product-title/:title`, `/product?searchField=...`, `/products/:count`, `/category/:id`, `/category-title/:title`, `/subcategory-title/:title` and `/blog/:id` returned `dpPrice` (dealer price) for every product, and `GET /product/review/:id` returned each reviewer's email.
+- Changes/result: new `isAdminRequest(req)` in `src/middleware/user.js` returns true only for a valid, unrevoked token of an active admin and never sends a response. `getAllProducts` keeps `dpPrice` only when the caller is such an admin and `query` is not `ecom` (the CRM's `query=crm` call with its admin token is unchanged); everything else gets products through `publicProduct`/`publicProducts` (`src/utils/publicProduct.js`), which drop staff-only fields. Public reviews no longer populate or return `email`; the name falls back to first/last name, then "Anonymous". Response shapes are otherwise unchanged. Admin routes, `crm/stock` valuations and the MCP store are untouched.
+- Files: `src/middleware/user.js`, `src/utils/publicProduct.js`, `src/controllers/{product,category,sub-category,blog}.js`, `test/publicProductPrivacy.test.js`, `docs/PROJECT_MAP.md`.
+- Validation: `node --check` on changed files; `node --test test/publicProductPrivacy.test.js` 6/6 pass, and 5 of 6 fail against the previous controllers (the helper unit test is the exception); `node --test` on catalogCrmContract, blogRoutesRegression, mcpCatalogTools, productReferences, sessionRevocation, invoiceAccessMiddleware, routeGroups plus the new file: 44/44 pass. Prettier clean on changed files. ESLint reports the repository's existing quote-style errors (not new). Mocked models only; no live requests, no production data.
+- Limitations/follow-up: `npm run swagger` not run: routes and auth are unchanged and response schemas for these endpoints are inferred, not declared. Not deployed. The storefront never displayed `dpPrice` or review emails, so no frontend change is needed.
+
 ## 2026-12-14
 
 ### Social Automation V3 M1: Reel publishing reliability

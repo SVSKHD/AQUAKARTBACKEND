@@ -4,6 +4,7 @@ import AquaProduct from "../models/product.js";
 import AquaSubCategory from "../models/sub-category.js";
 import mongoose from "mongoose";
 import { CloudinaryUtils } from "../utils/cloudinaryUtils/crud.js";
+import { publicProducts } from "../utils/publicProduct.js";
 import {
   MAX_CATALOG_PHOTOS,
   assertImageBuffer,
@@ -142,9 +143,11 @@ const getCategory = async (req, res) => {
         .json({ success: false, message: "Category not found" });
     }
     const products = await AquaProduct.find({ category: id });
-    return res
-      .status(200)
-      .json({ success: true, data: category, relatedProducts: products });
+    return res.status(200).json({
+      success: true,
+      data: category,
+      relatedProducts: publicProducts(products),
+    });
   } catch (error) {
     console.error("Error getting category:", error);
     return res.status(500).json({ success: false, message: error.message });
@@ -163,9 +166,11 @@ const getCategoryByTitle = async (req, res) => {
     }
 
     const products = await AquaProduct.find({ category: category._id });
-    return res
-      .status(200)
-      .json({ success: true, data: category, relatedProducts: products });
+    return res.status(200).json({
+      success: true,
+      data: category,
+      relatedProducts: publicProducts(products),
+    });
   } catch (error) {
     console.error("Error getting category:", error);
     return res.status(500).json({ success: false, message: "Server error" });
