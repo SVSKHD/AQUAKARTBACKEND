@@ -2,6 +2,11 @@ import mongoose from "mongoose";
 import Seo from "../models/seo.js";
 import { writeAudit } from "../services/audit.js";
 import { buildSeoReadiness } from "../services/seoReadiness.js";
+import {
+  buildSeoFromCopy,
+  runSeoClaudeFill,
+} from "../services/seoClaudeFill.js";
+import { aiFailureResponse } from "../utils/aiHttpErrors.js";
 
 const EDITABLE_FIELDS = Object.freeze([
   "pageKey",
@@ -268,6 +273,92 @@ const updateSeo = async (req, res, { partial }) => {
 
 export const replaceSeo = (req, res) => updateSeo(req, res, { partial: false });
 export const patchSeo = (req, res) => updateSeo(req, res, { partial: true });
+
+// POST /admin/seo/claude-fill { pageKeys: [...], mode?: "missing"|"all", note? }
+// Returns Claude's suggestions for review; saves nothing.
+export const claudeFillSeo = async (req, res) => {
+  try {
+    const data = await runSeoClaudeFill({
+      pageKeys: req.body?.pageKeys,
+      mode: req.body?.mode || "missing",
+      note: typeof req.body?.note === "string" ? req.body.note : "",
+    });
+    await writeAudit({
+      req,
+      action: "seo.claude_fill",
+      resourceType: "seo",
+      metadata: {
+        mode: data.mode,
+        pageKeys: data.items.map((item) => item.pageKey),
+        failed: data.failed.length,
+        model: data.model,
+        usage: data.usage,
+      },
+    });
+    return res.json({ success: true, data });
+  } catch (error) {
+    const failure = aiFailureResponse(error);
+    if (failure) return res.status(failure.status).json(failure.body);
+    console.error("SEO Claude fill error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to get SEO suggestions from Claude",
+      code: "CLAUDE_FAILED",
+    });
+  }
+};
+
+// POST /admin/seo/claude-apply { pageKey, copy: { title, description,
+// keywords, ogTitle, ogDescription } }: saves Claude copy that staff reviewed
+// in the product form (after the product itself was saved).
+export const claudeApplySeo = async (req, res) => {
+  try {
+    const { existing, seo, filled } = await buildSeoFromCopy({
+      pageKey: req.body?.pageKey,
+      copy: req.body?.copy,
+    });
+    const payload = buildSeoPayload(seo);
+    let saved;
+    if (existing) {
+      saved = await Seo.findById(existing._id);
+      const before = saved.toObject();
+      Object.assign(saved, payload, { updatedBy: req.user._id });
+      await saved.save();
+      await writeAudit({
+        req,
+        action: "seo.claude_apply",
+        resourceType: "seo",
+        resourceId: saved._id,
+        before,
+        after: saved,
+        metadata: { filled },
+      });
+    } else {
+      saved = await Seo.create({
+        ...payload,
+        createdBy: req.user._id,
+        updatedBy: req.user._id,
+      });
+      await writeAudit({
+        req,
+        action: "seo.claude_apply",
+        resourceType: "seo",
+        resourceId: saved._id,
+        after: saved,
+        metadata: { filled },
+      });
+    }
+    return res.json({ success: true, data: saved });
+  } catch (error) {
+    if (error?.code && error?.statusCode)
+      return res.status(error.statusCode).json({
+        success: false,
+        message: error.message,
+        code: error.code,
+      });
+    return sendError(error, res, "Unable to save the SEO record");
+  }
+};
 
 export const listSeoReadiness = async (req, res) => {
   try {

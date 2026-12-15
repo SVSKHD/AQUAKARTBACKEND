@@ -6,6 +6,11 @@ import AIChats from "../../controllers/crm/aiChats.js";
 import AIUsers from "../../controllers/crm/aiUsers.js";
 import { DOCUMENT_MAX_BYTES } from "../../services/aiInvoice/readDocument.js";
 import {
+  productClaudeFill,
+  productImageCreate,
+  productImageInfo,
+} from "../../controllers/crm/productAi.js";
+import {
   authenticateStaff,
   staffHasPermission,
 } from "../../middleware/permissions.js";
@@ -24,7 +29,21 @@ const canManageInvoices = (req, res, next) =>
 
 router.use(authenticateStaff);
 
+const canManageProducts = (req, res, next) =>
+  staffHasPermission(req.user, "products.manage")
+    ? next()
+    : res.status(403).json({
+        success: false,
+        message: "Insufficient permission",
+        required: ["products.manage"],
+      });
+
 router.get("/status", AIOperations.status);
+// Add/Edit Product: Claude copy and GPT Image pictures (paid; nothing saved
+// to the product until staff save it).
+router.post("/product-fill", canManageProducts, productClaudeFill);
+router.get("/product-image", canManageProducts, productImageInfo);
+router.post("/product-image", canManageProducts, productImageCreate);
 router.post("/generate", AIOperations.crmGenerate);
 router.post("/generate/stream", AIOperations.crmGenerateStream);
 router.get("/chats", AIChats.list);
