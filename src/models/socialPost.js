@@ -232,6 +232,44 @@ const StorySchema = new mongoose.Schema(
   { _id: false },
 );
 
+// The same approved picture or Reel video cross-posted to Threads after the
+// Instagram publish, tracked on its own (src/social/threadsPublisher.js): a
+// Threads failure never touches the Instagram post, and the Instagram post is
+// never published again for it. Older posts have no `threads` (never sent).
+const ThreadsSchema = new mongoose.Schema(
+  {
+    state: {
+      type: String,
+      enum: [
+        "pending",
+        "publishing",
+        "published",
+        "failed",
+        "uncertain",
+        "skipped",
+      ],
+    },
+    // Why it was skipped (cross-posting off, the post's tick, a person).
+    skippedReason: String,
+    attempts: { type: Number, default: 0 },
+    nextAttemptAt: Date,
+    lockedUntil: Date,
+    mediaType: { type: String, enum: ["IMAGE", "VIDEO"] },
+    // The text sent (the caption within Threads' 500-character limit).
+    text: String,
+    textShortened: Boolean,
+    containerId: String,
+    containerCreatedAt: Date,
+    mediaId: String, // Threads post id (external id)
+    permalink: String,
+    publishedAt: Date,
+    verifiedAt: Date,
+    accountId: String,
+    lastError: { type: ErrorSchema, default: undefined },
+  },
+  { _id: false },
+);
+
 // Social SEO research for the caption and hashtags (src/social/seo).
 const SeoSchema = new mongoose.Schema(
   {
@@ -407,6 +445,10 @@ const SocialPostSchema = new mongoose.Schema(
     // "Also post it to the Story" tick: true/false set in the CRM, null =
     // follow Blog Automation → Settings (social.reels.publishStory).
     storyOnPublish: { type: Boolean, default: null },
+    threads: { type: ThreadsSchema, default: undefined },
+    // "Also post it to Threads" tick: true/false set in the CRM, null =
+    // follow Blog Automation → Settings (social.threads.crossPost).
+    threadsOnPublish: { type: Boolean, default: null },
     seo: { type: SeoSchema, default: undefined },
     cleanup: { type: CleanupSchema, default: undefined },
     // Campaign: the post id is the campaign id; these link it to the blog,
@@ -423,6 +465,8 @@ const SocialPostSchema = new mongoose.Schema(
       reelMediaId: String,
       reelPermalink: String,
       storyMediaId: String,
+      threadsMediaId: String,
+      threadsPermalink: String,
       audio: {
         audioId: String,
         title: String,
@@ -465,6 +509,7 @@ SocialPostSchema.index({
 });
 SocialPostSchema.index({ "story.state": 1, "story.nextAttemptAt": 1 });
 SocialPostSchema.index({ "cleanup.state": 1, "cleanup.nextAttemptAt": 1 });
+SocialPostSchema.index({ "threads.state": 1, "threads.nextAttemptAt": 1 });
 
 const SocialPost =
   mongoose.models.AquaSocialPost ||

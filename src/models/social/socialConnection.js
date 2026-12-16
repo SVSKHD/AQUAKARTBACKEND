@@ -1,8 +1,8 @@
 import mongoose from "mongoose";
 
-// Connection status per platform (Instagram now; Facebook/Threads later).
+// Connection status per platform (instagram, threads; Facebook later).
 // Never holds a token: the token lives encrypted in aqua-env
-// (INSTAGRAM_ACCESS_TOKEN). tokenFingerprint is a short SHA-256 prefix so
+// (INSTAGRAM_ACCESS_TOKEN, THREADS_ACCESS_TOKEN). tokenFingerprint is a short SHA-256 prefix so
 // staff can tell tokens apart without seeing them.
 
 const SocialConnectionSchema = new mongoose.Schema(
@@ -24,6 +24,14 @@ const SocialConnectionSchema = new mongoose.Schema(
     lastError: { type: String, maxlength: 500, default: null },
     lastAttemptAt: { type: Date, default: null },
     lastAttemptError: { type: String, maxlength: 500, default: null },
+    // Threads: when the token was issued, its automatic renewal (lease,
+    // last success/attempt/error) and Meta's deauthorize callback.
+    issuedAt: { type: Date, default: null },
+    lastRefreshedAt: { type: Date, default: null },
+    lastRefreshAttemptAt: { type: Date, default: null },
+    lastRefreshError: { type: String, maxlength: 500, default: null },
+    refreshLockedUntil: { type: Date, default: null },
+    deauthorizedAt: { type: Date, default: null },
   },
   { timestamps: true, minimize: false },
 );

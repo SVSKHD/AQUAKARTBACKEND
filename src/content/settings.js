@@ -253,6 +253,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
       shareToFeed: true,
     },
     publishTimes: { morning: "09:30", afternoon: "13:30", evening: "18:30" },
+    // Threads: when crossPost is on, every post published to Instagram (picture
+    // or Reel) is also posted to the connected Threads account with the same
+    // caption (shortened to 500 characters when needed). Off by default; a
+    // post's own "Also post to Threads" tick wins.
+    threads: { crossPost: false },
     audio: { providerOrder: ["aureon", "cloudinary"], importHosts: [] },
     cleanup: {
       enabled: true,
@@ -454,6 +459,9 @@ export const settingsSchema = z
         profile: z.enum(["standard", "compatibility", "fallback"]),
         publishStory: z.boolean(),
         shareToFeed: z.boolean(),
+      }),
+      threads: z.strictObject({
+        crossPost: z.boolean(),
       }),
       publishTimes: z.record(
         z.string().regex(/^[a-z][a-z0-9-]{0,40}$/),

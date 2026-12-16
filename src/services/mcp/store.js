@@ -352,6 +352,32 @@ export const mongoStore = {
       },
       { ...after, sort: { "story.nextAttemptAt": 1 } },
     ).lean(),
+  // Threads cross-post after a published post: a due pending one, or one
+  // whose lease expired (crash/restart).
+  claimDueThreads: (now, lockUntil) =>
+    SocialPost.findOneAndUpdate(
+      {
+        status: "published",
+        $or: [
+          {
+            "threads.state": "pending",
+            "threads.nextAttemptAt": { $lte: now },
+          },
+          {
+            "threads.state": "publishing",
+            "threads.lockedUntil": { $lt: now },
+          },
+        ],
+      },
+      {
+        $set: {
+          "threads.state": "publishing",
+          "threads.lockedUntil": lockUntil,
+        },
+        $inc: { "threads.attempts": 1 },
+      },
+      { ...after, sort: { "threads.nextAttemptAt": 1 } },
+    ).lean(),
   socialPostsUsingMedia: (publicId, excludeId) =>
     SocialPost.exists({
       $or: [

@@ -152,6 +152,24 @@ export const createSocialPostRouter = (
     reels.retryStory,
   );
 
+  // Threads cross-post: the "Also post to Threads" tick (before publishing),
+  // Post to Threads / Try again (after), Skip Threads (lets cleanup run).
+  router.put(
+    "/:id/threads-option",
+    ...requirePermission("social.review"),
+    reels.threadsOption,
+  );
+  router.post(
+    "/:id/threads/retry",
+    ...requirePermission("social.review", "instagram.publish"),
+    reels.retryThreads,
+  );
+  router.post(
+    "/:id/threads/skip",
+    ...requirePermission("social.review", "instagram.publish"),
+    reels.skipThreads,
+  );
+
   // Publish now (at: null) / Schedule / Reschedule / Cancel.
   router.post(
     "/:id/schedule",

@@ -157,6 +157,8 @@ export const socialPostShape = z.object({
     .nullable(),
   story: z.looseObject({ state: z.string() }).nullable().optional(),
   storyOnPublish: z.boolean().nullable().optional(),
+  threads: z.looseObject({ state: z.string() }).nullable().optional(),
+  threadsOnPublish: z.boolean().nullable().optional(),
   reelArtwork: z
     .object({
       imageUrl: z.string(),

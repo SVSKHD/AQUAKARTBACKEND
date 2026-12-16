@@ -126,6 +126,32 @@ export const storyView = (post) => {
   };
 };
 
+// Should this post also go to Threads when it is published? The post's tick
+// wins; without one, Blog Automation → Settings (default off).
+export const threadsWanted = (post, settings) =>
+  typeof post?.threadsOnPublish === "boolean"
+    ? post.threadsOnPublish
+    : settings?.social?.threads?.crossPost === true;
+
+export const threadsView = (post) => {
+  const t = post?.threads;
+  if (!t?.state) return null;
+  return {
+    state: t.state,
+    skippedReason: t.skippedReason || null,
+    attempts: t.attempts || 0,
+    nextAttemptAt: t.state === "pending" ? iso(t.nextAttemptAt) : null,
+    mediaType: t.mediaType || null,
+    text: t.text || null,
+    textShortened: Boolean(t.textShortened),
+    mediaId: t.mediaId || null,
+    permalink: t.permalink || null,
+    publishedAt: iso(t.publishedAt),
+    verifiedAt: iso(t.verifiedAt),
+    lastError: errorView(t.lastError),
+  };
+};
+
 export const seoView = (post) => {
   const s = post?.seo;
   if (!s?.status) return null;
@@ -189,6 +215,8 @@ export const campaignView = (post) => {
     reelMediaId: c.reelMediaId || null,
     reelPermalink: c.reelPermalink || null,
     storyMediaId: c.storyMediaId || null,
+    threadsMediaId: c.threadsMediaId || null,
+    threadsPermalink: c.threadsPermalink || null,
     audio: c.audio?.audioId ? { ...c.audio } : null,
   };
 };

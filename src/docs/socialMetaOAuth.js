@@ -1,5 +1,7 @@
-// Explicit contracts for Meta OAuth / Connect Instagram
-// (src/routes/socialMetaOAuth.js). See docs/SOCIAL_META_OAUTH.md.
+// Explicit contracts for Meta OAuth / Connect Instagram and Threads, and
+// Meta's deauthorize / data deletion callbacks
+// (src/routes/socialMetaOAuth.js). See docs/SOCIAL_META_OAUTH.md and
+// docs/SOCIAL_THREADS.md.
 
 const TAG = "Social / Meta OAuth";
 const BASE = "/v1/social/meta";
@@ -43,10 +45,34 @@ const statusSchema = {
         lastError: { type: "string" },
         lastAttemptAt: { type: "string", format: "date-time" },
         lastAttemptError: { type: "string" },
+        lastRefreshedAt: {
+          type: "string",
+          format: "date-time",
+          description: "Threads only: last automatic/manual token renewal",
+        },
+        lastRefreshAttemptAt: { type: "string", format: "date-time" },
+        lastRefreshError: { type: "string" },
+        deauthorizedAt: {
+          type: "string",
+          format: "date-time",
+          description:
+            "Threads only: Meta's deauthorize callback for the account",
+        },
       },
     },
   },
 };
+
+const signedRequestBody = [
+  {
+    name: "signed_request",
+    in: "formData",
+    type: "string",
+    required: true,
+    description:
+      "Meta signed request (HMAC-SHA256 with META_APP_SECRET or THREADS_APP_SECRET)",
+  },
+];
 
 export const applySocialMetaOAuthDocs = (doc) => {
   doc.paths[`${BASE}/authorize`] = {
@@ -138,6 +164,94 @@ export const applySocialMetaOAuthDocs = (doc) => {
         403: { description: "Insufficient permission" },
         409: { description: "NOT_CONNECTED: no token stored" },
         503: { description: "META_NOT_CONFIGURED" },
+      },
+    },
+  };
+  doc.paths[`${BASE}/renew`] = {
+    post: {
+      tags: [TAG],
+      summary: "Renew the Threads long-lived token now",
+      description:
+        "settings.manage. body { platform: 'threads' }. Refreshes THREADS_ACCESS_TOKEN (th_refresh_token), verifies the new token is for the same Threads account, then replaces it in aqua-env (encrypted). The daily job social-threads-token does this automatically 15 days before expiry. Never returns a token.",
+      security: [{ bearerAuth: [] }],
+      responses: {
+        200: {
+          description:
+            "result { renewed, reason?, expiresAt? } and the status after it",
+          schema: {
+            type: "object",
+            properties: {
+              success: { type: "boolean" },
+              result: { type: "object" },
+              status: statusSchema,
+            },
+          },
+        },
+        400: { description: "UNSUPPORTED_PLATFORM" },
+        403: { description: "Insufficient permission" },
+      },
+    },
+  };
+  doc.paths[`${BASE}/deauthorize`] = {
+    post: {
+      tags: [TAG],
+      summary: "Meta Deauthorize callback URL",
+      description:
+        "Public; called by Meta when a person removes the app. Verifies signed_request. Threads: the matching connection is marked deauthorized (publishing to Threads stops; the token is not deleted). Instagram/Facebook Login: a note on the Instagram connection asking staff to Test it. Recorded with a hash of the user id.",
+      consumes: ["application/x-www-form-urlencoded"],
+      parameters: signedRequestBody,
+      responses: {
+        200: { description: "{ success: true }" },
+        400: {
+          description:
+            "INVALID_SIGNATURE / INVALID_SIGNED_REQUEST / STALE_SIGNED_REQUEST",
+        },
+      },
+    },
+  };
+  doc.paths[`${BASE}/data-deletion`] = {
+    post: {
+      tags: [TAG],
+      summary: "Meta Data Deletion Request callback URL",
+      description:
+        "Public; called by Meta. Verifies signed_request, deletes the data held for that Meta user (webhook events they sent; for the connected Threads account the connection details and THREADS_ACCESS_TOKEN) and answers Meta's required JSON.",
+      consumes: ["application/x-www-form-urlencoded"],
+      parameters: signedRequestBody,
+      responses: {
+        200: {
+          description: "Meta's required answer",
+          schema: {
+            type: "object",
+            properties: {
+              url: {
+                type: "string",
+                example:
+                  "https://api.aquakart.co.in/v1/social/meta/data-deletion/status?code=AQ3K9XZ2PLQ7WM",
+              },
+              confirmation_code: { type: "string", example: "AQ3K9XZ2PLQ7WM" },
+            },
+          },
+        },
+        400: {
+          description:
+            "INVALID_SIGNATURE / INVALID_SIGNED_REQUEST / STALE_SIGNED_REQUEST",
+        },
+      },
+    },
+  };
+  doc.paths[`${BASE}/data-deletion/status`] = {
+    get: {
+      tags: [TAG],
+      summary: "Data deletion status page (the url given to Meta)",
+      description:
+        "Public. HTML for people; JSON with Accept: application/json or format=json. Shows only the code, platform, status and times.",
+      parameters: [
+        { name: "code", in: "query", type: "string", required: true },
+        { name: "format", in: "query", type: "string", enum: ["json"] },
+      ],
+      responses: {
+        200: { description: "Status (received | completed | failed)" },
+        404: { description: "No request with that code" },
       },
     },
   };

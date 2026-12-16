@@ -123,6 +123,15 @@ const systemJobDefinitions = () => [
     enabled: true,
     timeoutSeconds: 900,
   },
+  // Threads token: daily check + renewal before the 60-day token expires.
+  {
+    key: "social-threads-token",
+    name: "Threads: check and renew the access token",
+    action: "social.threads_token",
+    cron: "17 3 * * *",
+    enabled: true,
+    timeoutSeconds: 120,
+  },
   // Weekly Cloudinary reconciliation for temporary social media. Runs in
   // dry-run mode (reports only) until Blog Automation → Settings → Social
   // media → cleanup "dry run" is switched off after reviewing a report.

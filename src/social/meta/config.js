@@ -11,6 +11,26 @@ const flag = (value, fallback) => {
   return !["false", "0", "no", "off"].includes(text);
 };
 
+// Threads has its own Meta app (Threads use case): its own app id, secret,
+// redirect URI and long-lived user token, all kept apart from Instagram's.
+// The account id and username are read from Meta with the token (never
+// configured by hand); THREADS_USER_ID only pins the expected account when
+// set. The token is read on every call, so a renewal that aqua-env applies to
+// process.env is used at once.
+export const THREADS_GRAPH_ORIGIN = "https://graph.threads.net";
+export const THREADS_AUTH_ORIGIN = "https://threads.net";
+
+export const readThreadsConfig = (env = process.env) => ({
+  appId: clean(env.THREADS_APP_ID) || null,
+  appSecret: clean(env.THREADS_APP_SECRET),
+  redirectUri: clean(env.THREADS_REDIRECT_URI) || null,
+  accessToken: clean(env.THREADS_ACCESS_TOKEN),
+  expectedUserId: clean(env.THREADS_USER_ID) || null,
+  apiVersion: clean(env.THREADS_API_VERSION) || "v1.0",
+  enabled: flag(env.THREADS_ENABLED, true),
+  requestTimeoutMs: 30000,
+});
+
 export const readMetaWebhookConfig = (env = process.env) => ({
   appId: clean(env.META_APP_ID) || null,
   configId: clean(env.META_CONFIG_ID) || null,
@@ -24,6 +44,7 @@ export const readMetaWebhookConfig = (env = process.env) => ({
     username: clean(env.INSTAGRAM_USERNAME) || null,
     enabled: flag(env.INSTAGRAM_ENABLED, true),
   },
+  threads: readThreadsConfig(env),
 });
 
 // Which platforms are switched on. Unknown platforms are stored but never

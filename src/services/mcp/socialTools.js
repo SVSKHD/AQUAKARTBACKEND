@@ -14,6 +14,7 @@ import {
   scheduleView,
   seoView,
   storyView,
+  threadsView,
 } from "../../social/views.js";
 
 // Social media drafts (AquaSocialPost) for the daily content automation:
@@ -384,6 +385,9 @@ export const createSocialTools = ({
     story: storyView(post),
     storyOnPublish:
       typeof post.storyOnPublish === "boolean" ? post.storyOnPublish : null,
+    threads: threadsView(post),
+    threadsOnPublish:
+      typeof post.threadsOnPublish === "boolean" ? post.threadsOnPublish : null,
     // Set while a picture post uses the 4:5 version of 9:16 Reel artwork.
     reelArtwork: post.reelArtwork?.imageUrl
       ? {
