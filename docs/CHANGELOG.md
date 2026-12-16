@@ -35,6 +35,14 @@ tests, or docs:
 - Validation: `node --test test/socialThreads.test.js` 20/20 pass (unit + HTTP with in-memory fakes). `npm test`: 891 tests, 871 pass, 1 fail, 19 cancelled; the same 1 failure (`test/invoiceViews.test.js`) and 19 cancellations (`test/contentOpenAIImages.test.js`) occur on the untouched code. `mcpSocialDrafts.test.js` caught the new view fields against the strict MCP output schema (fixed). Prettier clean on changed files. Dependencies installed without `pg-sdk-node` (PhonePe registry blocked in this environment); package files unchanged.
 - Limitations/follow-up: not deployed and no live call to Meta/Threads was made (no network access to graph.threads.net here, and the stored token was not read): the stored token's verification, account id and username happen on the server at the first publish-job run after deploy. No test post was published. Register the deauthorize/data deletion URLs in the Meta App Dashboard. Endpoint behaviour follows Meta's Threads API docs as of this date; `debug_token` on graph.threads.net is treated as optional.
 
+### Tests: invoice view links test matched to the PO/quotation links; missing cases added
+
+- Request/problem: `npm test` on main always had one failure, `test/invoiceViews.test.js` ("builds separate admin and customer invoice destinations from one id"). Commit 2f826d3 ("Add shared invoice quotation and PO view links") made `buildInvoiceViewLinks` return `documentId` and `documentType` as well, on purpose, and added PO and quotation links, but the test still expected the old three fields and nothing tested the new links.
+- Changes/result: the test now expects the current shape, and new cases cover: a PO invoice (`po: true`) linking customers to `/po/:id` while staff stay on `/admin/invoice/:id`; quotation links; trimmed, URL-encoded ids and a case-insensitive type; unknown document types and missing ids refused. No source change.
+- Files: `test/invoiceViews.test.js`.
+- Validation: `node --test test/invoiceViews.test.js` 5/5 pass. Full `npm test`: 895 tests, 888 pass, 0 fail, 7 skipped (the Docker Reel FFmpeg tests, which run in GitHub Actions). `npm test` rewrites `swagger-output.json` formatting; restored, not committed.
+- Limitations/follow-up: the tests assume the default origins (no `INVOICE_CUSTOMER_ORIGIN` / `INVOICE_ADMIN_ORIGIN` in the test environment), as the old test did.
+
 ## 2026-12-15
 
 ### Products: "Fill with Claude" copy, "Create with GPT Image" pictures, SEO apply
