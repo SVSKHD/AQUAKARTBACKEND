@@ -97,3 +97,11 @@ stored token differs from the one loaded at startup.
 Add the platform to `PLATFORMS` in `src/social/meta/oauth.js` (required
 scopes, aqua-env key) and its account check; the same callback URL is used
 (the state records the platform).
+
+## Threads
+
+The same `/authorize`, `/callback`, `/status` and `/test` routes take
+`platform=threads` (own app: `THREADS_APP_ID`, `THREADS_APP_SECRET`,
+`THREADS_REDIRECT_URI`, `THREADS_ACCESS_TOKEN`), plus `POST /renew`, and the
+Deauthorize / Data Deletion callbacks. See [SOCIAL_THREADS.md](SOCIAL_THREADS.md).
+The Instagram flow and its return URL are unchanged.

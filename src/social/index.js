@@ -15,9 +15,11 @@ import { cloudinaryReelStorage } from "./reels/storage.js";
 import { createReelService } from "./reels/reels.js";
 import { makeFeedPicture } from "./feedPicture.js";
 import { createPublishScheduler } from "./publishSchedule.js";
-import { publishBlockers, storyWanted } from "./views.js";
+import { publishBlockers, storyWanted, threadsWanted } from "./views.js";
 import { createInstagramGraph } from "../services/mcp/instagramGraph.js";
 import { createStoryPublisher } from "./storyPublisher.js";
+import { createThreadsPublisher } from "./threadsPublisher.js";
+import { threadsServices } from "./meta/threadsServices.js";
 import { createSocialCleanup } from "./cleanup.js";
 import { createSocialSeo } from "./seo/index.js";
 import SocialPost from "../models/socialPost.js";
@@ -54,8 +56,51 @@ const trusted = (url, maxBytes) =>
     timeoutMs: 60000,
   });
 
+// Threads cross-posts: their own messages (the Instagram post is fine
+// whatever happens on Threads).
+const threadsMessage = ({ type, post, error, permalink }) => {
+  const ok = type === "threads_published";
+  return {
+    ok,
+    title: ok ? "Threads post published" : "Threads post failed",
+    message: ok
+      ? `"${post.title}" is on Threads${permalink ? `: ${permalink}` : ""}.`
+      : `"${post.title}" was not posted to Threads (Instagram is fine): ${error?.code || ""} ${error?.message || ""}`.trim(),
+  };
+};
+
 // CRM bell + Discord (the content automation webhook, when set).
 const notify = async ({ type, post, error, permalink }) => {
+  if (type.startsWith("threads_")) {
+    const { ok, title, message } = threadsMessage({
+      type,
+      post,
+      error,
+      permalink,
+    });
+    await publishCrmNotificationSafely({
+      type: ok ? "social.published" : "social.publish_failed",
+      entityType: "system",
+      metadata: { postId: String(post._id), platform: "threads" },
+      title,
+      message,
+      severity: ok ? "success" : "critical",
+      eventKey: `social-${type}-${post._id}`,
+    });
+    try {
+      const [{ createContentAlerts }, { contentSettings }] = await Promise.all([
+        import("../content/alerts.js"),
+        import("../content/settings.js"),
+      ]);
+      await createContentAlerts({
+        getSecret: (name) => contentSettings.getSecret(name),
+        getContentSettings: () => contentSettings.getContentSettings(),
+      }).notify(`${ok ? "🧵" : "❌"} ${title}: ${message}`);
+    } catch (_error) {
+      // Alerts never fail the job.
+    }
+    return;
+  }
   const ok = type === "published" || type === "story_published";
   const story = type.startsWith("story_");
   const kind = post.format === "reel" ? "Reel" : "post";
@@ -180,6 +225,16 @@ export const socialServices = async () => {
   const graph = createInstagramGraph(mcpServices.config.instagram);
   const stories = createStoryPublisher({ store: mongoStore, graph, notify });
   const cleanup = createSocialCleanup({ store: mongoStore, getSettings });
+  const threadsSvc = await threadsServices();
+  const threads = createThreadsPublisher({
+    store: mongoStore,
+    graph: threadsSvc.graph,
+    auth: threadsSvc.auth,
+    notify,
+    // A Threads post that is published (or skipped) may be the last thing
+    // holding the post's temporary media.
+    onDone: (postId) => cleanup.markEligible(postId),
+  });
   const seo = createSocialSeo({
     graph,
     instagramConfigured: () =>
@@ -190,8 +245,9 @@ export const socialServices = async () => {
   // After a post is published (scheduled, Publish now, or the picture
   // post's Publish to Instagram): keep a lightweight campaign history that
   // doesn't depend on Cloudinary URLs, queue the Story when the post's
-  // "Also post to the Story" tick says so (null: the setting), and mark the
-  // post for cleanup once every destination is done.
+  // "Also post to the Story" tick says so (null: the setting), queue the
+  // Threads cross-post the same way (tick, else social.threads.crossPost),
+  // and mark the post for cleanup once every destination is done.
   const afterPublished = async (postId) => {
     const post = await mongoStore.findSocialPost(postId);
     if (!post || post.status !== "published") return;
@@ -227,6 +283,12 @@ export const socialServices = async () => {
       },
     );
     await stories.queue(postId, { enabled: storyWanted(post, settings) });
+    const toThreads = threadsWanted(post, settings);
+    await threads.queue(postId, {
+      enabled: toThreads,
+      reason:
+        post.threadsOnPublish === false ? "post_tick_off" : "cross_post_off",
+    });
     await cleanup.markEligible(postId);
   };
   // The "Also post to the Story" tick. Only before the post is published
@@ -252,6 +314,35 @@ export const socialServices = async () => {
       postId,
       { status: post.status },
       { $set: { storyOnPublish: enabled } },
+    );
+    if (!updated)
+      throw new BlogToolError(
+        "REVISION_CONFLICT",
+        "The post changed; reload it",
+      );
+    return updated;
+  };
+
+  // The "Also post to Threads" tick (true / false / null = the setting).
+  // Only before the post is published. Not content: approval stays.
+  const setThreadsOnPublish = async (postId, enabled) => {
+    if (enabled !== true && enabled !== false && enabled !== null)
+      throw new BlogToolError(
+        "VALIDATION_FAILED",
+        "enabled must be true, false or null",
+        { field: "enabled" },
+      );
+    const post = await mongoStore.findSocialPost(postId);
+    if (!post) throw new BlogToolError("SOCIAL_POST_NOT_FOUND", "No such post");
+    if (post.status === "published" || post.status === "publishing")
+      throw new BlogToolError(
+        "ALREADY_PUBLISHED",
+        "The post is already published; use Post to Threads instead",
+      );
+    const updated = await mongoStore.updateSocialPost(
+      postId,
+      { status: post.status },
+      { $set: { threadsOnPublish: enabled } },
     );
     if (!updated)
       throw new BlogToolError(
@@ -346,11 +437,14 @@ export const socialServices = async () => {
     reels,
     scheduler,
     stories,
+    threads,
+    threadsAuth: threadsSvc.auth,
     cleanup,
     seo,
     researchPost,
     afterPublished,
     setStoryOnPublish,
+    setThreadsOnPublish,
     socialTools: mcpServices.socialTools,
     decorate,
   };
@@ -377,8 +471,15 @@ export const runReelRenderJob = async ({ signal } = {}) => {
 // Scheduled job: publish due posts.
 // Then the Stories of published Reels, then cleanups that are due.
 export const runScheduledPublishJob = async () => {
-  const { scheduler, stories, cleanup, socialTools, afterPublished } =
-    await socialServices();
+  const {
+    scheduler,
+    stories,
+    threads,
+    threadsAuth,
+    cleanup,
+    socialTools,
+    afterPublished,
+  } = await socialServices();
   // Direct publishes a restart left half-way: ask Instagram what happened
   // (never publishes) and record it.
   const recovered = { published: 0, notPublished: 0, uncertain: 0 };
@@ -421,11 +522,16 @@ export const runScheduledPublishJob = async () => {
       await cleanup.markEligible(String(post._id)).catch(() => {});
     }
   }
+  // Threads: the stored token is checked once (e.g. right after a deploy)
+  // before anything is posted; then due cross-posts.
+  await threadsAuth.verifyIfNeeded().catch(() => {});
+  const threadsSummary = await threads.publishDue({ max: 3 });
   const cleanups = await cleanup.runDue({ max: 5 });
   return {
     ...posts,
     recovered,
     stories: storySummary,
+    threads: threadsSummary,
     cleanup: cleanups,
   };
 };

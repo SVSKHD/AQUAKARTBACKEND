@@ -9,6 +9,8 @@ const TOKEN_PATTERNS = [
   /bearer\s+[a-z0-9._-]+/gi,
   /\bEA[A-Za-z0-9]{20,}\b/g, // Meta user/page tokens
   /\bIG[A-Za-z0-9]{30,}\b/g, // Instagram tokens
+  /\bTH[A-Za-z0-9]{30,}\b/g, // Threads tokens
+  /client_secret=[^&\s"']+/gi,
 ];
 
 // Removes anything that looks like a credential from a text.

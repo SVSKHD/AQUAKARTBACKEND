@@ -165,6 +165,21 @@ export const createSocialReelController = ({
       const post = await services.stories.retry(idParam(req));
       return postResult(services, post);
     }),
+    threadsOption: respond(async (req, services) => {
+      const post = await services.setThreadsOnPublish(
+        idParam(req),
+        req.body?.enabled === undefined ? null : req.body.enabled,
+      );
+      return postResult(services, post);
+    }),
+    retryThreads: respond(async (req, services) => {
+      const post = await services.threads.retry(idParam(req));
+      return postResult(services, post);
+    }),
+    skipThreads: respond(async (req, services) => {
+      const post = await services.threads.skip(idParam(req));
+      return postResult(services, post);
+    }),
     schedule: respond(async (req, services) => {
       const { post } = await services.scheduler.schedule(
         {

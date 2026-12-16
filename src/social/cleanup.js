@@ -4,7 +4,8 @@ import SocialPostModel from "../models/socialPost.js";
 // Cloudinary as temporary storage for social media publishing.
 //
 // 1. After a post is published and every enabled destination is verified
-//    (Reel + Story, or a picture post), its temporary media is deleted:
+//    (Reel + Story, or a picture post, plus Threads when it was sent there),
+//    its temporary media is deleted:
 //      - the rendered MP4 (aquakart/social-reels/reel_<postId>_*)
 //      - the branded artwork made by Blog Automation for this post
 //        (aquakart/content/square/<sha>, aquakart/content/reel-art/<sha>)
@@ -41,6 +42,11 @@ const inSocialFolder = (publicId) =>
 // Is the post finished on every destination it was going to?
 export const destinationsDone = (post) => {
   if (post?.status !== "published") return false;
+  // Threads uses the same picture / Reel video: keep the media until the
+  // Threads post is published or skipped. Posts from before Threads have no
+  // state (never sent there).
+  const threads = post.threads?.state;
+  if (threads && !["published", "skipped"].includes(threads)) return false;
   const story = post.story?.state;
   // Picture posts without a Story are done once published; Reels and any
   // post with a Story wait for the Story to be verified (or skipped).
@@ -321,7 +327,7 @@ export const createSocialCleanup = ({
           { "cleanup.state": "not_eligible" },
         ],
       })
-        .select("_id status format story")
+        .select("_id status format story threads")
         .limit(200)
         .lean();
       report.eligibleNow = unmarked.filter(destinationsDone).length;
@@ -400,12 +406,13 @@ export const createSocialCleanup = ({
       const video = REEL_VIDEO.exec(publicId);
       if (video) {
         const owner = await Post.findById(video[1])
-          .select("status reel.render.video.publicId cleanup story")
+          .select("status reel.render.video.publicId cleanup story threads")
           .lean();
         if (!owner) return null; // post deleted: orphan
         if (owner.reel?.render?.video?.publicId !== publicId) return null; // old render
         if (owner.status !== "published") return "the post isn't published yet";
-        if (!destinationsDone(owner)) return "the Story isn't verified yet";
+        if (!destinationsDone(owner))
+          return "the Story or the Threads post isn't finished yet";
         return owner.cleanup?.state === "completed"
           ? null
           : "the post's own cleanup will remove it";
@@ -418,7 +425,7 @@ export const createSocialCleanup = ({
           { "reelArtwork.sha256": { $regex: `^${hash}` } },
         ],
       })
-        .select("status format story cleanup")
+        .select("status format story threads cleanup")
         .lean();
       if (!users.length) return null;
       const active = users.find((p) => !destinationsDone(p));

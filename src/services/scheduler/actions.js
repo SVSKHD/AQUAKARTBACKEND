@@ -147,6 +147,17 @@ export const ACTIONS = {
     run: async () =>
       (await import("../../social/index.js")).runScheduledPublishJob(),
   },
+  "social.threads_token": {
+    label: "Threads: check and renew the access token",
+    description:
+      "Checks the stored Threads token (THREADS_ACCESS_TOKEN) once when it hasn't been checked yet, records the Threads account id and username, and renews the long-lived token before it expires (15 days ahead). The new token is verified before it replaces the stored one in aqua-env. Never posts anything.",
+    systemOnly: true,
+    params: [],
+    run: async () =>
+      (
+        await import("../../social/meta/threadsServices.js")
+      ).runThreadsTokenJob(),
+  },
   "social.media_cleanup": {
     label: "Social Media Storage Cleanup",
     description:

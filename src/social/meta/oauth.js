@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { THREADS_SCOPES, ThreadsAuthError } from "./threadsAuth.js";
 
 // Meta OAuth (Facebook Login for Business with a configuration, config_id)
 // for connecting the Aquakart Instagram account from the CRM.
@@ -34,8 +35,9 @@ export const RETURN_PATH = "/dashboard";
 export const RETURN_TAB = "social-posts";
 
 // Per platform: what a token must be allowed to do and which aqua-env key
-// holds it. Facebook and Threads can be added here and reuse the same
-// callback URL (the state records the platform).
+// holds it. Every platform reuses the same callback URL (the state records
+// the platform). Threads has its own Meta app and is handled by
+// threadsAuth.js (THREADS_APP_ID / THREADS_APP_SECRET / THREADS_REDIRECT_URI).
 export const PLATFORMS = Object.freeze({
   instagram: Object.freeze({
     requiredScopes: Object.freeze([
@@ -43,6 +45,10 @@ export const PLATFORMS = Object.freeze({
       "instagram_content_publish",
     ]),
     tokenKey: "INSTAGRAM_ACCESS_TOKEN",
+  }),
+  threads: Object.freeze({
+    requiredScopes: THREADS_SCOPES,
+    tokenKey: "THREADS_ACCESS_TOKEN",
   }),
 });
 
@@ -63,6 +69,7 @@ export const CALLBACK_REASONS = Object.freeze([
   "wrong_account",
   "not_configured",
   "store_failed",
+  "check_failed",
   "unexpected",
 ]);
 
@@ -107,6 +114,8 @@ export const safeReturnOrigin = (value) => {
   }
 };
 
+// Instagram keeps its original return URL; other platforms add
+// &platform=<name> so the CRM shows the right panel's message.
 export const crmReturnUrl = (origin, params) => {
   const url = new URL(RETURN_PATH, safeReturnOrigin(origin));
   url.searchParams.set("tab", RETURN_TAB);
@@ -124,6 +133,9 @@ export const createMetaOAuth = ({
   State,
   Connection,
   envStore,
+  // Threads connection service (threadsAuth.js); without it Threads is
+  // refused as unsupported.
+  threads = null,
   fetchImpl = globalThis.fetch,
   now = () => new Date(),
   log = console,
@@ -206,7 +218,14 @@ export const createMetaOAuth = ({
         `Connecting ${platform} is not supported yet.`,
         400,
       );
-    const { config, missing, problems } = readiness(platform);
+    if (platform === "threads" && !threads)
+      throw new MetaOAuthError(
+        "UNSUPPORTED_PLATFORM",
+        "Connecting threads is not supported yet.",
+        400,
+      );
+    const { config, missing, problems } =
+      platform === "threads" ? threads.readiness() : readiness(platform);
     if (missing.length || problems.length)
       throw new MetaOAuthError(
         "META_NOT_CONFIGURED",
@@ -225,6 +244,10 @@ export const createMetaOAuth = ({
       returnOrigin: safeReturnOrigin(returnTo),
       expiresAt,
     });
+    if (platform === "threads") {
+      line("info", { event: "authorize", platform });
+      return { authorizeUrl: threads.authorizeUrl(state), expiresAt };
+    }
     const url = new URL(`${DIALOG_ORIGIN}/${version()}/dialog/oauth`);
     url.searchParams.set("client_id", config.appId);
     url.searchParams.set("redirect_uri", config.redirectUri);
@@ -366,7 +389,13 @@ export const createMetaOAuth = ({
           platform,
           detail ? `${reason}: ${redact(detail)}` : reason,
         );
-      return { location: crmReturnUrl(origin, { meta: "error", reason }) };
+      return {
+        location: crmReturnUrl(origin, {
+          meta: "error",
+          reason,
+          ...(platform !== "instagram" ? { platform } : {}),
+        }),
+      };
     };
 
     let consumed;
@@ -391,6 +420,31 @@ export const createMetaOAuth = ({
       return fail(origin, "missing_code", platform);
     if (!Object.hasOwn(PLATFORMS, platform))
       return fail(origin, "unexpected", platform, "unknown platform");
+
+    if (platform === "threads") {
+      if (!threads)
+        return fail(origin, "unexpected", platform, "threads not wired");
+      const threadsReady = threads.readiness();
+      if (threadsReady.missing.length || threadsReady.problems.length)
+        return fail(origin, "not_configured", platform);
+      try {
+        await threads.completeCallback({
+          code: query.code,
+          createdBy: doc.createdBy || null,
+        });
+      } catch (error) {
+        const reason =
+          error instanceof ThreadsAuthError &&
+          CALLBACK_REASONS.includes(error.code)
+            ? error.code
+            : "unexpected";
+        return fail(origin, reason, platform, error?.message);
+      }
+      line("info", { event: "connected", platform });
+      return {
+        location: crmReturnUrl(origin, { meta: "connected", platform }),
+      };
+    }
 
     const ready = readiness(platform);
     if (ready.missing.length || ready.problems.length)
@@ -504,6 +558,15 @@ export const createMetaOAuth = ({
   });
 
   const status = async (platform = "instagram") => {
+    if (platform === "threads") {
+      if (!threads)
+        throw new MetaOAuthError(
+          "UNSUPPORTED_PLATFORM",
+          "Threads is not supported yet.",
+          400,
+        );
+      return threads.status();
+    }
     const { config, instagram, missing, problems } = readiness(platform);
     const doc = await Connection.findOne({ platform });
     const token = currentToken();
@@ -526,6 +589,21 @@ export const createMetaOAuth = ({
 
   // Checks the stored token against Meta now (same checks as a new one).
   const test = async (platform = "instagram") => {
+    if (platform === "threads") {
+      if (!threads)
+        throw new MetaOAuthError(
+          "UNSUPPORTED_PLATFORM",
+          "Threads is not supported yet.",
+          400,
+        );
+      try {
+        return await threads.test();
+      } catch (error) {
+        if (error instanceof ThreadsAuthError)
+          throw new MetaOAuthError(error.code, error.message, error.status);
+        throw error;
+      }
+    }
     const ready = readiness(platform);
     const token = currentToken();
     if (!token)
@@ -587,5 +665,17 @@ export const createMetaOAuth = ({
     return status(platform);
   };
 
-  return { authorize, handleCallback, status, test, consumeState };
+  // Threads token renewal on demand (Renew now in the CRM).
+  const renew = async (platform = "threads", { actorId } = {}) => {
+    if (platform !== "threads" || !threads)
+      throw new MetaOAuthError(
+        "UNSUPPORTED_PLATFORM",
+        "Only the Threads token is renewed here.",
+        400,
+      );
+    const result = await threads.renew({ force: true, actorId });
+    return { result, status: await threads.status() };
+  };
+
+  return { authorize, handleCallback, status, test, renew, consumeState };
 };
