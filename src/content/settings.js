@@ -212,7 +212,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
       useFor: { blogBanners: true, instagram: true, festivals: true },
     },
     geminiImagesEnabled: false,
-    budget: { totalUsd: 50, capUsd: 48, warnBelowUsd: 5, dailyLimit: 10 },
+    budget: {
+      totalUsd: 50,
+      capUsd: 48,
+      warnBelowUsd: 5,
+      dailyLimit: 10,
+      weeklyUsd: null,
+      monthlyUsd: null,
+    },
   },
   // Social media V2 (image Reels + Stories). Nothing here publishes on its
   // own: every post still needs a person's approval in the CRM, and a
@@ -329,6 +336,18 @@ const realDate = (value) => {
   const at = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === value;
 };
+// Kinds of occasions shown in the Content Calendar.
+export const FESTIVAL_CATEGORIES = Object.freeze([
+  "national",
+  "hindu",
+  "telangana",
+  "andhra_pradesh",
+  "religious",
+  "international",
+  "business",
+  "custom",
+]);
+
 // Festival name -> job slot ("fest-makar-sankranti").
 export const festivalSlot = (name) =>
   `fest-${String(name)
@@ -472,6 +491,10 @@ export const settingsSchema = z
         capUsd: z.number().min(0).max(10000),
         warnBelowUsd: z.number().min(0).max(10000),
         dailyLimit: z.number().int().min(0).max(100),
+        // Optional hard limits per calendar week (Monday-Sunday) and month in
+        // the business time zone; null = no limit beyond the cap.
+        weeklyUsd: z.number().min(0).max(10000).nullable(),
+        monthlyUsd: z.number().min(0).max(10000).nullable(),
       }),
     }),
     social: z.strictObject({
@@ -573,6 +596,18 @@ export const settingsSchema = z
             enabled: z.boolean(),
             // Optional hint for Claude, e.g. "Telangana harvest festival".
             note: z.string().trim().max(200).optional(),
+            // Content Calendar: what kind of occasion it is, and whether the
+            // date repeats every year ("fixed", e.g. Republic Day) or is
+            // only this date ("once": lunar festivals get a date per year).
+            category: z.enum(FESTIVAL_CATEGORIES).optional(),
+            recurrence: z.enum(["once", "fixed"]).optional(),
+            // Per-festival overrides of leadDays / postAt above.
+            leadDays: z.number().int().min(1).max(7).optional(),
+            postAt: z.string().regex(TIME, "Use HH:MM (24-hour)").optional(),
+            // Creative style for Claude, e.g. "warm family moment at dusk".
+            style: z.string().trim().max(120).optional(),
+            // Where the date was checked (e.g. "Telangana govt holiday list 2027").
+            dateSource: z.string().trim().max(200).optional(),
           }),
         )
         .max(80),

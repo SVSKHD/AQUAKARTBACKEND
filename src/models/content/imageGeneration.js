@@ -62,6 +62,9 @@ const ImageGenerationSchema = new mongoose.Schema(
 
 ImageGenerationSchema.index({ createdAt: -1 });
 ImageGenerationSchema.index({ status: 1, reservedAt: 1 });
+// Content Calendar budget views.
+ImageGenerationSchema.index({ day: 1 });
+ImageGenerationSchema.index({ jobKey: 1 });
 
 export default mongoose.models.ImageGeneration ||
   mongoose.model(

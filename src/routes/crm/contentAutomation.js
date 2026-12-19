@@ -1,5 +1,6 @@
 import express from "express";
 import controller from "../../controllers/crm/contentAutomation.js";
+import calendar from "../../controllers/crm/contentCalendar.js";
 import { requirePermission } from "../../middleware/permissions.js";
 
 // Mounted at /v1/crm/content-automation. Settings and encrypted provider
@@ -81,6 +82,50 @@ router.post(
   "/images/:key/resolve",
   ...requirePermission("settings.manage"),
   controller.resolveImage,
+);
+// Content Calendar: one read model over jobs, posts, blogs, festivals and
+// the image ledger, plus projected occurrences (nothing is created by
+// looking). Occurrence actions write to content_jobs, the dispatcher's queue.
+router.get("/calendar", ...requirePermission("settings.read"), calendar.items);
+router.get(
+  "/calendar/overview",
+  ...requirePermission("settings.read"),
+  calendar.overview,
+);
+router.get(
+  "/calendar/budget",
+  ...requirePermission("settings.read"),
+  calendar.budget,
+);
+router.get(
+  "/calendar/forecast",
+  ...requirePermission("settings.read"),
+  calendar.forecast,
+);
+router.get(
+  "/calendar/history",
+  ...requirePermission("settings.read"),
+  calendar.history,
+);
+router.get(
+  "/calendar/festivals",
+  ...requirePermission("settings.read"),
+  calendar.festivals,
+);
+router.post(
+  "/calendar/occurrences/skip",
+  ...requirePermission("settings.manage"),
+  calendar.skipOccurrence,
+);
+router.post(
+  "/calendar/occurrences/restore",
+  ...requirePermission("settings.manage"),
+  calendar.restoreOccurrence,
+);
+router.post(
+  "/calendar/occurrences/move",
+  ...requirePermission("settings.manage"),
+  calendar.moveOccurrence,
 );
 router.put(
   "/settings",

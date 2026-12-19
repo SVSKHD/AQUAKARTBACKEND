@@ -22,6 +22,18 @@ const REOPENABLE = ["failed", "refused", "abandoned"];
 const EMPTY_BUDGET = { spentUsd: 0, reservedUsd: 0, day: "", dayCount: 0 };
 const money = (usd) => Math.round((Number(usd) || 0) * 1_000_000) / 1_000_000;
 
+// Totals of ledger rows grouped by status: settled costs (every attempt,
+// including renamed earlier tries) and estimates still held in flight.
+const periodTotals = (groups) => {
+  let spentUsd = 0;
+  let reservedUsd = 0;
+  for (const group of groups) {
+    if (group._id === "reserved") reservedUsd += group.est || 0;
+    else spentUsd += group.cost || 0;
+  }
+  return { spentUsd: money(spentUsd), reservedUsd: money(reservedUsd) };
+};
+
 const budgetView = (doc) => ({
   spentUsd: money(doc?.spentUsd),
   reservedUsd: money(Math.max(0, doc?.reservedUsd || 0)),
@@ -180,6 +192,21 @@ export const createMongoImageStore = ({
     ).lean();
   },
 
+  // Spend between two local days (YYYY-MM-DD, inclusive) from the ledger.
+  async periodSpend({ provider, fromDay, toDay }) {
+    const groups = await Generation.aggregate([
+      { $match: { provider, day: { $gte: fromDay, $lte: toDay } } },
+      {
+        $group: {
+          _id: "$status",
+          cost: { $sum: "$costUsd" },
+          est: { $sum: "$estimatedUsd" },
+        },
+      },
+    ]);
+    return periodTotals(groups);
+  },
+
   async reconcile(provider, { spentUsd, note, by }) {
     const current = await Budget.findById(provider).lean();
     await Budget.updateOne(
@@ -297,6 +324,22 @@ export const createMemoryImageStore = ({ clock = Date.now } = {}) => {
         return null;
       Object.assign(row, { status: "abandoned", resolvedBy: by });
       return copy(row);
+    },
+    async periodSpend({ provider, fromDay, toDay }) {
+      const groups = new Map();
+      for (const row of rows.values()) {
+        if (row.provider !== provider || !row.day) continue;
+        if (row.day < fromDay || row.day > toDay) continue;
+        const group = groups.get(row.status) || {
+          _id: row.status,
+          cost: 0,
+          est: 0,
+        };
+        group.cost += row.costUsd || 0;
+        group.est += row.estimatedUsd || 0;
+        groups.set(row.status, group);
+      }
+      return periodTotals([...groups.values()]);
     },
     async reconcile(provider, { spentUsd, note, by }) {
       const budget = budgetOf(provider);

@@ -12,6 +12,7 @@ const untouched = (job, now) =>
   job.kind === "slot" &&
   job.status === "planned" &&
   job.startedAt == null &&
+  job.timesPinned !== true &&
   lockFree(job, now);
 
 export const createMemoryStore = () => {

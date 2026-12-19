@@ -575,6 +575,10 @@ SocialPostSchema.index({
 SocialPostSchema.index({ "story.state": 1, "story.nextAttemptAt": 1 });
 SocialPostSchema.index({ "cleanup.state": 1, "cleanup.nextAttemptAt": 1 });
 SocialPostSchema.index({ "threads.state": 1, "threads.nextAttemptAt": 1 });
+// Content Calendar range queries.
+SocialPostSchema.index({ "publishSchedule.at": 1 });
+SocialPostSchema.index({ publishedAt: 1 });
+SocialPostSchema.index({ createdAt: 1 });
 
 const SocialPost =
   mongoose.models.AquaSocialPost ||

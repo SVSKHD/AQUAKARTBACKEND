@@ -107,6 +107,9 @@ const ContentJobSchema = new mongoose.Schema(
     sourceJob: { type: String, default: null },
     // instagram_festival jobs: the festival from settings.festivals.
     festival: { type: FestivalSchema, default: undefined },
+    // Content Calendar: staff moved this one blog slot occurrence; slot
+    // setting changes no longer move or drop it (src/content/calendar).
+    timesPinned: { type: Boolean, default: false },
     // instagram_studio jobs: the CRM request.
     studio: { type: StudioSchema, default: undefined },
     history: { type: [HistorySchema], default: [] },
@@ -116,6 +119,8 @@ const ContentJobSchema = new mongoose.Schema(
 
 ContentJobSchema.index({ date: 1, slot: 1 }, { unique: true });
 ContentJobSchema.index({ status: 1, prepareAt: 1 });
+// Content Calendar history (finished jobs, newest first).
+ContentJobSchema.index({ status: 1, finishedAt: -1 });
 
 export default mongoose.models.ContentJob ||
   mongoose.model("ContentJob", ContentJobSchema, "content_jobs");

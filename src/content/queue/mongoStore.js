@@ -23,11 +23,13 @@ const historyPush = (entry) => ({
 });
 
 // Untouched = planned, never picked up and not leased: safe to move or drop
-// when the slot settings change.
+// when the slot settings change. A job staff moved in the Content Calendar
+// (timesPinned) keeps its own times.
 const untouched = (now) => ({
   kind: "slot",
   status: "planned",
   startedAt: null,
+  timesPinned: { $ne: true },
   ...lockFree(now),
 });
 

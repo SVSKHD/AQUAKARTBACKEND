@@ -4,6 +4,12 @@ import { LIMITS } from "./lib/timeout.js";
 import { addDays, localDate, slotInstant } from "./lib/time.js";
 import { runContentJob } from "./runner.js";
 import { festivalSlot } from "./settings.js";
+import {
+  festivalDates,
+  festivalLeadDays,
+  festivalNote,
+  festivalPostAt,
+} from "./calendar/forecast.js";
 import { jobKey } from "./statuses.js";
 
 // One dispatch = one run of the "content-automation" scheduler job:
@@ -128,7 +134,9 @@ export const createContentDispatcher = ({
 
   // Festival greetings: one instagram_festival job per enabled festival and
   // date (unique key `${date}:fest-<name>`, so never twice), created from
-  // leadDays before the date until its post time. Never breaks a blog run.
+  // leadDays before the date until its post time. A greeting skipped from
+  // the Content Calendar already has its (skipped) job, so it is not made.
+  // Never breaks a blog run.
   const syncFestivals = async (settings, now = new Date(clock())) => {
     const festivals = settings.festivals;
     const created = [];
@@ -136,41 +144,50 @@ export const createContentDispatcher = ({
     const today = localDate(now, settings.timezone);
     for (const festival of festivals.list) {
       if (!festival.enabled) continue;
-      const from = addDays(festival.date, -festivals.leadDays);
-      if (today < from || today > festival.date) continue;
-      const draftBy = slotInstant(
-        festival.date,
-        festivals.postAt,
-        settings.timezone,
-      );
-      if (draftBy <= now) continue;
-      const slot = festivalSlot(festival.name);
-      const key = jobKey(festival.date, slot);
-      try {
-        const result = await store.ensureSlotJob(
-          {
-            key,
-            channel: "instagram_festival",
-            kind: "social",
-            date: festival.date,
-            slot,
-            timezone: settings.timezone,
-            prepareAt: now,
-            draftBy,
-            festival: {
-              name: festival.name,
-              date: festival.date,
-              ...(festival.note ? { note: festival.note } : {}),
+      // Per-festival lead days / post time override the defaults; "fixed"
+      // festivals repeat on the same day every year, the rest only on their
+      // stored date.
+      const leadDays = festivalLeadDays(festival, festivals);
+      for (const date of festivalDates(
+        festival,
+        today,
+        addDays(today, leadDays),
+      )) {
+        const draftBy = slotInstant(
+          date,
+          festivalPostAt(festival, festivals),
+          settings.timezone,
+        );
+        if (draftBy <= now) continue;
+        const slot = festivalSlot(festival.name);
+        const key = jobKey(date, slot);
+        const note = festivalNote(festival);
+        try {
+          const result = await store.ensureSlotJob(
+            {
+              key,
+              channel: "instagram_festival",
+              kind: "social",
+              date,
+              slot,
+              timezone: settings.timezone,
+              prepareAt: now,
+              draftBy,
+              festival: {
+                name: festival.name,
+                date,
+                ...(note ? { note } : {}),
+              },
             },
-          },
-          now,
-        );
-        if (result.created) created.push(key);
-      } catch (error) {
-        log.error?.(
-          "content-automation: planning a festival post failed:",
-          error?.message,
-        );
+            now,
+          );
+          if (result.created) created.push(key);
+        } catch (error) {
+          log.error?.(
+            "content-automation: planning a festival post failed:",
+            error?.message,
+          );
+        }
       }
     }
     return created;
