@@ -87,7 +87,16 @@ export const createReelRenderer = ({
   // image: Buffer; audio: { buffer, format } | null; config: normalized
   // settings; profile: encoding profile id. Returns { buffer, summary } or
   // throws RENDER_INVALID with the list of problems and the summary.
-  async render({ image, audio, config, comment, profile = DEFAULT_PROFILE }) {
+  // motionArea: { top, height } (fractions of the frame height) the zoom
+  // is limited to, so an editorial headline and logo stay still.
+  async render({
+    image,
+    audio,
+    config,
+    comment,
+    profile = DEFAULT_PROFILE,
+    motionArea = null,
+  }) {
     const dir = await mkdtemp(path.join(tmpRoot, "aquakart-reel-"));
     try {
       const zoom = config.effect !== "none";
@@ -115,6 +124,7 @@ export const createReelRenderer = ({
           audioPath,
           outPath,
           comment,
+          motionArea,
         }),
         { timeoutMs },
       );

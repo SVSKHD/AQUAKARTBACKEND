@@ -80,8 +80,46 @@ export const studioView = (job, outputs = {}) => {
           caption: write.caption || null,
           altText: write.altText || null,
           model: write.model || null,
+          // Creative system v2 (null on older concepts).
+          creativeVersion: Number(write.creative?.version) || null,
+          direction: write.direction
+            ? {
+                message: write.direction.message || null,
+                composition: write.direction.composition || null,
+                compositionReason: write.direction.compositionReason || null,
+                humanPresence: write.direction.humanPresence || null,
+                detail: write.direction.detail || null,
+                motion: write.direction.motion || null,
+                lighting: write.direction.lighting || null,
+                background: write.direction.background || null,
+                subjects: Array.isArray(write.direction.subjects)
+                  ? write.direction.subjects.map((s) => ({
+                      name: s.name,
+                      look: s.look,
+                      role: s.role,
+                      catalogueId: s.catalogueId || null,
+                    }))
+                  : [],
+              }
+            : null,
         }
       : null,
+    visualCheck: image?.check
+      ? {
+          passed: image.check.passed ?? null,
+          skipped: Boolean(image.check.skipped),
+          score:
+            typeof image.check.score === "number" ? image.check.score : null,
+          summary: image.check.summary || null,
+          warnings: image.check.warnings || [],
+          rejected: (image.rejected || []).map((r) => ({
+            url: r.url || null,
+            score: r.score ?? null,
+            failures: r.failures || [],
+          })),
+        }
+      : null,
+    catalogueReferences: image?.catalogueReferences || [],
     photoUrl: image?.url || null,
     imageModel: image?.model || null,
     costUsd: typeof image?.costUsd === "number" ? image.costUsd : null,
@@ -279,6 +317,7 @@ export const createImageStudio = ({
             ? { subjects: write.subjects }
             : {}),
           ...(write.people ? { people: write.people } : {}),
+          ...(write.direction ? { direction: write.direction } : {}),
           caption: write.caption || "",
           altText: write.altText || "",
         };

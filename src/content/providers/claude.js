@@ -22,6 +22,8 @@ export const createClaudeJson =
     effort = "medium",
     timeoutMs = LIMITS.claude,
     signal,
+    // Optional pictures for Claude to look at: [{ buffer, mimeType }].
+    images = [],
   }) => {
     const apiKey = await getSecret("anthropic_api_key");
     if (!apiKey)
@@ -50,7 +52,24 @@ export const createClaudeJson =
           model,
           max_tokens: maxTokens,
           system,
-          messages: [{ role: "user", content: prompt }],
+          messages: [
+            {
+              role: "user",
+              content: images.length
+                ? [
+                    ...images.map((image) => ({
+                      type: "image",
+                      source: {
+                        type: "base64",
+                        media_type: image.mimeType,
+                        data: Buffer.from(image.buffer).toString("base64"),
+                      },
+                    })),
+                    { type: "text", text: prompt },
+                  ]
+                : prompt,
+            },
+          ],
           output_config: { effort, format },
         },
         { signal },

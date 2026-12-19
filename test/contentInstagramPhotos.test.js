@@ -65,8 +65,14 @@ const patternPng = (seed) =>
     .png()
     .toBuffer();
 
+// These tests cover the photo layout from before creative system v2
+// (social.creative.editorial off); v2 is covered in contentCreativeV2.test.js.
 const photoSettings = (instagram = {}) => ({
   ...blogSettings(),
+  social: {
+    ...(blogSettings().social || DEFAULT_SETTINGS.social),
+    creative: { ...DEFAULT_SETTINGS.social.creative, editorial: false },
+  },
   instagram: {
     squareDrafts: true,
     imageSource: "gemini_photo",
@@ -461,6 +467,7 @@ test("festival stages: greeting by Claude, photo by Gemini, draft with the festi
   const plan = (
     await festivalPlanStage({
       job,
+      settings: photoSettings(),
       deps: { recentImages: { list: async () => [] } },
     })
   ).output;

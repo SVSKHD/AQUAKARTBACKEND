@@ -239,12 +239,38 @@ export const createBlogRepo = ({
     );
   },
 
+  // Catalogue products a social picture may show (creative system v2): title,
+  // brand, category name and the first stored photo (a reference for the
+  // image model). Unknown or malformed ids are skipped.
+  async loadProductRefs(ids = []) {
+    const valid = [...new Set(ids.map(String))]
+      .filter((id) => /^[a-f0-9]{24}$/i.test(id))
+      .slice(0, 6);
+    if (!valid.length) return [];
+    const rows = await Product.find({ _id: { $in: valid } })
+      .select("title brand category photos")
+      .populate({ path: "category", select: "title", model: Category })
+      .lean();
+    return rows
+      .filter((p) => p.title)
+      .map((p) => ({
+        id: String(p._id),
+        title: p.title,
+        brand: p.brand || null,
+        category: p.category?.title || null,
+        photoUrl:
+          (p.photos || []).find((photo) =>
+            /^https:\/\/res\.cloudinary\.com\//i.test(photo?.secure_url || ""),
+          )?.secure_url || null,
+      }));
+  },
+
   // An existing blog a banner job works on (null when it is gone).
   async loadBlogForBanner(blogId) {
     if (!/^[a-f0-9]{24}$/i.test(String(blogId || ""))) return null;
     return Blog.findById(blogId)
       .select(
-        "title slug status shortDescription summary description titleImages",
+        "title slug status shortDescription summary description titleImages product relatedProducts",
       )
       .lean();
   },

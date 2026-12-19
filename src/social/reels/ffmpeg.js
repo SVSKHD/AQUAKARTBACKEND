@@ -26,21 +26,58 @@ const ZOOM = 0.08; // slow zoom: 8% over the whole video
 
 const fixed = (value) => Number(value).toFixed(3);
 
+// The part of the frame a zoom may move (editorial artwork: the picture
+// above the headline and logo), as whole even pixels of the profile's
+// frame, or null for the whole frame. `area` is { top, height } as
+// fractions of the frame height.
+export const motionRegion = (area, profile) => {
+  const top = Number(area?.top);
+  const height = Number(area?.height);
+  if (
+    !Number.isFinite(top) ||
+    !Number.isFinite(height) ||
+    top < 0 ||
+    height < 0.2 ||
+    top + height > 1
+  )
+    return null;
+  const even = (v) => Math.round(v / 2) * 2;
+  const y = even(top * profile.height);
+  return {
+    y,
+    height: Math.min(even(height * profile.height), profile.height - y),
+  };
+};
+
 // Video: the still (already the profile's size, or 2x for zoom) with the
-// effect and the optional fade in from / out to black.
-const videoChain = (config, profile) => {
+// effect and the optional fade in from / out to black. With a motion area
+// only that part zooms; the rest (headline, logo) stays still.
+const videoChain = (config, profile, motionArea = null) => {
   const d = config.durationSec;
   const { width, height, fps } = profile;
   const frames = Math.round(d * fps);
   const parts = [];
-  if (config.effect === "zoom_in" || config.effect === "zoom_out") {
+  const zooming = config.effect === "zoom_in" || config.effect === "zoom_out";
+  const region = zooming ? motionRegion(motionArea, profile) : null;
+  let head = "[0:v]";
+  let prefix = "";
+  if (zooming) {
     const z =
       config.effect === "zoom_in"
         ? `1+${ZOOM}*on/${frames - 1}`
         : `${1 + ZOOM}-${ZOOM}*on/${frames - 1}`;
-    parts.push(
-      `zoompan=z='${z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${width}x${height}:fps=${fps}`,
-    );
+    if (region) {
+      prefix =
+        `[0:v]split=2[still][area];` +
+        `[still]scale=${width}:${height},fps=${fps}[base];` +
+        `[area]crop=w=${width * 2}:h=${region.height * 2}:x=0:y=${region.y * 2},` +
+        `zoompan=z='${z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${width}x${region.height}:fps=${fps}[moving];`;
+      head = "[base][moving]";
+      parts.push(`overlay=0:${region.y}:shortest=1`);
+    } else
+      parts.push(
+        `zoompan=z='${z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${width}x${height}:fps=${fps}`,
+      );
   } else {
     parts.push(`scale=${width}:${height}`, `fps=${fps}`);
   }
@@ -53,7 +90,7 @@ const videoChain = (config, profile) => {
     );
   }
   parts.push("format=yuv420p");
-  return `[0:v]${parts.join(",")}[v]`;
+  return `${prefix}${head}${parts.join(",")}[v]`;
 };
 
 // Audio: the selected part (trim), looped if asked, volume, fades, padded
@@ -97,6 +134,7 @@ export const buildRenderArgs = ({
   audioPath,
   outPath,
   comment,
+  motionArea = null,
 }) => {
   const profile = profileOf(profileId);
   const d = fixed(config.durationSec);
@@ -130,8 +168,8 @@ export const buildRenderArgs = ({
         : []),
     "-filter_complex",
     withAudio
-      ? `${videoChain(config, profile)};${audioChain(audioPath ? config : { ...config, audio: null })}`
-      : videoChain(config, profile),
+      ? `${videoChain(config, profile, motionArea)};${audioChain(audioPath ? config : { ...config, audio: null })}`
+      : videoChain(config, profile, motionArea),
     "-map",
     "[v]",
     ...(withAudio ? ["-map", "[a]"] : []),

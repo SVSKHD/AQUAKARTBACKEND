@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  buildDirectionBlock,
+  withDirection,
+} from "../../creative/direction.js";
 
 // Caption for the Instagram square banner made from a slot's blog.
 
@@ -36,6 +40,7 @@ export const buildCaptionPrompt = ({
   banner,
   photo = false,
   recentScenes = [],
+  creative = false,
 }) =>
   `Write the Instagram caption for a square post that shows this banner. The post promotes a helpful AquaKart blog article.
 
@@ -46,8 +51,8 @@ Rules:
 - caption: a strong first line (it shows before "more"), then 2-4 short lines with one or two practical tips from the topic, then one call to action such as "Follow @aquakart.co.in for more water tips" or "DM us for a free water test". Plain text, a few line breaks, at most 3 emoji.
 - No links or URLs (Instagram captions can't link). No prices, offers or claims you can't support.
 - End with 5-10 relevant hashtags on the last line (e.g. #WaterPurifier #ROWater #Hyderabad #AquaKart), no more than 10.
-- altText: describe the ${photo ? "photo with its headline" : "banner image"} for screen readers in one sentence.
-${photo ? SCENE_RULES(recentScenes) : ""}`;
+- altText: describe the ${photo || creative ? "photo with its headline" : "banner image"} for screen readers in one sentence.
+${photo && !creative ? SCENE_RULES(recentScenes) : ""}`;
 
 // Festival greeting posts.
 export const FESTIVAL_SYSTEM_PROMPT = [
@@ -72,6 +77,7 @@ export const buildFestivalPrompt = ({
   year,
   recentScenes = [],
   pastGreetings = [],
+  creative = false,
 }) =>
   `Write AquaKart's Instagram greeting post for ${festival.name} (${festival.date}).
 ${festival.note ? `About it: ${festival.note}\n` : ""}
@@ -81,10 +87,14 @@ Return:
 - subline: one warm line, optionally with a gentle water/health touch (e.g. "Pure water, happy homes"), no offers or prices.
 - caption: 2-4 short lines of greeting, at most 3 emoji, then 5-8 hashtags on the last line (#Happy${festival.name.replace(/[^A-Za-z0-9]/g, "")} #AquaKart #Hyderabad …). No links, prices, offers or claims.
 - altText: one sentence describing the photo and its greeting for screen readers.
-- scene: ONE photo-realistic photograph that captures ${festival.name} in an Indian home or neighbourhood (typical decorations, lamps, colours, food, family moments of this festival). Where it fits naturally, a clean water element (a glass of water, a wall-mounted water purifier in the background), never forced. No text, signs, logos or brand names. No deities or religious figures.
+${
+  creative
+    ? ""
+    : `- scene: ONE photo-realistic photograph that captures ${festival.name} in an Indian home or neighbourhood (typical decorations, lamps, colours, food, family moments of this festival). Where it fits naturally, a clean water element (a glass of water, a wall-mounted water purifier in the background), never forced. No text, signs, logos or brand names. No deities or religious figures.
 - The scene must be clearly different from these recent ones:
 ${recentScenes.length ? recentScenes.map((s) => `  * ${s}`).join("\n") : "  (none yet)"}
-${pastGreetings.length ? `- Don't repeat these earlier greeting lines:\n${pastGreetings.map((s) => `  * ${s}`).join("\n")}\n` : ""}This post is for ${year}.`;
+`
+}${pastGreetings.length ? `- Don't repeat these earlier greeting lines:\n${pastGreetings.map((s) => `  * ${s}`).join("\n")}\n` : ""}This post is for ${year}.`;
 
 // Image studio (CRM "Generate"): staff give a topic or a blog; Claude
 // writes the whole concept (headline, scene, caption) and GPT Image makes
@@ -145,3 +155,75 @@ ${recentScenes.length ? recentScenes.map((s) => `  * ${s}`).join("\n") : "  (non
 ${avoid ? `- Your last scene was too close to this recent one; change the place, the people, what they do and the camera angle:\n  * ${avoid}\n` : ""}
 Product looks:
 ${PRODUCT_LOOKS.map((s) => `  * ${s}`).join("\n")}`;
+
+// --- Creative system v2 ------------------------------------------------------
+// The same posts with Claude's creative direction (src/content/creative):
+// instead of a free "scene", Claude picks the composition style, the
+// products (with catalogue ids), whether a person is needed, the scene,
+// light, background, an inset detail and the Reel motion.
+
+export const squareCreativeSchema = withDirection(captionSchema);
+
+export const buildSquareCreativePrompt = (plan) =>
+  `${buildCaptionPrompt({ ...plan, photo: false, creative: true })}${buildDirectionBlock(
+    {
+      title: plan.title,
+      summary: plan.shortDescription,
+      keyword: plan.keyword,
+      category: plan.category,
+      products: plan.products || [],
+      recentScenes: plan.recentScenes || [],
+      avoid: plan.avoid || null,
+    },
+  )}`;
+
+const greetingFields = festivalSchema.omit({ scene: true });
+export const festivalCreativeSchema = withDirection(greetingFields);
+
+export const buildFestivalCreativePrompt = ({
+  festival,
+  year,
+  recentScenes = [],
+  pastGreetings = [],
+}) =>
+  `${buildFestivalPrompt({ festival, year, recentScenes, pastGreetings, creative: true })}${buildDirectionBlock(
+    {
+      title: `${festival.name} greeting`,
+      summary: festival.note || null,
+      occasion: `${festival.name} (${festival.date}); use the seasonal_festival composition unless another style clearly suits the greeting better. No deities or religious figures.`,
+      recentScenes,
+    },
+  )}`;
+
+export const studioCreativeSchema = withDirection(greetingFields);
+
+export const buildStudioCreativePrompt = ({
+  topic,
+  blog = null,
+  note = null,
+  products = [],
+  category = null,
+  recentScenes = [],
+  avoid = null,
+}) =>
+  `Create the concept for one AquaKart Instagram post: a premium editorial advertising picture with a short headline, supporting text and the real AquaKart logo.
+
+Topic: ${topic}
+${blog?.title && blog.title !== topic ? `Based on the blog article: ${blog.title}\n` : ""}${blog?.shortDescription ? `Article summary: ${blog.shortDescription}\n` : ""}${note ? `What the team wants: ${note}\n` : ""}
+Return:
+- eyebrow: a short line above the headline (at most 32 characters), e.g. "Water tip" or "Did you know?".
+- headline: the main message (at most 44 characters), clear at a glance.
+- subline: one supporting line (at most 90 characters). No prices, offers or claims you can't support.
+- caption: a strong first line, then 2-4 short lines with one or two practical points from the topic, then one call to action such as "Follow @aquakart.co.in for more water tips" or "DM us for a free water test". At most 3 emoji. No links. End with 5-10 relevant hashtags on the last line.
+- altText: one sentence describing the photo and its headline for screen readers.
+${note ? "- Every product or object the team names above must be among the subjects.\n" : ""}${buildDirectionBlock(
+    {
+      title: topic,
+      summary: blog?.shortDescription || null,
+      note,
+      category,
+      products,
+      recentScenes,
+      avoid,
+    },
+  )}`;

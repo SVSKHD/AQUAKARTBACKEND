@@ -79,6 +79,8 @@ test("studio stages: Claude writes the concept, GPT Image draws the same scene, 
   const plan = (
     await studioPlanStage({
       job,
+      // The concept format from before creative system v2.
+      settings: { social: { creative: { editorial: false } } },
       deps: {
         recentImages: {
           list: async () => [{ scene: "A technician servicing an RO filter" }],
