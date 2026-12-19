@@ -828,3 +828,15 @@ test("dispatcher: per-festival lead days, post time, yearly dates and the style 
     "National holiday. Creative style: flag colours at sunrise",
   );
 });
+
+test("forecast with assumeEnabled shows what switching automation on would cost, without saving", async () => {
+  const settings = settingsWith({ ...OPENAI_ON, enabled: false });
+  const { calendar, sources } = calendarWith(settings, {});
+  const off = await calendar.forecast({ days: 7 });
+  assert.equal(off.projected.count, 0);
+  const on = await calendar.forecast({ days: 7, assumeEnabled: "1" });
+  assert.ok(on.projected.count > 0);
+  assert.ok(on.projected.expectedUsd > 0);
+  assert.equal(settings.enabled, false);
+  assert.equal(sources.state.jobs.length, 0);
+});

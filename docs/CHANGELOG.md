@@ -48,9 +48,9 @@ tests, or docs:
     - social posts: `publishSchedule.at`, `publishedAt`, `createdAt`
     - content jobs: `{status, finishedAt}`
     - image ledger: `day`, `jobKey`
-- Files: `src/content/calendar/*`, `src/controllers/crm/contentCalendar.js`, `src/routes/crm/contentAutomation.js`, `src/content/{dispatcher,settings}.js`, `src/content/lib/time.js`, `src/content/images/{service,store}.js`, `src/content/queue/mongoStore.js`, `src/models/content/{contentJob,imageGeneration}.js`, `src/models/socialPost.js`, `src/controllers/crm/socialPosts.js`, `src/utils/aiHttpErrors.js`, `test/contentCalendar.test.js` (new, 12), `test/support/contentQueueFakes.js`, `docs/CONTENT_CALENDAR.md` (new), `docs/PROJECT_MAP.md`, `swagger-output.json`.
+- Files: `src/content/calendar/*`, `src/controllers/crm/contentCalendar.js`, `src/routes/crm/contentAutomation.js`, `src/content/{dispatcher,settings}.js`, `src/content/lib/time.js`, `src/content/images/{service,store}.js`, `src/content/queue/mongoStore.js`, `src/models/content/{contentJob,imageGeneration}.js`, `src/models/socialPost.js`, `src/controllers/crm/socialPosts.js`, `src/utils/aiHttpErrors.js`, `test/contentCalendar.test.js` (new, 13), `test/support/contentQueueFakes.js`, `docs/CONTENT_CALENDAR.md` (new), `docs/PROJECT_MAP.md`, `swagger-output.json`.
 - Validation:
-  - `node --test test/contentCalendar.test.js`: 12/12 pass.
+  - `node --test test/contentCalendar.test.js`: 13/13 pass (includes `forecast?assumeEnabled=1`, used by the CRM before resuming automation).
   - `npm test`: 936 tests, 917 pass, 0 fail, 19 cancelled. The cancelled tests are the network-dependent `contentOpenAIImages` tests, the same as before.
   - `npm run swagger` succeeded.
   - All tests use in-memory records; no provider was called and nothing was published.

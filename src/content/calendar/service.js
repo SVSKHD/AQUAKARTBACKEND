@@ -683,8 +683,14 @@ export const createContentCalendar = ({
 
     budget: budgetSummary,
 
+    // assumeEnabled: what the schedule would cost if automation were
+    // switched on (shown before the CRM switches it on). Nothing is saved.
     async forecast(query = {}) {
-      const settings = await settingsOf();
+      const stored = await settingsOf();
+      const settings =
+        query.assumeEnabled === "1" || query.assumeEnabled === true
+          ? { ...stored, enabled: true }
+          : stored;
       const today = localDate(clock(), settings.timezone);
       const days = Number(query.days) || null;
       const from = query.from || today;

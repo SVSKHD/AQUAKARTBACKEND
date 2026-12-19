@@ -135,7 +135,7 @@ The budget view shows these alerts:
 | `GET /calendar?from&to&types&platforms&stages&certainty&source&festival&campaign&provider&approval&q&limit&offset` | settings.read | Items in a range (at most 120 days). Also returns counts and festival markers |
 | `GET /calendar/overview` | settings.read | Today, running, upcoming publishing, awaiting approval, failed (7 days), festivals (60 days), budget |
 | `GET /calendar/budget?from&to&horizonDays` | settings.read | Ledger breakdowns, periods, limits, forecast and alerts |
-| `GET /calendar/forecast?days` or `?from&to` | settings.read | Counts and costs of projected occurrences (up to 366 days) |
+| `GET /calendar/forecast?days` or `?from&to` (`&assumeEnabled=1`: as if automation were on) | settings.read | Counts and costs of projected occurrences (up to 366 days); nothing is saved |
 | `GET /calendar/history?page&limit&…filters` | settings.read | Finished jobs and posts, newest first, with execution history |
 | `GET /calendar/festivals?days` | settings.read | Upcoming festivals with their greeting job, if made |
 | `POST /calendar/occurrences/skip {date, slot}` | settings.manage | Skip one occurrence. See the note below |
