@@ -123,6 +123,45 @@ export const createSocialReelController = ({
       );
       return postResult(services, post, { unchanged: Boolean(unchanged) });
     }),
+    // Slide Reels: previews of unsaved slides (nothing saved), a new
+    // picture for one slide, and the single ⇄ slides switch.
+    previewSlides: respond((req, { slides }) =>
+      slides.preview({
+        postId: idParam(req),
+        slides: req.body?.slides,
+        transition: req.body?.transition,
+      }),
+    ),
+    slideArt: respond(async (req, services) => {
+      const { post, unchanged, art, check } =
+        await services.slides.changeSlideArt(
+          {
+            postId: idParam(req),
+            expectedRevision: req.body?.expectedRevision,
+            slideId: String(req.params.slideId || ""),
+            source: req.body?.source,
+            scene: req.body?.scene,
+            requestId: req.body?.requestId,
+          },
+          ctxOf(req),
+        );
+      return postResult(services, post, {
+        unchanged: Boolean(unchanged),
+        art,
+        check,
+      });
+    }),
+    reelMode: respond(async (req, services) => {
+      const { post, unchanged } = await services.slides.switchMode(
+        {
+          postId: idParam(req),
+          expectedRevision: req.body?.expectedRevision,
+          mode: req.body?.mode,
+        },
+        ctxOf(req),
+      );
+      return postResult(services, post, { unchanged: Boolean(unchanged) });
+    }),
     rerender: respond(async (req, services) => {
       const { post } = await services.reels.rerender(
         { postId: idParam(req), expectedRevision: req.body?.expectedRevision },

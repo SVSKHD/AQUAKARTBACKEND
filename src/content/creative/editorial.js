@@ -307,22 +307,53 @@ const regionDiff = async (a, b, box) => {
   return sum / x.length;
 };
 
-const MIN_CONTRAST = { eyebrow: 4.5, headline: 4.5, subline: 4.5 };
+const MIN_CONTRAST = {
+  eyebrow: 4.5,
+  headline: 4.5,
+  subline: 4.5,
+  point: 4.5,
+  cta: 4.5,
+};
+const TEXT_COLOUR = {
+  eyebrow: PALETTE.cyan,
+  headline: PALETTE.white,
+  subline: PALETTE.text,
+  point: PALETTE.text,
+  cta: PALETTE.cyan,
+};
 
-export const renderEditorial = async ({
+const svgBox = (width, height, body) =>
+  Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${body}</svg>`,
+  );
+
+// The layers of one editorial picture, kept apart so a Reel can animate
+// them: `plate` (artwork, fade and inset on navy, full frame), `text`
+// (transparent full frame with the eyebrow, headline, rule and supporting
+// text) and `logo` (the real file, resized with its proportions, and where
+// it goes). `content` is { eyebrow, headline, subline, points[], cta }.
+// `anchor`: "balanced" places the text block a little below the band's top
+// (single pictures); "top" starts it at the band's top so every slide of a
+// Reel puts its headline, and the logo, in the same place. `logoTop`
+// overrides the logo's top (slides share the first slide's).
+export const composeEditorialLayers = async ({
   art,
   logo: logoBuffer,
-  eyebrow,
-  headline,
-  subline,
+  content,
   widthPercent,
   clearSpaceRatio,
   frame: frameId = "feed",
   detailBox = null,
   productBox = null,
+  anchor = "balanced",
+  logoTop: fixedLogoTop = null,
 }) => {
   const frame = typeof frameId === "string" ? frameOf(frameId) : frameId;
   const { width: W, height: H } = frame;
+  const { eyebrow, headline, subline } = content;
+  const points = (content.points || []).filter(Boolean);
+  const cta = content.cta || null;
+  const compact = frame.id === "square";
 
   // The real logo, resized with its proportions (never recoloured).
   const logoMeta = await sharp(logoBuffer).metadata();
@@ -347,7 +378,7 @@ export const renderEditorial = async ({
         color: PALETTE.cyan,
         width: text.width,
         maxHeight: 44,
-        start: frame.id === "square" ? 22 : 24,
+        start: compact ? 22 : 24,
         min: 16,
         step: 2,
       })
@@ -358,20 +389,57 @@ export const renderEditorial = async ({
         font: FONTS.subline,
         color: PALETTE.text,
         width: text.width,
-        maxHeight: frame.id === "square" ? 76 : 96,
-        start: frame.id === "square" ? 26 : 30,
+        maxHeight: frame.sublineMaxHeight || (compact ? 76 : 96),
+        start: compact ? 26 : 30,
         min: 20,
+        step: 2,
+      })
+    : null;
+  // Points: a short aqua dash and the text, one block per point.
+  const BULLET = { width: 18, gap: 16 };
+  const pointWidth = text.width - BULLET.width - BULLET.gap;
+  const pointImgs = [];
+  for (const point of points)
+    pointImgs.push(
+      await fitText({
+        text: point,
+        font: FONTS.subline,
+        color: PALETTE.text,
+        width: pointWidth,
+        maxHeight: 84,
+        start: 29,
+        min: 21,
+        step: 2,
+      }),
+    );
+  const ctaImg = cta
+    ? await fitText({
+        text: cta,
+        font: FONTS.eyebrow,
+        color: PALETTE.cyan,
+        width: text.width,
+        maxHeight: 40,
+        start: 24,
+        min: 18,
         step: 2,
       })
     : null;
   const RULE = { width: 72, height: 4, gapAbove: 20, gapBelow: 18 };
   const eyebrowGap = 14;
+  const POINT_GAP = 14;
+  const CTA_GAP = 22;
   const reserved =
     (eyebrowImg ? eyebrowImg.height + eyebrowGap : 0) +
     RULE.gapAbove +
     RULE.height +
     RULE.gapBelow +
-    (subImg ? subImg.height : 0);
+    (subImg ? subImg.height : 0) +
+    pointImgs.reduce(
+      (sum, img, i) => sum + img.height + (i ? POINT_GAP : 0),
+      0,
+    ) +
+    (subImg && pointImgs.length ? POINT_GAP : 0) +
+    (ctaImg ? CTA_GAP + ctaImg.height : 0);
   const headImg = await fitText({
     text: headline,
     font: FONTS.headline,
@@ -384,20 +452,22 @@ export const renderEditorial = async ({
     step: 4,
   });
 
-  // Text block centred in the band's upper part (slightly lower than the
-  // previous layout); the logo aligns with the headline's first line.
+  // Text block: a little below the band's top (balanced) or at its top.
   const total = reserved + headImg.height;
-  let y = text.y + Math.max(0, Math.round((text.height - total) * 0.35));
+  let y =
+    anchor === "top"
+      ? text.y
+      : text.y + Math.max(0, Math.round((text.height - total) * 0.35));
   const layers = [];
   const placed = [];
-  const place = (image, id) => {
-    const box = rect(text.x, y, image.width, image.height);
-    if (intersects(box, layout.logoZone) || !inside(box, text))
+  const place = (image, id, x = text.x, column = text) => {
+    const box = rect(x, y, image.width, image.height);
+    if (!inside(box, column) || !inside(box, text))
       throw new BannerError(
         "TEXT_OVERFLOW",
         "Text does not fit the content band",
       );
-    layers.push({ input: image.data, left: text.x, top: y });
+    layers.push({ input: image.data, left: x, top: y });
     placed.push({ id, ...box });
     y += image.height;
   };
@@ -409,20 +479,43 @@ export const renderEditorial = async ({
   place(headImg, "headline");
   y += RULE.gapAbove;
   layers.push({
-    input: Buffer.from(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${RULE.width}" height="${RULE.height}"><rect width="${RULE.width}" height="${RULE.height}" rx="2" fill="${PALETTE.aqua}"/></svg>`,
+    input: svgBox(
+      RULE.width,
+      RULE.height,
+      `<rect width="${RULE.width}" height="${RULE.height}" rx="2" fill="${PALETTE.aqua}"/>`,
     ),
     left: text.x,
     top: y,
   });
   y += RULE.height + RULE.gapBelow;
   if (subImg) place(subImg, "subline");
+  pointImgs.forEach((img, i) => {
+    if (i || subImg) y += POINT_GAP;
+    const lineCentre = Math.round(img.size * 0.56);
+    layers.push({
+      input: svgBox(
+        BULLET.width,
+        4,
+        `<rect width="${BULLET.width}" height="4" rx="2" fill="${PALETTE.aqua}"/>`,
+      ),
+      left: text.x,
+      top: y + Math.max(0, lineCentre - 2),
+    });
+    place(img, "point", text.x + BULLET.width + BULLET.gap);
+  });
+  if (ctaImg) {
+    y += CTA_GAP;
+    place(ctaImg, "cta");
+  }
 
-  // Logo: top of the logo with the headline's top, kept inside the band.
-  const logoTop = Math.min(
-    Math.max(layout.band.y + layout.clear, headTop + 4),
-    layout.band.y + layout.band.height - layout.clear - logoInfo.height,
-  );
+  // Logo: top of the logo with the headline's top, kept inside the band
+  // (or the shared position of a Reel's slides).
+  const logoTop =
+    fixedLogoTop ??
+    Math.min(
+      Math.max(layout.band.y + layout.clear, headTop + 4),
+      layout.band.y + layout.band.height - layout.clear - logoInfo.height,
+    );
   const logo = { ...layout.logo, y: logoTop };
   const logoZone = { ...layout.logoZone, y: logoTop - layout.clear };
   for (const box of placed)
@@ -467,15 +560,14 @@ export const renderEditorial = async ({
     })
     .toBuffer();
 
-  const base = sharp({
+  const plate = await sharp({
     create: {
       width: W,
       height: H,
       channels: 4,
       background: { ...NAVY, alpha: 1 },
     },
-  });
-  const plate = await base
+  })
     .composite([
       {
         input: artVisible,
@@ -489,9 +581,44 @@ export const renderEditorial = async ({
     ])
     .png()
     .toBuffer();
-  const withText = await sharp(plate).composite(layers).png().toBuffer();
-  const flat = await sharp(withText)
-    .composite([{ input: logoData, left: logo.x, top: logo.y }])
+  const textLayer = await sharp({
+    create: {
+      width: W,
+      height: H,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .composite(layers)
+    .png()
+    .toBuffer();
+
+  return {
+    frame,
+    plate,
+    text: textLayer,
+    logo: { data: logoData, info: logoInfo, box: logo, zone: logoZone },
+    logoMeta,
+    layout,
+    placed,
+    placement,
+    inset,
+    detail,
+    headlineSize: headImg.size,
+  };
+};
+
+// Flattens the layers into the final JPEG and measures it: logo pixels
+// against the real file, text contrast against what is behind it, safe
+// margins.
+export const finishEditorial = async (parts) => {
+  const { frame, plate, text, logo, logoMeta, layout, placed } = parts;
+  const { width: W, height: H } = frame;
+  const flat = await sharp(plate)
+    .composite([
+      { input: text },
+      { input: logo.data, left: logo.box.x, top: logo.box.y },
+    ])
     .png()
     .toBuffer();
 
@@ -512,27 +639,21 @@ export const renderEditorial = async ({
       "Editorial image has the wrong size",
     );
 
-  // Checks the validate stage reads.
-  const logoDiff = await regionDiff(output.data, flat, logo);
-  const logoRatio = logoInfo.width / logoInfo.height;
+  const logoDiff = await regionDiff(output.data, flat, logo.box);
+  const logoRatio = logo.info.width / logo.info.height;
   const sourceRatio = logoMeta.width / logoMeta.height;
   const contrast = [];
   for (const box of placed) {
-    const colour =
-      box.id === "eyebrow"
-        ? PALETTE.cyan
-        : box.id === "subline"
-          ? PALETTE.text
-          : PALETTE.white;
     const behind = await meanColour(plate, box);
     contrast.push({
       id: box.id,
-      ratio: Math.round(contrastRatio(hex(colour), behind) * 100) / 100,
+      ratio:
+        Math.round(contrastRatio(hex(TEXT_COLOUR[box.id]), behind) * 100) / 100,
       min: MIN_CONTRAST[box.id],
     });
   }
   const textInsideSafe = placed.every((box) => inside(box, layout.safe));
-  const logoInsideSafe = inside(logo, layout.safe);
+  const logoInsideSafe = inside(logo.box, layout.safe);
 
   return {
     buffer: output.data,
@@ -545,14 +666,14 @@ export const renderEditorial = async ({
       kind: "editorial",
       version: CREATIVE_VERSION,
       frame: frame.id,
-      logo,
-      logoZone,
+      logo: logo.box,
+      logoZone: logo.zone,
       text: placed,
-      headlineSize: headImg.size,
+      headlineSize: parts.headlineSize,
       band: layout.band,
       safe: layout.safe,
-      art: placement,
-      inset,
+      art: parts.placement,
+      inset: parts.inset,
       // The area a Reel may zoom: artwork only, above the text and logo.
       motionArea: { y: 0, height: layout.fadeEnd },
     },
@@ -571,11 +692,36 @@ export const renderEditorial = async ({
         ok: contrast.every((c) => c.ratio >= c.min),
       },
       safeMargins: { ok: textInsideSafe && logoInsideSafe },
-      inset: detail
-        ? inset
+      inset: parts.detail
+        ? parts.inset
           ? "placed"
           : "dropped (it would cover the product)"
         : "none",
     },
   };
 };
+
+export const renderEditorial = async ({
+  art,
+  logo,
+  eyebrow,
+  headline,
+  subline,
+  widthPercent,
+  clearSpaceRatio,
+  frame = "feed",
+  detailBox = null,
+  productBox = null,
+}) =>
+  finishEditorial(
+    await composeEditorialLayers({
+      art,
+      logo,
+      content: { eyebrow, headline, subline },
+      widthPercent,
+      clearSpaceRatio,
+      frame,
+      detailBox,
+      productBox,
+    }),
+  );

@@ -1206,6 +1206,10 @@ export const createSocialTools = ({
             ...(isReel && post.reel?.shareToFeed === false
               ? { shareToFeed: false }
               : {}),
+            // Slide Reels: cover from slide 1 once its text is in.
+            ...(isReel && Number.isInteger(post.reel?.coverOffsetMs)
+              ? { thumbOffsetMs: post.reel.coverOffsetMs }
+              : {}),
           },
           stepCtx,
         );

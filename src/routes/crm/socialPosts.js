@@ -116,6 +116,25 @@ export const createSocialPostRouter = (
     ...requirePermission("social.manage"),
     reels.saveReel,
   );
+  // Slide Reels: preview edited slides (no save), a new picture for one
+  // slide (detail / reuse are free; photo is one paid picture), and the
+  // single picture ⇄ slides switch. Text, order and transition edits are
+  // saved with PUT /:id/reel (config.mode "slides").
+  router.post(
+    "/:id/reel/slides/preview",
+    ...requirePermission("social.manage"),
+    reels.previewSlides,
+  );
+  router.post(
+    "/:id/reel/slides/:slideId/art",
+    ...requirePermission("social.manage"),
+    reels.slideArt,
+  );
+  router.put(
+    "/:id/reel/mode",
+    ...requirePermission("social.manage"),
+    reels.reelMode,
+  );
   router.post(
     "/:id/reel/render",
     ...requirePermission("social.manage"),

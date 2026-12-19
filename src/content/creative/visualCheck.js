@@ -177,3 +177,97 @@ export const compositeCheckRows = (rendered, label) => {
     },
   ];
 };
+
+// ---- Slide Reels ------------------------------------------------------------
+//
+// One look at every finished slide (picture, words and logo as the viewer
+// sees them) against the blog: is each slide relevant, readable, and are
+// its words supported by the blog (no invented facts)? A failing review
+// never publishes anything: the post falls back to the single-picture Reel
+// with the reasons shown to staff.
+
+export const slideReviewSchema = z.object({
+  slides: z
+    .array(
+      z.object({
+        relevant: z.boolean(),
+        readable: z.boolean(),
+        accurate: z.boolean(),
+        problems: z.array(z.string().trim().max(200)).max(4),
+      }),
+    )
+    .min(1)
+    .max(3),
+  summary: z.string().trim().min(5).max(300),
+});
+
+export const SLIDE_REVIEW_SYSTEM = [
+  "You review Instagram Reel slides for Aquakart, an Indian water-treatment",
+  "brand, before staff see them. You check each finished slide strictly:",
+  "the picture must fit what the slide says, the words must be easy to read",
+  "on a phone, and every statement must be supported by the blog it comes",
+  "from. You never approve invented facts, prices, offers or health claims.",
+].join(" ");
+
+export const buildSlideReviewPrompt = ({
+  topic,
+  slides,
+  blog,
+}) => `These are the ${slides.length} slides of one Reel, in order (images attached in the same order). The navy layout, the fonts and the white Aquakart logo at the right of the headline are intended.
+
+Topic: ${topic}
+${slides
+  .map(
+    (s, i) =>
+      `Slide ${i + 1} (${s.role}): "${s.headline}"${s.answer ? ` / answer: "${s.answer}"` : ""}${s.points?.length ? ` / points: ${s.points.map((p) => `"${p}"`).join("; ")}` : ""}${s.cta ? ` / CTA: "${s.cta}"` : ""} / picture: ${s.art?.subject || "the product"}`,
+  )
+  .join("\n")}
+
+Blog summary: ${blog.summary || "(none)"}
+${blog.highlights?.length ? `Blog takeaways:\n${blog.highlights.map((h) => `- ${h}`).join("\n")}\n` : ""}
+For every slide return:
+- relevant: the picture shows something the slide is about (the right kind of product or part), not a different appliance.
+- readable: all words are legible, nothing is cut off, overlapping, or hidden by the picture.
+- accurate: every statement is supported by the blog summary or takeaways; false when anything is invented or contradicts them.
+- problems: short, concrete problems (empty when none).
+And a one-sentence summary.`;
+
+export const reviewSlides = async ({
+  claudeJson,
+  composites,
+  slides,
+  topic,
+  blog,
+  signal,
+}) => {
+  const images = [];
+  for (const buffer of composites) images.push(await checkImage(buffer));
+  const { data, model, usage } = await claudeJson({
+    system: SLIDE_REVIEW_SYSTEM,
+    prompt: buildSlideReviewPrompt({ topic, slides, blog }),
+    schema: slideReviewSchema,
+    images,
+    maxTokens: 3000,
+    effort: "low",
+    timeoutMs: 90 * 1000,
+    signal,
+  });
+  const verdicts = slides.map((_, i) => data.slides[i] || null);
+  const failures = verdicts.flatMap((v, i) =>
+    !v
+      ? [`slide ${i + 1} was not reviewed`]
+      : [
+          ...(v.relevant ? [] : [`slide ${i + 1}: picture doesn't fit`]),
+          ...(v.readable ? [] : [`slide ${i + 1}: hard to read`]),
+          ...(v.accurate ? [] : [`slide ${i + 1}: not supported by the blog`]),
+        ],
+  );
+  return {
+    passed: failures.length === 0,
+    failures,
+    slides: verdicts,
+    summary: data.summary,
+    model,
+    usage,
+  };
+};

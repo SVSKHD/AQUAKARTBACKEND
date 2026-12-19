@@ -20,6 +20,7 @@ import {
 } from "../src/social/reels/ffmpeg.js";
 import { composeStill } from "../src/social/reels/renderer.js";
 import { createReelService } from "../src/social/reels/reels.js";
+import { createSlideEditor } from "../src/social/reels/slideEditor.js";
 import { createPublishScheduler } from "../src/social/publishSchedule.js";
 import { publishBlockers } from "../src/social/views.js";
 import sharp from "sharp";
@@ -1156,4 +1157,431 @@ test("A waiting-for-audio Reel can be posted as a picture instead", async () => 
   assert.equal(picture.format, "image");
   assert.equal(picture.reel, undefined);
   assert.equal(picture.media.height, 1350);
+});
+
+// --- slide Reels -------------------------------------------------------------
+
+const slideArtPng = (seed) =>
+  sharp(
+    Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1536">
+  <rect width="1024" height="1536" fill="#1d2c3a"/>
+  <rect x="${320 + seed * 20}" y="220" width="210" height="660" rx="90" fill="#1f5fb8"/>
+</svg>`),
+  )
+    .png()
+    .toBuffer();
+
+const slideLogoPng = () =>
+  sharp(
+    Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="180">
+  <rect x="0" y="20" width="140" height="140" rx="70" fill="#ffffff"/>
+  <rect x="170" y="60" width="440" height="60" rx="8" fill="#ffffff"/>
+</svg>`),
+  )
+    .png()
+    .toBuffer();
+
+const SLIDE_ART = (n) => ({
+  url: `https://res.cloudinary.com/demo/image/upload/slide${n}.png`,
+  sha256: createHash("sha256").update(`slide${n}`).digest("hex"),
+  source: n === 1 ? "photo" : "detail",
+  check:
+    n === 1
+      ? {
+          passed: true,
+          score: 8,
+          productBox: { x: 0.3, y: 0.14, width: 0.25, height: 0.45 },
+          detailBox: { x: 0.31, y: 0.14, width: 0.2, height: 0.14 },
+        }
+      : null,
+});
+
+const SLIDES_INPUT = () => [
+  {
+    id: "s1",
+    role: "hook",
+    eyebrow: "Power bill",
+    headline: "Does a water softener raise your power bill?",
+    answer: "Barely. It draws power mainly during its short regeneration.",
+    art: SLIDE_ART(1),
+  },
+  {
+    id: "s2",
+    role: "value",
+    eyebrow: "Upkeep",
+    headline: "Keep running costs low",
+    points: [
+      "Set regeneration for night hours",
+      "Top up salt before the tank runs empty",
+    ],
+    cta: "More on aquakart.co.in",
+    art: SLIDE_ART(2),
+  },
+];
+
+const slideWorld = async () => {
+  const t = setup();
+  const files = new Map();
+  for (const n of [1, 2]) files.set(SLIDE_ART(n).url, await slideArtPng(n));
+  const logo = await slideLogoPng();
+  const fetchImage = async ({ imageUrl }) => {
+    if (!files.has(imageUrl)) throw new Error(`no file ${imageUrl}`);
+    return files.get(imageUrl);
+  };
+  const slideRenders = [];
+  t.renderer.renderSlides = async (args) => {
+    slideRenders.push(args);
+    const total = args.config.durationSec;
+    return {
+      buffer: mp4Like(args.comment),
+      summary: {
+        durationSec: total,
+        width: 1080,
+        height: 1920,
+        fps: 30,
+        videoCodec: "h264",
+        audioCodec: args.audio ? "aac" : "aac",
+        audioSampleRate: 48000,
+        slides: args.slides.length,
+      },
+    };
+  };
+  const settings = {
+    images: {
+      logo: {
+        whiteUrl: "https://res.cloudinary.com/demo/logo-white.png",
+        widthPercent: 16,
+        clearSpaceRatio: 0.25,
+      },
+    },
+    social: { reels: { allowSilentPublish: false } },
+  };
+  const reels = createReelService({
+    store: t.store,
+    audioLibrary: {
+      load: async () => {
+        throw Object.assign(new Error("gone"), { code: "AUDIO_NOT_FOUND" });
+      },
+      recommend: async () => [],
+    },
+    renderer: t.renderer,
+    storage: t.storage,
+    fetchImage,
+    fetchAudio: async () => Buffer.from("ID3audio"),
+    fetchLogo: async () => logo,
+    clock: t.clock.now,
+    getSettings: async () => settings,
+    log: { log: () => {}, error: () => {} },
+  });
+  const uploads = [];
+  const paidCalls = { generate: [], checks: 0 };
+  let verdict = { passed: true };
+  const editor = createSlideEditor({
+    store: t.store,
+    reels,
+    fetchImage,
+    fetchLogo: async () => logo,
+    getSettings: async () => settings,
+    upload: async (buffer, publicId) => {
+      const url = `https://res.cloudinary.com/demo/image/upload/${publicId}.jpg`;
+      files.set(url, buffer);
+      uploads.push(publicId);
+      return { secure_url: url, public_id: publicId };
+    },
+    paid: async () => ({
+      imageService: {
+        generate: async (request) => {
+          paidCalls.generate.push(request);
+          const url = `https://res.cloudinary.com/demo/image/upload/${request.key.replace(/:/g, "_")}.png`;
+          const buffer = await slideArtPng(5);
+          files.set(url, buffer);
+          return { url, buffer, key: request.key };
+        },
+      },
+      claudeJson: async () => {
+        paidCalls.checks += 1;
+        return {
+          data: {
+            relevant: verdict.passed,
+            productPresent: true,
+            productAccuracy: "accurate",
+            productProminence: "strong",
+            peopleVisible: false,
+            peopleObscureProduct: false,
+            textOrLogoVisible: false,
+            defects: false,
+            brandFit: true,
+            score: verdict.passed ? 8 : 3,
+            problems: verdict.passed ? [] : ["shows a different product"],
+            productBox: { x: 0.3, y: 0.1, width: 0.4, height: 0.5 },
+            detailBox: null,
+            summary: "ok",
+          },
+          model: "claude",
+        };
+      },
+    }),
+  });
+  return {
+    ...t,
+    reels,
+    editor,
+    slideRenders,
+    uploads,
+    paidCalls,
+    files,
+    setVerdict: (v) => {
+      verdict = v;
+    },
+  };
+};
+
+const toSlides = (t, post, extra = {}) =>
+  t.reels.saveReel(
+    {
+      postId: post.postId,
+      expectedRevision: post.revision,
+      config: {
+        mode: "slides",
+        slides: SLIDES_INPUT(),
+        audioMode: "automatic",
+        ...extra,
+      },
+    },
+    STAFF,
+  );
+
+test("Slide Reel: no audio never blocks it; one render with a still logo, cover after the text, publishable", async () => {
+  const t = await slideWorld();
+  const post = await t.newPost();
+  const saved = await toSlides(t, post);
+  const raw = await t.raw(post.postId);
+  assert.equal(raw.reel.config.mode, "slides");
+  assert.equal(raw.reel.config.durationSec, 13.2);
+  assert.equal(raw.reel.coverOffsetMs, 1500);
+  // Silent Reels are switched off here, yet the slides still queue.
+  assert.equal(raw.reel.render.status, "queued");
+  const view = t.social.view(saved.post);
+  assert.equal(view.reel.mode, "slides");
+  assert.equal(view.reel.slidesAvailable, true);
+  assert.equal(view.reel.coverOffsetMs, 1500);
+  assert.equal(view.reel.config.slides.length, 2);
+  assert.deepEqual(
+    publishBlockers(view, {
+      instagramConfigured: true,
+      allowSilentPublish: false,
+    }).filter((b) => /AUDIO/.test(b.code || b)),
+    [],
+  );
+
+  const result = await t.reels.renderNext();
+  assert.equal(result.rendered, 1);
+  assert.equal(t.renders.length, 0, "the single-picture renderer isn't used");
+  const [render] = t.slideRenders;
+  assert.equal(render.slides.length, 2);
+  assert.equal(render.audio, null);
+  assert.deepEqual(render.transition, { type: "crossfade", durationSec: 0.8 });
+  assert.ok(render.logo.x > 540, "logo sits right of the headline");
+  assert.ok(Buffer.isBuffer(render.logo.data));
+  assert.equal((await t.raw(post.postId)).reel.render.status, "ready");
+
+  await t.approve(post.postId);
+  const published = await t.social.publishSocialPost(
+    { postId: post.postId },
+    STAFF,
+  );
+  assert.equal(published.post.status, "published");
+  const container = [...t.graph.containers.values()][0];
+  assert.equal(container.mediaType, "REELS");
+  assert.equal(container.thumbOffsetMs, 1500);
+});
+
+test("Slide edits re-render and drop the approval; previews show every slide with its checks", async () => {
+  const t = await slideWorld();
+  const post = await t.newPost();
+  await toSlides(t, post);
+  await t.reels.renderNext();
+  await t.approve(post.postId);
+
+  const preview = await t.editor.preview({
+    postId: post.postId,
+    slides: SLIDES_INPUT(),
+    transition: { type: "fade_navy", durationSec: 1 },
+  });
+  assert.equal(preview.previews.length, 2);
+  assert.match(preview.previews[0].image, /^data:image\/jpeg;base64,/);
+  assert.ok(preview.previews.every((p) => p.ok));
+  assert.equal(preview.durationSec, 13);
+  const meta = await sharp(
+    Buffer.from(preview.previews[1].image.split(",")[1], "base64"),
+  ).metadata();
+  assert.deepEqual([meta.width, meta.height], [540, 960]);
+  // Nothing saved by a preview.
+  assert.equal((await t.raw(post.postId)).status, "approved");
+
+  await assert.rejects(
+    t.editor.preview({
+      postId: post.postId,
+      slides: [{ ...SLIDES_INPUT()[0], answer: "" }, SLIDES_INPUT()[1]],
+    }),
+    (e) => e.code === "VALIDATION_FAILED",
+  );
+
+  const edited = SLIDES_INPUT();
+  edited[1].headline = "Keep upkeep costs low";
+  const raw = await t.raw(post.postId);
+  await t.reels.saveReel(
+    {
+      postId: post.postId,
+      expectedRevision: t.social.view(raw).revision,
+      config: { mode: "slides", slides: edited, audioMode: "automatic" },
+    },
+    STAFF,
+  );
+  const after = await t.raw(post.postId);
+  assert.equal(after.status, "draft", "approval dropped");
+  assert.equal(after.reel.render.status, "queued");
+  assert.equal(after.reel.config.slides[1].headline, "Keep upkeep costs low");
+});
+
+test("A new picture for one slide: free crops, or one paid photo that must pass the check", async () => {
+  const t = await slideWorld();
+  const post = await t.newPost();
+  await toSlides(t, post);
+  const revision = async () => t.social.view(await t.raw(post.postId)).revision;
+
+  const wide = await t.editor.changeSlideArt(
+    {
+      postId: post.postId,
+      expectedRevision: await revision(),
+      slideId: "s2",
+      source: "reuse",
+    },
+    STAFF,
+  );
+  assert.equal(wide.art.source, "reuse");
+  assert.equal(t.paidCalls.generate.length, 0);
+  assert.equal(
+    (await t.raw(post.postId)).reel.config.slides[1].art.source,
+    "reuse",
+  );
+  // Slide 1 can only get a photo.
+  await assert.rejects(
+    t.editor.changeSlideArt(
+      { postId: post.postId, slideId: "s1", source: "detail" },
+      STAFF,
+    ),
+    (e) => e.code === "VALIDATION_FAILED",
+  );
+  // A paid photo needs the creative direction Blog Automation stored.
+  await assert.rejects(
+    t.editor.changeSlideArt(
+      {
+        postId: post.postId,
+        slideId: "s2",
+        source: "photo",
+        requestId: "req-12345678",
+      },
+      STAFF,
+    ),
+    (e) => e.code === "DIRECTION_MISSING",
+  );
+  await t.store.updateSocialPost(
+    post.postId,
+    {},
+    {
+      $set: {
+        "campaign.slideDirection": {
+          message: "Softeners use little power",
+          composition: "technical_spotlight",
+          subjects: [
+            {
+              name: "water softener",
+              look: "a tall blue vessel with a valve head",
+              role: "hero",
+            },
+          ],
+          humanPresence: { needed: false, reason: "none" },
+          people: null,
+          scene: "A softener in a tiled utility room at a low angle",
+          lighting: "soft daylight",
+          background: "slate tiles",
+          detail: null,
+          motion: "still",
+        },
+      },
+    },
+  );
+  t.setVerdict({ passed: false });
+  await assert.rejects(
+    t.editor.changeSlideArt(
+      {
+        postId: post.postId,
+        expectedRevision: await revision(),
+        slideId: "s2",
+        source: "photo",
+        scene: "A white brine tank with clean salt, the vessel behind it",
+        requestId: "req-12345678",
+      },
+      STAFF,
+    ),
+    (e) => e.code === "SLIDE_PHOTO_REJECTED",
+  );
+  assert.equal(
+    (await t.raw(post.postId)).reel.config.slides[1].art.source,
+    "reuse",
+    "a rejected photo is never used",
+  );
+  t.setVerdict({ passed: true });
+  const photo = await t.editor.changeSlideArt(
+    {
+      postId: post.postId,
+      expectedRevision: await revision(),
+      slideId: "s2",
+      source: "photo",
+      scene: "A white brine tank with clean salt, the vessel behind it",
+      requestId: "req-87654321",
+    },
+    STAFF,
+  );
+  assert.equal(photo.art.source, "photo");
+  assert.deepEqual(
+    t.paidCalls.generate.map((r) => r.key),
+    [
+      `social:${post.postId}:s2:req-12345678`,
+      `social:${post.postId}:s2:req-87654321`,
+    ],
+  );
+  assert.equal(t.paidCalls.generate[0].size, "1024x1536");
+  assert.match(t.paidCalls.generate[0].prompt, /brine tank/);
+});
+
+test("Single picture ⇄ slides: each mode keeps its settings for the way back", async () => {
+  const t = await slideWorld();
+  const post = await t.newPost();
+  await toSlides(t, post);
+  const revision = async () => t.social.view(await t.raw(post.postId)).revision;
+  const single = await t.editor.switchMode(
+    { postId: post.postId, expectedRevision: await revision(), mode: "single" },
+    STAFF,
+  );
+  let raw = await t.raw(post.postId);
+  assert.equal(raw.reel.config.mode, "single");
+  assert.equal(raw.reel.slidesConfig.slides.length, 2);
+  assert.equal(raw.reel.coverOffsetMs, null);
+  assert.equal(raw.reel.config.durationSec, 10);
+  assert.equal(t.social.view(single.post).reel.slidesAvailable, true);
+  await t.editor.switchMode(
+    { postId: post.postId, expectedRevision: await revision(), mode: "slides" },
+    STAFF,
+  );
+  raw = await t.raw(post.postId);
+  assert.equal(raw.reel.config.mode, "slides");
+  assert.equal(raw.reel.config.slides[0].headline, SLIDES_INPUT()[0].headline);
+  // A post that never had slides can't switch to them.
+  const other = await t.newPost();
+  await assert.rejects(
+    t.editor.switchMode({ postId: other.postId, mode: "slides" }, STAFF),
+    (e) => e.code === "SLIDES_NOT_SET",
+  );
 });

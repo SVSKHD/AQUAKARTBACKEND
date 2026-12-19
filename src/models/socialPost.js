@@ -74,9 +74,53 @@ const PlatformPublishSchema = new mongoose.Schema(
 
 // Reel render settings (src/social/reels/settings.js) and the rendered
 // video. render.configHash must equal configHash for the video to count.
+// One slide of a multi-slide Reel (src/content/creative/slides.js): the
+// words Claude wrote (edited in the CRM) and the picture behind them. The
+// words and the logo are drawn by the app; the picture is a stored photo.
+const SlideSchema = new mongoose.Schema(
+  {
+    id: String,
+    role: { type: String, enum: ["hook", "value"] },
+    eyebrow: String,
+    headline: String,
+    answer: String,
+    points: [String],
+    cta: String,
+    durationSec: Number,
+    motion: {
+      type: String,
+      enum: ["still", "zoom_in", "zoom_out", "parallax"],
+    },
+    art: {
+      url: String,
+      publicId: String,
+      sha256: String,
+      width: Number,
+      height: Number,
+      // photo (GPT Image), detail (crop of another slide's photo), reuse
+      source: String,
+      subject: String,
+      imageRequestId: String,
+      check: mongoose.Schema.Types.Mixed,
+    },
+  },
+  { _id: false },
+);
+
 const ReelSchema = new mongoose.Schema(
   {
     config: {
+      // single (one picture, the original Reels) | slides
+      mode: { type: String, enum: ["single", "slides"] },
+      slides: { type: [SlideSchema], default: undefined },
+      transition: {
+        type: new mongoose.Schema(
+          // "type" must be wrapped: a bare `type` key is Mongoose's own.
+          { type: { type: String }, durationSec: Number },
+          { _id: false },
+        ),
+        default: undefined,
+      },
       durationSec: Number,
       effect: String,
       background: String,
@@ -100,6 +144,14 @@ const ReelSchema = new mongoose.Schema(
       },
     },
     configHash: String,
+    // Slide Reels: the cover frame (ms) Instagram shows, slide 1 with its
+    // text in.
+    coverOffsetMs: Number,
+    // Single-picture settings kept while a Reel is in slide mode, so
+    // switching back restores them.
+    singleConfig: { type: mongoose.Schema.Types.Mixed, default: undefined },
+    // The slides while the Reel is a single picture (switch back in the CRM).
+    slidesConfig: { type: mongoose.Schema.Types.Mixed, default: undefined },
     // The server picks the track (automation): it may re-pick when the
     // library changes while the Reel waits for audio.
     autoAudio: { type: Boolean, default: false },
@@ -469,6 +521,9 @@ const SocialPostSchema = new mongoose.Schema(
       // headline and logo stay still; only for that artwork (mediaId).
       creativeVersion: Number,
       composition: String,
+      // Slide Reels: Claude's creative direction (products, looks, light),
+      // so a slide can get a new photo of the same products from the CRM.
+      slideDirection: { type: mongoose.Schema.Types.Mixed, default: undefined },
       motionArea: {
         mediaId: String,
         top: Number,

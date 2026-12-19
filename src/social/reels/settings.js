@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
 import { BlogToolError } from "../../services/mcp/errors.js";
+import {
+  normalizeSlides,
+  slidesDigest,
+  totalDuration,
+} from "../../content/creative/slides.js";
 
 // Reel render settings for a social post: the video frame (1080x1920, 30 fps,
 // H.264 + AAC 48 kHz in MP4 with fast start) and the audio clip taken from
@@ -112,12 +117,32 @@ const number = (value, field, { min, max, fallback }) => {
 
 // Validates the CRM's settings. `audio` is the AquaSocialAudio record the
 // settings point at (or null); its duration bounds the trim.
+// mode "slides": a multi-slide Reel; its length is the slides' total and
+// each slide has its own motion (effect and background don't apply).
+export const REEL_MODES = ["single", "slides"];
 export const normalizeReelConfig = (input = {}, audio = null) => {
-  const durationSec = number(input.durationSec, "durationSec", {
-    min: MIN_DURATION,
-    max: MAX_DURATION,
-    fallback: DEFAULT_DURATION,
-  });
+  const mode = input.mode ?? "single";
+  if (!REEL_MODES.includes(mode))
+    throw invalid("mode", `mode must be one of ${REEL_MODES.join(", ")}`);
+  const slideSet =
+    mode === "slides"
+      ? normalizeSlides({ slides: input.slides, transition: input.transition })
+      : null;
+  const durationSec = slideSet
+    ? number(
+        totalDuration(slideSet.slides, slideSet.transition),
+        "durationSec",
+        {
+          min: MIN_DURATION,
+          max: MAX_DURATION,
+          fallback: DEFAULT_DURATION,
+        },
+      )
+    : number(input.durationSec, "durationSec", {
+        min: MIN_DURATION,
+        max: MAX_DURATION,
+        fallback: DEFAULT_DURATION,
+      });
   const effect = input.effect ?? DEFAULT_REEL_CONFIG.effect;
   if (!EFFECTS.includes(effect))
     throw invalid("effect", `effect must be one of ${EFFECTS.join(", ")}`);
@@ -190,8 +215,12 @@ export const normalizeReelConfig = (input = {}, audio = null) => {
       `silentTrack must be one of ${SILENT_TRACKS.join(", ")}`,
     );
   return {
+    mode,
+    ...(slideSet
+      ? { slides: slideSet.slides, transition: slideSet.transition }
+      : {}),
     durationSec,
-    effect,
+    effect: slideSet ? "none" : effect,
     background,
     fadeVideo,
     silentTrack,
@@ -220,6 +249,8 @@ export const reelConfigHash = (config, { imageSha, audioSha }) =>
         effect: config.effect,
         background: config.background,
         fadeVideo: config.fadeVideo,
+        // Slide Reels only (absent for single ones: their hash is unchanged).
+        ...(config.mode === "slides" ? { slides: slidesDigest(config) } : {}),
         silentTrack: config.audio
           ? null
           : config.silentTrack || DEFAULT_SILENT_TRACK,

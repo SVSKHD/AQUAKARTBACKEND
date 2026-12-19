@@ -177,6 +177,90 @@ export const buildSquareCreativePrompt = (plan) =>
     },
   )}`;
 
+// Multi-slide educational Reels (creative/slides.js): the caption, the
+// creative direction for slide 1's photo, and the words of every slide.
+// Limits match normalizeSlides so the CRM can edit them the same way.
+const slideVisual = z.object({
+  source: z
+    .enum(["detail", "photo"])
+    .describe(
+      "detail: a close-up cut from slide 1's photo (no extra cost; only when the direction has a detail close-up that shows this slide's point). photo: a new photograph for this slide.",
+    ),
+  subject: text(3, 120).describe("What the picture must show"),
+  scene: text(40, 700)
+    .nullable()
+    .describe(
+      "For source photo: the photograph to make, same rules as the direction's scene (real product, no text or logos). null for detail.",
+    ),
+  why: text(5, 160),
+});
+
+export const slideTextSchema = z.object({
+  hook: z.object({
+    eyebrow: text(3, 32),
+    headline: text(15, 72),
+    answer: text(40, 170).describe(
+      "The concise, useful answer to the headline, in one or two sentences. Never a teaser.",
+    ),
+  }),
+  value: z
+    .array(
+      z.object({
+        eyebrow: text(3, 32),
+        headline: text(10, 72),
+        points: z.array(text(15, 90)).min(2).max(3),
+        cta: text(5, 48).nullable(),
+        visual: slideVisual,
+      }),
+    )
+    .min(1)
+    .max(2),
+});
+
+export const squareSlidesSchema = withDirection(captionSchema).extend({
+  slides: slideTextSchema,
+});
+
+export const buildSlidesBlock = ({
+  count = 2,
+  summary = null,
+  highlights = [],
+  excerpt = null,
+  hasDetail = true,
+}) => `
+
+The post is also a ${count}-slide educational Instagram Reel. Write the words of each slide (the app draws them in the brand fonts; never put text in a picture):
+- slides.hook (slide 1): a topic-specific headline (not clickbait) and right under it the concise, useful ANSWER (1-2 sentences, at most 170 characters). The viewer must learn the answer from slide 1 alone; never end on an open question.
+- slides.value (${count - 1} slide${count > 2 ? "s" : ""}): a short headline and 2-3 practical points (each at most 90 characters): takeaways, benefits, maintenance tips, comparisons or explanations taken from the blog below. Only facts the blog states; no prices, offers, statistics, guarantees or health claims. cta: a quiet line such as "More on aquakart.co.in" on the last slide, or null; never an offer or a price.
+- Each value slide's visual: "detail" reuses a close-up of slide 1's photo (free) when the direction's detail shows what the slide talks about${hasDetail ? "" : " (this direction has no detail: use photo)"}; otherwise "photo" with a scene for a visually different photograph (a component close-up, the product in use, or an illustrative scene) of the same real products.
+- Keep every slide's words consistent with the caption and with each other.
+${
+  summary
+    ? `
+Blog summary: ${summary}`
+    : ""
+}${
+  highlights.length
+    ? `
+Blog takeaways:
+${highlights.map((h) => `- ${h}`).join("\n")}`
+    : ""
+}${
+  excerpt
+    ? `
+Blog text (start):
+${excerpt}`
+    : ""
+}`;
+
+export const buildSquareSlidesPrompt = (plan) =>
+  `${buildSquareCreativePrompt(plan)}${buildSlidesBlock({
+    count: plan.slides?.count || 2,
+    summary: plan.summary || plan.shortDescription,
+    highlights: plan.highlights || [],
+    excerpt: plan.excerpt || null,
+  })}`;
+
 const greetingFields = festivalSchema.omit({ scene: true });
 export const festivalCreativeSchema = withDirection(greetingFields);
 

@@ -458,11 +458,11 @@ export const createInstagramTools = ({
   };
 
   const publishFlow = async (asset, caption, altText, operation, opts) => {
-    const { shareToFeed, onStep = () => {} } = opts || {};
+    const { shareToFeed, thumbOffsetMs, onStep = () => {} } = opts || {};
     let current = asset;
     const owner = operation.operationId;
     const captionHash = hashText(
-      `${caption}\n${altText || ""}${current.mediaType === "REELS" ? `\nfeed:${shareToFeed !== false}` : ""}`,
+      `${caption}\n${altText || ""}${current.mediaType === "REELS" ? `\nfeed:${shareToFeed !== false}` : ""}${current.mediaType === "REELS" && thumbOffsetMs ? `\nthumb:${thumbOffsetMs}` : ""}`,
     );
     if (
       current.status === "READY" &&
@@ -484,6 +484,7 @@ export const createInstagramTools = ({
               videoUrl: current.deliveryUrl,
               caption,
               shareToFeed: shareToFeed !== false,
+              ...(thumbOffsetMs ? { thumbOffsetMs } : {}),
             }
           : { imageUrl: current.deliveryUrl, caption, altText },
       );
@@ -1130,6 +1131,9 @@ export const createInstagramTools = ({
           try {
             published = await publishFlow(locked, caption, altText, operation, {
               shareToFeed: args.shareToFeed,
+              thumbOffsetMs: Number.isInteger(args.thumbOffsetMs)
+                ? args.thumbOffsetMs
+                : undefined,
               onStep,
             });
           } finally {
