@@ -241,8 +241,22 @@ export const DEFAULT_SETTINGS = Object.freeze({
   //   CRM → Jobs (default Sunday 02:00 IST)
   // - seo.competitors: Instagram business usernames read through Meta's
   //   Business Discovery API (empty username = not researched)
+  // - reels.slides: automatic blog Reels as 2-3 slides (slide 1: headline
+  //   and its answer; then practical points). slideSec is each slide's
+  //   length (null: 7 s for 2 slides, 5.5 s for 3); extraPictures lets a
+  //   value slide get its own GPT Image photo when no close-up of the first
+  //   photo fits (one paid picture, within the budget and daily limit).
+  //   Off: the single-picture Reel.
   social: {
     reels: {
+      slides: {
+        enabled: true,
+        count: 2,
+        slideSec: null,
+        transition: "crossfade",
+        transitionSec: 0.8,
+        extraPictures: true,
+      },
       automatic: true,
       durationSec: 10,
       audioFade: true,
@@ -470,6 +484,14 @@ export const settingsSchema = z
         profile: z.enum(["standard", "compatibility", "fallback"]),
         publishStory: z.boolean(),
         shareToFeed: z.boolean(),
+        slides: z.strictObject({
+          enabled: z.boolean(),
+          count: z.number().int().min(2).max(3),
+          slideSec: z.number().min(3).max(10).nullable(),
+          transition: z.enum(["crossfade", "fade_navy", "slide", "cut"]),
+          transitionSec: z.number().min(0.3).max(1.2),
+          extraPictures: z.boolean(),
+        }),
       }),
       threads: z.strictObject({
         crossPost: z.boolean(),

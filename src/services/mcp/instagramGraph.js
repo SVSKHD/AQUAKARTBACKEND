@@ -159,6 +159,7 @@ export const createInstagramGraph = (
       caption,
       altText,
       shareToFeed,
+      thumbOffsetMs,
     }) =>
       call(
         "POST",
@@ -169,6 +170,11 @@ export const createInstagramGraph = (
               video_url: videoUrl,
               caption,
               share_to_feed: shareToFeed === false ? "false" : "true",
+              // Cover frame (ms into the video): slide Reels show slide 1
+              // with its text, not the first frame before the text fades in.
+              ...(Number.isInteger(thumbOffsetMs) && thumbOffsetMs > 0
+                ? { thumb_offset: String(thumbOffsetMs) }
+                : {}),
             }
           : mediaType === "STORIES"
             ? videoUrl

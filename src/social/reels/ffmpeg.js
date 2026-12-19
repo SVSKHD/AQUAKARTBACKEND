@@ -95,11 +95,11 @@ const videoChain = (config, profile, motionArea = null) => {
 
 // Audio: the selected part (trim), looped if asked, volume, fades, padded
 // with silence to the video's length, 48 kHz stereo.
-const audioChain = (config) => {
+const audioChain = (config, input = 1) => {
   const d = config.durationSec;
   const plan = clipPlan(config);
   const format = `aresample=${AUDIO_SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo`;
-  if (!plan) return `[1:a]${format},atrim=end=${fixed(d)}[a]`;
+  if (!plan) return `[${input}:a]${format},atrim=end=${fixed(d)}[a]`;
   const { audio } = config;
   const parts = [
     `atrim=start=${fixed(audio.startSec)}:end=${fixed(audio.endSec)}`,
@@ -117,7 +117,7 @@ const audioChain = (config) => {
       `afade=t=out:st=${fixed(plan.audible - plan.fadeOut)}:d=${fixed(plan.fadeOut)}`,
     );
   parts.push("apad", `atrim=end=${fixed(d)}`);
-  return `[1:a]${parts.join(",")}[a]`;
+  return `[${input}:a]${parts.join(",")}[a]`;
 };
 
 // Does the rendered Reel carry an audio stream? A track always; without
@@ -125,51 +125,11 @@ const audioChain = (config) => {
 export const expectsAudio = (config) =>
   Boolean(config?.audio) || config?.silentTrack !== "none";
 
-// Full ffmpeg argument list. `stillPath` is the prepared frame, `audioPath`
-// the downloaded audio file or null (silent AAC track or video-only).
-export const buildRenderArgs = ({
-  config,
-  profile: profileId,
-  stillPath,
-  audioPath,
-  outPath,
-  comment,
-  motionArea = null,
-}) => {
-  const profile = profileOf(profileId);
-  const d = fixed(config.durationSec);
-  const withAudio = Boolean(audioPath) || expectsAudio(config);
+// Encoder settings shared by single-picture and slide Reels (Meta's spec:
+// H.264 closed GOP, 4:2:0, BT.709, AAC-LC 48 kHz stereo, fast start).
+const outputArgs = ({ profile, withAudio, d, comment }) => {
   const gop = String(profile.fps * GOP_SECONDS);
   return [
-    "-hide_banner",
-    "-nostdin",
-    "-loglevel",
-    "error",
-    "-y",
-    "-loop",
-    "1",
-    "-framerate",
-    String(profile.fps),
-    "-t",
-    d,
-    "-i",
-    stillPath,
-    ...(audioPath
-      ? ["-i", audioPath]
-      : withAudio
-        ? [
-            "-f",
-            "lavfi",
-            "-t",
-            d,
-            "-i",
-            `anullsrc=channel_layout=stereo:sample_rate=${AUDIO_SAMPLE_RATE}`,
-          ]
-        : []),
-    "-filter_complex",
-    withAudio
-      ? `${videoChain(config, profile, motionArea)};${audioChain(audioPath ? config : { ...config, audio: null })}`
-      : videoChain(config, profile, motionArea),
     "-map",
     "[v]",
     ...(withAudio ? ["-map", "[a]"] : []),
@@ -230,6 +190,210 @@ export const buildRenderArgs = ({
     "-use_editlist",
     "0",
     ...(comment ? ["-metadata", `comment=${comment}`] : []),
+  ];
+};
+
+// Full ffmpeg argument list. `stillPath` is the prepared frame, `audioPath`
+// the downloaded audio file or null (silent AAC track or video-only).
+export const buildRenderArgs = ({
+  config,
+  profile: profileId,
+  stillPath,
+  audioPath,
+  outPath,
+  comment,
+  motionArea = null,
+}) => {
+  const profile = profileOf(profileId);
+  const d = fixed(config.durationSec);
+  const withAudio = Boolean(audioPath) || expectsAudio(config);
+  return [
+    "-hide_banner",
+    "-nostdin",
+    "-loglevel",
+    "error",
+    "-y",
+    "-loop",
+    "1",
+    "-framerate",
+    String(profile.fps),
+    "-t",
+    d,
+    "-i",
+    stillPath,
+    ...(audioPath
+      ? ["-i", audioPath]
+      : withAudio
+        ? [
+            "-f",
+            "lavfi",
+            "-t",
+            d,
+            "-i",
+            `anullsrc=channel_layout=stereo:sample_rate=${AUDIO_SAMPLE_RATE}`,
+          ]
+        : []),
+    "-filter_complex",
+    withAudio
+      ? `${videoChain(config, profile, motionArea)};${audioChain(audioPath ? config : { ...config, audio: null })}`
+      : videoChain(config, profile, motionArea),
+    ...outputArgs({ profile, withAudio, d, comment }),
+    outPath,
+  ];
+};
+
+// ---- Slide Reels (multi-slide educational Reels) ---------------------
+//
+// Inputs, in order: per slide its plate (photo + fade on navy; 2x size
+// when it moves) and its text layer (transparent), then the logo, then the
+// audio (a track, a silent AAC source, or none). Per slide the plate zooms
+// or drifts (parallax against the still text), the text fades in and rises
+// a few pixels, then the slides are joined with xfade (or cut) and the
+// real logo is overlaid last, so it never moves or fades with a slide.
+
+const SLIDE_ZOOM = 0.06; // 6% over a slide
+const PARALLAX_ZOOM = 1.08;
+const TEXT_RISE_PX = 22;
+const TEXT_FADE_SEC = 0.7;
+
+// The xfade name of each transition (null: plain cut).
+export const SLIDE_XFADE = Object.freeze({
+  crossfade: "fade",
+  fade_navy: "fadeblack",
+  slide: "smoothleft",
+  cut: null,
+});
+
+// When each slide starts in the Reel, and the Reel's length.
+export const slideTimeline = (slides, transition) => {
+  const t = SLIDE_XFADE[transition?.type] ? transition.durationSec || 0 : 0;
+  const starts = [];
+  let at = 0;
+  for (const slide of slides) {
+    starts.push(Math.round(at * 1000) / 1000);
+    at += slide.durationSec - t;
+  }
+  return {
+    starts,
+    overlap: t,
+    total: Math.round((at + t) * 1000) / 1000,
+  };
+};
+
+const plateChain = (index, slide, profile) => {
+  const { width, height, fps } = profile;
+  const frames = Math.max(2, Math.round(slide.durationSec * fps));
+  const last = frames - 1;
+  const xc = "(iw-iw/zoom)/2";
+  if (slide.motion === "zoom_in" || slide.motion === "zoom_out") {
+    const z =
+      slide.motion === "zoom_in"
+        ? `1+${SLIDE_ZOOM}*on/${last}`
+        : `${1 + SLIDE_ZOOM}-${SLIDE_ZOOM}*on/${last}`;
+    // Anchored on the upper third, where the product is.
+    return `[${index}:v]zoompan=z='${z}':x='${xc}':y='(ih-ih/zoom)*0.35':d=1:s=${width}x${height}:fps=${fps}`;
+  }
+  if (slide.motion === "parallax")
+    // Slow upward drift at a fixed small zoom: the photo moves, the text
+    // in front of it does not.
+    return `[${index}:v]zoompan=z='${PARALLAX_ZOOM}':x='${xc}':y='(ih-ih/zoom)*(0.65-0.45*on/${last})':d=1:s=${width}x${height}:fps=${fps}`;
+  return `[${index}:v]scale=${width}:${height},fps=${fps}`;
+};
+
+export const buildSlideshowArgs = ({
+  slides, // [{ platePath, textPath, durationSec, motion }]
+  logo, // { path, x, y } in profile pixels
+  transition,
+  config, // reel config: silentTrack, fadeVideo, audio clip
+  profile: profileId,
+  audioPath,
+  outPath,
+  comment,
+}) => {
+  const profile = profileOf(profileId);
+  const { fps } = profile;
+  const { starts, overlap, total } = slideTimeline(slides, transition);
+  const d = fixed(total);
+  const audioConfig = { ...config, durationSec: total };
+  const withAudio = Boolean(audioPath) || expectsAudio(config);
+  const inputs = [];
+  for (const slide of slides) {
+    const len = fixed(slide.durationSec);
+    inputs.push("-loop", "1", "-framerate", String(fps), "-t", len);
+    inputs.push("-i", slide.platePath);
+    inputs.push("-loop", "1", "-framerate", String(fps), "-t", len);
+    inputs.push("-i", slide.textPath);
+  }
+  const logoIndex = slides.length * 2;
+  inputs.push("-loop", "1", "-framerate", String(fps), "-t", d);
+  inputs.push("-i", logo.path);
+  const audioIndex = logoIndex + 1;
+  if (audioPath) inputs.push("-i", audioPath);
+  else if (withAudio)
+    inputs.push(
+      "-f",
+      "lavfi",
+      "-t",
+      d,
+      "-i",
+      `anullsrc=channel_layout=stereo:sample_rate=${AUDIO_SAMPLE_RATE}`,
+    );
+
+  const graph = [];
+  slides.forEach((slide, i) => {
+    // Text starts once the slide is fully in view.
+    const delay = i === 0 ? 0.35 : overlap + 0.2;
+    graph.push(
+      `${plateChain(i * 2, slide, profile)},setsar=1,format=yuv420p[p${i}]`,
+      `[${i * 2 + 1}:v]format=rgba,fade=t=in:st=${fixed(delay)}:d=${fixed(TEXT_FADE_SEC)}:alpha=1[t${i}]`,
+      `[p${i}][t${i}]overlay=x=0:y='min(${TEXT_RISE_PX},max(0,${TEXT_RISE_PX}*(1-(t-${fixed(delay)})/${fixed(TEXT_FADE_SEC)})))':eval=frame:shortest=1,fps=${fps},settb=1/${fps},format=yuv420p[s${i}]`,
+    );
+  });
+  const xfade = SLIDE_XFADE[transition?.type];
+  let joined = "[s0]";
+  if (slides.length > 1) {
+    if (xfade) {
+      for (let i = 1; i < slides.length; i += 1) {
+        const out = `[x${i}]`;
+        graph.push(
+          `${joined}[s${i}]xfade=transition=${xfade}:duration=${fixed(overlap)}:offset=${fixed(starts[i])}${out}`,
+        );
+        joined = out;
+      }
+    } else {
+      graph.push(
+        `${slides.map((_, i) => `[s${i}]`).join("")}concat=n=${slides.length}:v=1:a=0[x]`,
+      );
+      joined = "[x]";
+    }
+  }
+  const tail = [`overlay=x=${logo.x}:y=${logo.y}:shortest=1`, "setsar=1"];
+  if (config.fadeVideo) {
+    const out = Math.min(0.6, total / 4);
+    tail.push(
+      "fade=t=in:st=0:d=0.4",
+      `fade=t=out:st=${fixed(total - out)}:d=${fixed(out)}`,
+    );
+  }
+  tail.push("format=yuv420p");
+  graph.push(`${joined}[${logoIndex}:v]${tail.join(",")}[v]`);
+  if (withAudio)
+    graph.push(
+      audioChain(
+        audioPath ? audioConfig : { ...audioConfig, audio: null },
+        audioIndex,
+      ),
+    );
+  return [
+    "-hide_banner",
+    "-nostdin",
+    "-loglevel",
+    "error",
+    "-y",
+    ...inputs,
+    "-filter_complex",
+    graph.join(";"),
+    ...outputArgs({ profile, withAudio, d, comment }),
     outPath,
   ];
 };

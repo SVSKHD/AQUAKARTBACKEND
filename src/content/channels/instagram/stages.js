@@ -26,6 +26,12 @@ import {
 } from "../../creative/visualCheck.js";
 import { StageError, toStageError } from "../blog/stages.js";
 import {
+  slideArtOutputs,
+  slideBrandOutput,
+  slideSettings,
+  slideTextFromClaude,
+} from "./slides.js";
+import {
   FESTIVAL_SYSTEM_PROMPT,
   INSTAGRAM_SYSTEM_PROMPT,
   buildCaptionPrompt,
@@ -39,6 +45,8 @@ import {
   festivalSchema,
   photoCaptionSchema,
   squareCreativeSchema,
+  squareSlidesSchema,
+  buildSquareSlidesPrompt,
   studioCreativeSchema,
   studioSchema,
 } from "./prompts.js";
@@ -164,6 +172,9 @@ const photoOutput = async ({
   promptFor,
   references = [],
   firstVariation = 0,
+  // Ledger key part: "image" for the post's picture; extra pictures of the
+  // same job (a slide's own photo) use their own tag so they never collide.
+  keyTag = "image",
 }) => {
   const provider =
     chosen === undefined ? photoProviderFor(settings, use) : chosen;
@@ -185,7 +196,7 @@ const photoOutput = async ({
     // those references; otherwise a plain generation.
     generate = ({ prompt, variation, signal: requestSignal }) => {
       const request = {
-        key: `${job?.key || "job"}:image:v${variation}`,
+        key: `${job?.key || "job"}:${keyTag}:v${variation}`,
         jobKey: job?.key || null,
         purpose: PURPOSE[use] || "instagram_square",
         prompt,
@@ -671,6 +682,18 @@ export const squareCheckStage = async ({ outputs }) => {
       ok: !problem,
       detail: problem || "Caption within Instagram's rules",
     },
+    // Slide Reel: every slide's logo, contrast and margins, and Claude's
+    // review (only slides that passed are kept, so these are informative).
+    ...(brand.slides?.kept
+      ? [
+          ...brand.slides.rows,
+          {
+            id: "slide_review",
+            ok: brand.slides.review?.passed === true,
+            detail: `Slides reviewed: ${brand.slides.review?.summary || "relevant, readable and accurate"}`,
+          },
+        ]
+      : []),
     // Creative v2: the composite checks the renderer measured, and the
     // visual check of the artwork. A v2 photo without a passed (or
     // deliberately switched off) check is never marked ready.
@@ -713,6 +736,11 @@ export const squareCheckStage = async ({ outputs }) => {
       ? [
           `${outputs.image.rejected.length} earlier ${outputs.image.rejected.length === 1 ? "picture was" : "pictures were"} rejected by the visual check`,
         ]
+      : []),
+    ...(outputs.image?.slideNotes || []),
+    ...(outputs.image?.slidesSkipped ? [outputs.image.slidesSkipped] : []),
+    ...(brand.slides && !brand.slides.kept
+      ? [`Single-picture Reel instead of slides: ${brand.slides.reason}`]
       : []),
     ...(brand.checks?.inset?.startsWith?.("dropped")
       ? ["Detail inset left out: it would have covered the product"]
@@ -810,6 +838,14 @@ const createDraft = async ({
       await deps.socialV2.prepareReel(post.postId, {
         ...(campaign || { topic: title }),
         ...(creative ? { creative } : {}),
+        ...(brand.slides?.kept
+          ? {
+              slides: {
+                ...brand.slides.config,
+                direction: outputs.write.direction,
+              },
+            }
+          : {}),
       });
     } catch (error) {
       warnings.push(
@@ -883,6 +919,22 @@ export const squarePlanStage = async ({ job, settings, deps }) => {
       creative,
       products,
       category: products[0]?.category || null,
+      // Multi-slide educational Reel (Reel mode + editorial + slides on):
+      // the blog's summary, takeaways and opening text for the slide words.
+      ...(creative && slideSettings(settings)
+        ? {
+            slides: { count: slideSettings(settings).count },
+            summary: plainText(write.blog.summary, 600) || null,
+            highlights: (Array.isArray(write.blog.keyHighlights)
+              ? write.blog.keyHighlights
+              : []
+            )
+              .map((h) => plainText(h, 200))
+              .filter(Boolean)
+              .slice(0, 6),
+            excerpt: plainText(write.blog.description, 2500) || null,
+          }
+        : {}),
       recentScenes: photo ? recentScenesOf(await loadRecent(deps)) : [],
       scheduledFor: source.job.draftBy
         ? new Date(source.job.draftBy).toISOString()
@@ -891,13 +943,27 @@ export const squarePlanStage = async ({ job, settings, deps }) => {
   };
 };
 
-// Creative v2 write: caption + Claude's creative direction.
+const plainText = (value, max) =>
+  String(value ?? "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&[a-z#0-9]+;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
+
+// Creative v2 write: caption + Claude's creative direction (+ the words of
+// each slide when the post is a multi-slide Reel).
 const squareCreativeWrite = async ({ plan, signal, deps }) => {
+  const withSlides = Boolean(plan.slides);
   const { data, model, usage } = await deps.claudeJson({
     system: INSTAGRAM_SYSTEM_PROMPT,
-    prompt: buildSquareCreativePrompt(plan),
-    schema: squareCreativeSchema,
-    maxTokens: 6000,
+    prompt: withSlides
+      ? buildSquareSlidesPrompt(plan)
+      : buildSquareCreativePrompt(plan),
+    schema: withSlides ? squareSlidesSchema : squareCreativeSchema,
+    maxTokens: withSlides ? 8000 : 6000,
     effort: "low",
     timeoutMs: 120 * 1000,
     signal,
@@ -923,6 +989,12 @@ const squareCreativeWrite = async ({ plan, signal, deps }) => {
       scene: direction.scene,
       direction,
       creative: { version: CREATIVE_VERSION },
+      ...(withSlides
+        ? (() => {
+            const slides = slideTextFromClaude(data.slides, plan.slides.count);
+            return slides ? { slides } : {};
+          })()
+        : {}),
       model,
       usage,
     },
@@ -981,29 +1053,48 @@ export const squareImageStage = async ({
 }) => {
   const { plan, write = {} } = outputs;
   if (!plan.photo || !write.scene) return { output: reuseIllustration(plan) };
+  const topic = plan.keyword ? `${plan.title} (${plan.keyword})` : plan.title;
   try {
-    return {
-      output: write.direction
-        ? await creativeImageOutput({
-            job,
-            outputs,
-            settings,
-            signal,
-            deps,
-            use: "instagram",
-            topic: plan.keyword
-              ? `${plan.title} (${plan.keyword})`
-              : plan.title,
-          })
-        : await photoOutput({
-            job,
-            scene: write.scene,
-            use: "instagram",
-            settings,
-            signal,
-            deps,
-          }),
-    };
+    const output = write.direction
+      ? await creativeImageOutput({
+          job,
+          outputs,
+          settings,
+          signal,
+          deps,
+          use: "instagram",
+          topic,
+        })
+      : await photoOutput({
+          job,
+          scene: write.scene,
+          use: "instagram",
+          settings,
+          signal,
+          deps,
+        });
+    // Slide pictures. Never loses the post: on any failure the Reel stays
+    // a single picture and the reason is a warning.
+    if (write.slides?.length && output.portrait) {
+      try {
+        const { arts, notes } = await slideArtOutputs({
+          job,
+          outputs,
+          hero: output,
+          settings,
+          signal,
+          deps,
+          makePhoto: photoOutput,
+          topic,
+        });
+        output.slides = arts;
+        if (notes.length) output.slideNotes = notes;
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        output.slidesSkipped = `Slide pictures failed: ${String(error?.message || error).slice(0, 160)}`;
+      }
+    }
+    return { output };
   } catch (error) {
     if (signal?.aborted) throw error;
     const lastAttempt =
@@ -1018,8 +1109,48 @@ export const squareImageStage = async ({
   }
 };
 
-export const squareBrandStage = async ({ outputs, settings, deps }) =>
-  brandOutput({ outputs, settings, deps, text: outputs.write.banner });
+export const squareBrandStage = async ({ outputs, settings, deps, signal }) => {
+  const result = await brandOutput({
+    outputs,
+    settings,
+    deps,
+    text: outputs.write.banner,
+  });
+  if (!outputs.image?.slides?.length || !result.output?.reel) return result;
+  const { plan } = outputs;
+  let slides;
+  try {
+    const made = await slideBrandOutput({
+      outputs,
+      settings,
+      deps,
+      signal,
+      topic: plan.keyword ? `${plan.title} (${plan.keyword})` : plan.title,
+    });
+    slides = {
+      kept: made.kept,
+      reason: made.reason || null,
+      items: made.items || [],
+      rows: made.rows || [],
+      review: made.review || null,
+      ...(made.kept
+        ? {
+            config: {
+              slides: made.set.slides,
+              transition: made.set.transition,
+            },
+          }
+        : {}),
+    };
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    slides = {
+      kept: false,
+      reason: `Slides couldn't be made: ${String(error?.message || error).slice(0, 160)}`,
+    };
+  }
+  return { ...result, output: { ...result.output, slides } };
+};
 
 export const squareDraftStage = async ({ job, outputs, settings, deps }) => {
   const { plan } = outputs;

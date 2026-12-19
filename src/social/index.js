@@ -1,6 +1,6 @@
 import SocialAudio from "../models/socialAudio.js";
 import { BlogToolError } from "../services/mcp/errors.js";
-import { mongoStore } from "../services/mcp/store.js";
+import { cloudinaryUploader, mongoStore } from "../services/mcp/store.js";
 import { downloadTrustedFile } from "../services/mcp/imageInput.js";
 import { publishCrmNotificationSafely } from "../services/crmNotifications.js";
 import { writeAudit } from "../services/audit.js";
@@ -13,6 +13,7 @@ import { createStreamSigner } from "./audio/streamToken.js";
 import { createReelRenderer } from "./reels/renderer.js";
 import { cloudinaryReelStorage } from "./reels/storage.js";
 import { createReelService } from "./reels/reels.js";
+import { createSlideEditor } from "./reels/slideEditor.js";
 import { makeFeedPicture } from "./feedPicture.js";
 import { createPublishScheduler } from "./publishSchedule.js";
 import { publishBlockers, storyWanted, threadsWanted } from "./views.js";
@@ -181,6 +182,8 @@ export const socialServices = async () => {
     renderer,
     storage: cloudinaryReelStorage,
     fetchImage: (media) => trusted(media.imageUrl, 25 * 1024 * 1024),
+    // The real logo file for slide Reels (Settings → images.logo.whiteUrl).
+    fetchLogo: (url) => trusted(url, 5 * 1024 * 1024),
     fetchAudio: (audio) => audioLibrary.readFile(audio),
     kickRender: kick(REEL_RENDER_JOB),
     getSettings,
@@ -432,9 +435,37 @@ export const socialServices = async () => {
     return mongoStore.updateSocialPost(postId, {}, { $set: { seo: result } });
   };
 
+  // Slide Reels in the CRM: previews, a new picture for one slide, and
+  // the single ⇄ slides switch. Paid photos go through the image service
+  // (ledger, budget, daily limit) and are checked by Claude.
+  let paidDeps = null;
+  const slides = createSlideEditor({
+    store: mongoStore,
+    reels,
+    fetchImage: (media) => trusted(media.imageUrl, 25 * 1024 * 1024),
+    fetchLogo: (url) => trusted(url, 5 * 1024 * 1024),
+    getSettings,
+    upload: (buffer, publicId) =>
+      cloudinaryUploader.uploadImage(buffer, { publicId }),
+    paid: async () => {
+      if (paidDeps) return paidDeps;
+      const [{ createClaudeJson }, { createDefaultImageService }] =
+        await Promise.all([
+          import("../content/providers/claude.js"),
+          import("../content/images/index.js"),
+        ]);
+      const getSecret = (name) => contentSettings.getSecret(name);
+      paidDeps = {
+        claudeJson: createClaudeJson({ getSecret }),
+        imageService: createDefaultImageService({ getSecret, getSettings }),
+      };
+      return paidDeps;
+    },
+  });
   services = {
     audioLibrary,
     reels,
+    slides,
     scheduler,
     stories,
     threads,
@@ -544,7 +575,7 @@ export const runScheduledPublishJob = async () => {
 // Reels switched off it waits for audio instead. Approval is still required.
 export const prepareAutomatedReel = async (
   postId,
-  { topic, slot, blogTitle, creative = null } = {},
+  { topic, slot, blogTitle, creative = null, slides = null } = {},
 ) => {
   const { reels } = await socialServices();
   const { contentSettings } = await import("../content/settings.js");
@@ -598,6 +629,39 @@ export const prepareAutomatedReel = async (
         ? "zoom_out"
         : "none";
   const ctx = { auth: { clientId: "content-automation", scopes: [] } };
+  // Multi-slide educational Reel: made by the app from the checked slides;
+  // renders with or without audio. If the slides are refused, the post
+  // keeps the single-picture Reel below.
+  if (slides?.slides?.length) {
+    if (slides.direction)
+      await mongoStore.updateSocialPost(
+        postId,
+        {},
+        { $set: { "campaign.slideDirection": slides.direction } },
+      );
+    try {
+      return await reels.saveReel(
+        {
+          postId,
+          config: {
+            mode: "slides",
+            slides: slides.slides,
+            transition: slides.transition,
+            background: "blur",
+            fadeVideo: false,
+            audioMode: "automatic",
+            audioFade: reelSettings.audioFade !== false,
+          },
+        },
+        ctx,
+      );
+    } catch (error) {
+      console.warn(
+        "social: slide Reel refused, using a single picture:",
+        error?.code || error?.message,
+      );
+    }
+  }
   return reels.saveReel(
     {
       postId,

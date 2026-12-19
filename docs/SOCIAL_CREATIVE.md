@@ -95,4 +95,7 @@ renders eight sample topics in all three frames with placeholder artwork,
 the art prompts and the composite checks (`report.json`, `sheet-feed.jpg`).
 No paid call, nothing stored or published.
 
+Multi-slide educational Reels (2–3 slides, same layout and logo rules):
+[SOCIAL_SLIDES.md](SOCIAL_SLIDES.md).
+
 Tests: `test/contentCreativeV2.test.js`.

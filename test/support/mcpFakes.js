@@ -675,6 +675,7 @@ export const createFakeGraph = (clock) => {
       mediaType,
       caption,
       shareToFeed,
+      thumbOffsetMs,
     }) => {
       graph.calls.createContainer += 1;
       graph.lastShareToFeed = shareToFeed;
@@ -687,6 +688,7 @@ export const createFakeGraph = (clock) => {
         videoUrl,
         mediaType: mediaType || "IMAGE",
         caption,
+        thumbOffsetMs,
       });
       return id;
     },

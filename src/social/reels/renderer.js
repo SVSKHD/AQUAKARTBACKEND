@@ -9,6 +9,8 @@ import {
   SILENCE_MAX_DB,
   buildPreviewArgs,
   buildRenderArgs,
+  buildSlideshowArgs,
+  slideTimeline,
   checkReelProbe,
   expectsAudio,
   measureVolume,
@@ -155,6 +157,118 @@ export const createReelRenderer = ({
             `The audio is silent (loudest ${Number.isFinite(loudness.maxDb) ? loudness.maxDb.toFixed(1) : "-inf"} dB)`,
           );
       }
+      if (problems.length)
+        throw new BlogToolError(
+          "RENDER_INVALID",
+          `The video failed its checks: ${problems.join("; ")}`,
+          { problems, summary },
+        );
+      return { buffer, summary };
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  },
+
+  // Slide Reel: per slide the plate (photo on navy) and the text layer,
+  // the real logo with its place, the transition, the audio or none.
+  // Layers are 1080x1920; other profiles get them scaled. Same checks and
+  // result as render().
+  async renderSlides({
+    slides,
+    logo,
+    transition,
+    audio,
+    config,
+    comment,
+    profile = DEFAULT_PROFILE,
+  }) {
+    const size = profileOf(profile);
+    const dir = await mkdtemp(path.join(tmpRoot, "aquakart-slides-"));
+    try {
+      const prepared = [];
+      for (const [index, slide] of slides.entries()) {
+        const moving = slide.motion && slide.motion !== "still";
+        const scale = moving ? 2 : 1;
+        const platePath = path.join(dir, `plate-${index}.jpg`);
+        await writeFile(
+          platePath,
+          await sharp(slide.plate)
+            .resize(size.width * scale, size.height * scale, { fit: "fill" })
+            .flatten({ background: "#04192B" })
+            .jpeg({ quality: 94, chromaSubsampling: "4:4:4" })
+            .toBuffer(),
+        );
+        const textPath = path.join(dir, `text-${index}.png`);
+        await writeFile(
+          textPath,
+          await sharp(slide.text)
+            .resize(size.width, size.height, { fit: "fill" })
+            .png()
+            .toBuffer(),
+        );
+        prepared.push({
+          platePath,
+          textPath,
+          durationSec: slide.durationSec,
+          motion: slide.motion,
+        });
+      }
+      const k = size.width / 1080;
+      const logoPath = path.join(dir, "logo.png");
+      const logoMeta = await sharp(logo.data).metadata();
+      await writeFile(
+        logoPath,
+        k === 1
+          ? logo.data
+          : await sharp(logo.data)
+              .resize(Math.round(logoMeta.width * k))
+              .png()
+              .toBuffer(),
+      );
+      const even = (v) => Math.round(v * k);
+      let audioPath = null;
+      if (config.audio && audio?.buffer) {
+        audioPath = path.join(dir, `audio.${AUDIO_EXT[audio.format] || "bin"}`);
+        await writeFile(audioPath, audio.buffer);
+      }
+      const outPath = path.join(dir, "reel.mp4");
+      const { total } = slideTimeline(prepared, transition);
+      await run(
+        FFMPEG,
+        buildSlideshowArgs({
+          slides: prepared,
+          logo: { path: logoPath, x: even(logo.x), y: even(logo.y) },
+          transition,
+          config,
+          profile,
+          audioPath,
+          outPath,
+          comment,
+        }),
+        { timeoutMs },
+      );
+      const { size: bytes } = await stat(outPath);
+      const buffer = await readFile(outPath);
+      const { problems, summary } = checkReelProbe(await probe(outPath), {
+        durationSec: total,
+        bytes,
+        buffer,
+        profile,
+        expectAudio: expectsAudio(config),
+        keyframes: await keyframes(outPath),
+      });
+      if (config.audio) {
+        const loudness = await volume(outPath);
+        summary.audioMaxDb = Number.isFinite(loudness.maxDb)
+          ? loudness.maxDb
+          : null;
+        summary.audioMeanDb = Number.isFinite(loudness.meanDb)
+          ? loudness.meanDb
+          : null;
+        if (!(loudness.maxDb > SILENCE_MAX_DB))
+          problems.push("The audio is silent");
+      }
+      summary.slides = slides.length;
       if (problems.length)
         throw new BlogToolError(
           "RENDER_INVALID",

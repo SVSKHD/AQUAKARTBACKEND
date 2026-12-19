@@ -16059,6 +16059,45 @@
         ]
       }
     },
+    "/v1/crm/social-posts/{id}/reel/slides/preview": {
+      "post": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CRM / Social Posts"
+        ]
+      }
+    },
+    "/v1/crm/social-posts/{id}/reel/slides/{slideId}/art": {
+      "post": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CRM / Social Posts"
+        ]
+      }
+    },
+    "/v1/crm/social-posts/{id}/reel/mode": {
+      "put": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CRM / Social Posts"
+        ]
+      }
+    },
     "/v1/crm/social-posts/{id}/reel/render": {
       "post": {
         "description": "",
@@ -19262,6 +19301,14 @@
                         },
                         "social": {
                           "reels": {
+                            "slides": {
+                              "enabled": true,
+                              "count": 2,
+                              "slideSec": null,
+                              "transition": "crossfade",
+                              "transitionSec": 0.8,
+                              "extraPictures": true
+                            },
                             "automatic": true,
                             "durationSec": 10,
                             "audioFade": true,
@@ -19278,6 +19325,12 @@
                           },
                           "threads": {
                             "crossPost": false
+                          },
+                          "creative": {
+                            "editorial": true,
+                            "productReferences": true,
+                            "visualCheck": true,
+                            "maxImageTries": 2
                           },
                           "audio": {
                             "providerOrder": [
@@ -19713,6 +19766,14 @@
                         },
                         "social": {
                           "reels": {
+                            "slides": {
+                              "enabled": true,
+                              "count": 2,
+                              "slideSec": null,
+                              "transition": "crossfade",
+                              "transitionSec": 0.8,
+                              "extraPictures": true
+                            },
                             "automatic": true,
                             "durationSec": 10,
                             "audioFade": true,
@@ -19729,6 +19790,12 @@
                           },
                           "threads": {
                             "crossPost": false
+                          },
+                          "creative": {
+                            "editorial": true,
+                            "productReferences": true,
+                            "visualCheck": true,
+                            "maxImageTries": 2
                           },
                           "audio": {
                             "providerOrder": [
@@ -22403,6 +22470,14 @@
                         },
                         "social": {
                           "reels": {
+                            "slides": {
+                              "enabled": true,
+                              "count": 2,
+                              "slideSec": null,
+                              "transition": "crossfade",
+                              "transitionSec": 0.8,
+                              "extraPictures": true
+                            },
                             "automatic": true,
                             "durationSec": 10,
                             "audioFade": true,
@@ -22419,6 +22494,12 @@
                           },
                           "threads": {
                             "crossPost": false
+                          },
+                          "creative": {
+                            "editorial": true,
+                            "productReferences": true,
+                            "visualCheck": true,
+                            "maxImageTries": 2
                           },
                           "audio": {
                             "providerOrder": [
@@ -22969,6 +23050,14 @@
                         },
                         "social": {
                           "reels": {
+                            "slides": {
+                              "enabled": true,
+                              "count": 2,
+                              "slideSec": null,
+                              "transition": "crossfade",
+                              "transitionSec": 0.8,
+                              "extraPictures": true
+                            },
                             "automatic": true,
                             "durationSec": 10,
                             "audioFade": true,
@@ -22985,6 +23074,12 @@
                           },
                           "threads": {
                             "crossPost": false
+                          },
+                          "creative": {
+                            "editorial": true,
+                            "productReferences": true,
+                            "visualCheck": true,
+                            "maxImageTries": 2
                           },
                           "audio": {
                             "providerOrder": [

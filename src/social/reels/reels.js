@@ -17,6 +17,11 @@ import { errorRecord } from "../../services/mcp/metaErrors.js";
 import { defaultSegment } from "../audio/recommend.js";
 import { REEL_FOLDER } from "./storage.js";
 import { audioView } from "./audioLibrary.js";
+import {
+  composeSlides,
+  normalizeSlides,
+  totalDuration,
+} from "../../content/creative/slides.js";
 import { reelView, reelVideoReady } from "../views.js";
 
 export { reelView, reelVideoReady };
@@ -32,6 +37,11 @@ export { reelView, reelVideoReady };
 // none fits the Reel is silent), manual (a person picked the track) and
 // none (silent on purpose). Silent Reels are allowed unless an administrator
 // switched them off; then a track-less automatic Reel waits for audio.
+// Slide Reels (config.mode "slides", creative/slides.js) never wait for
+// audio: they render silent when no track fits or a track can't be read.
+
+// Slide 1's text has faded in by then: Instagram's cover frame.
+export const SLIDE_COVER_MS = 1500;
 
 const MAX_RENDER_ATTEMPTS = 3;
 const RENDER_LEASE_MS = 15 * 60 * 1000;
@@ -82,6 +92,8 @@ export const createReelService = ({
   log = console,
   // (art media snapshot) → stored 4:5 media snapshot; see feedPicture.js.
   makeFeedMedia = null,
+  // (https url) → Buffer of the real logo file (slide Reels draw it).
+  fetchLogo = null,
 }) => {
   const event = (status, by, note) => ({
     status,
@@ -212,15 +224,33 @@ export const createReelService = ({
       const silentOk = settings.allowSilentPublish !== false;
       const audioMode = requestedMode(config);
       const autoAudio = audioMode === "automatic";
+      // Slide Reels: slides from the request, or the saved ones when only
+      // the audio or the transition changes.
+      const slidesMode = config?.mode === "slides";
+      const savedSlides =
+        post.reel?.config?.mode === "slides" ? post.reel.config : null;
       let input = {
         ...(config || {}),
+        ...(slidesMode
+          ? {
+              slides: config.slides ?? savedSlides?.slides,
+              transition: config.transition ?? savedSlides?.transition,
+            }
+          : {}),
         silentTrack:
           config?.silentTrack ??
           (settings.silentTrack === "none" ? "none" : "aac"),
       };
+      if (slidesMode) {
+        const set = normalizeSlides(input);
+        input = {
+          ...input,
+          durationSec: totalDuration(set.slides, set.transition),
+        };
+      }
       let pick = null;
       if (audioMode === "none") {
-        if (!silentOk)
+        if (!silentOk && !slidesMode)
           throw new BlogToolError(
             "SILENT_REELS_OFF",
             "Silent Reels are switched off in Blog Automation → Settings; pick a track or use automatic audio",
@@ -246,9 +276,9 @@ export const createReelService = ({
         ? await audioLibrary.load(input.audio.audioId).catch(() => null)
         : null;
       const normalized = normalizeReelConfig(input, audio);
-      // Only an automatic Reel with no fitting track while silent Reels are
-      // off waits for audio; otherwise it is rendered silent.
-      const waiting = !normalized.audio && !silentOk;
+      // Only an automatic single Reel with no fitting track while silent
+      // Reels are off waits for audio; otherwise it is rendered silent.
+      const waiting = !normalized.audio && !silentOk && !slidesMode;
       const audioNote =
         autoAudio && !normalized.audio && !waiting ? NO_TRACK_NOTE : null;
       const profile = PROFILE_IDS.includes(settings.profile)
@@ -290,6 +320,18 @@ export const createReelService = ({
               : {}),
             "reel.config": normalized,
             "reel.configHash": hash,
+            "reel.coverOffsetMs": slidesMode ? SLIDE_COVER_MS : null,
+            // Entering slide mode keeps the single-picture settings.
+            ...(slidesMode &&
+            post.format === "reel" &&
+            post.reel?.config &&
+            post.reel.config.mode !== "slides"
+              ? { "reel.singleConfig": post.reel.config }
+              : {}),
+            // Leaving slide mode keeps the slides for the way back.
+            ...(!slidesMode && post.reel?.config?.mode === "slides"
+              ? { "reel.slidesConfig": post.reel.config }
+              : {}),
             "reel.autoAudio": autoAudio,
             "reel.audioMode": audioMode,
             "reel.audioNote": audioNote,
@@ -649,34 +691,89 @@ export const createReelService = ({
         ? post.reel.render.profile
         : await profileSetting();
       try {
-        const config = post.reel.config;
-        if (!config.audio?.audioId && !(await allowSilent()))
+        let config = post.reel.config;
+        const slidesMode = config.mode === "slides";
+        if (!slidesMode && !config.audio?.audioId && !(await allowSilent()))
           throw new BlogToolError(
             "AUDIO_REQUIRED",
             "Pick audio for this Reel; silent Reels are switched off",
           );
         let audio = null;
         if (config.audio?.audioId) {
-          const record = await audioLibrary.load(config.audio.audioId);
-          audio = { buffer: await fetchAudio(record), format: record.format };
+          try {
+            const record = await audioLibrary.load(config.audio.audioId);
+            audio = { buffer: await fetchAudio(record), format: record.format };
+          } catch (error) {
+            // A slide Reel never waits for audio: without its track it is
+            // rendered silent (the note says why).
+            if (!slidesMode) throw error;
+            log.error?.("Reel: slide audio unavailable:", error?.message);
+            config = { ...config, audio: null };
+          }
         }
-        const image = await fetchImage(post.media);
-        // Editorial artwork (creative v2): only the picture area zooms, and
-        // only while the post still shows the artwork it was measured on.
-        const area = post.campaign?.motionArea;
-        const motionArea =
-          area?.mediaId &&
-          String(post.media?.mediaId || "") === String(area.mediaId)
-            ? { top: area.top, height: area.height }
-            : null;
-        const { buffer, summary } = await renderer.render({
-          image,
-          audio,
-          config,
-          profile,
-          motionArea,
-          comment: `aquakart-reel:${postId}:${hash.slice(0, 16)}`,
-        });
+        const comment = `aquakart-reel:${postId}:${hash.slice(0, 16)}`;
+        let rendered;
+        if (slidesMode) {
+          const images = (await getSettings().catch(() => ({})))?.images || {};
+          const logoSettings = images.logo || {};
+          if (!fetchLogo || !logoSettings.whiteUrl)
+            throw new BlogToolError(
+              "LOGO_UNAVAILABLE",
+              "The Aquakart logo isn't configured for slide Reels",
+            );
+          const logo = await fetchLogo(logoSettings.whiteUrl);
+          const arts = [];
+          for (const slide of config.slides)
+            arts.push(
+              await fetchImage({
+                imageUrl: slide.art.url,
+                sha256: slide.art.sha256,
+              }),
+            );
+          const composed = await composeSlides({
+            slides: config.slides,
+            arts,
+            logo,
+            widthPercent: logoSettings.widthPercent || 16,
+            clearSpaceRatio: logoSettings.clearSpaceRatio ?? 0.25,
+            finish: false,
+          });
+          const first = composed[0].layers.logo;
+          rendered = await renderer.renderSlides({
+            slides: config.slides.map((slide, i) => ({
+              plate: composed[i].layers.plate,
+              text: composed[i].layers.text,
+              durationSec: slide.durationSec,
+              motion: slide.motion,
+            })),
+            logo: { data: first.data, x: first.box.x, y: first.box.y },
+            transition: config.transition,
+            audio,
+            config,
+            profile,
+            comment,
+          });
+        } else {
+          const image = await fetchImage(post.media);
+          // Editorial artwork (creative v2): only the picture area zooms,
+          // and only while the post still shows the artwork it was
+          // measured on.
+          const area = post.campaign?.motionArea;
+          const motionArea =
+            area?.mediaId &&
+            String(post.media?.mediaId || "") === String(area.mediaId)
+              ? { top: area.top, height: area.height }
+              : null;
+          rendered = await renderer.render({
+            image,
+            audio,
+            config,
+            profile,
+            motionArea,
+            comment,
+          });
+        }
+        const { buffer, summary } = rendered;
         const stored = await storage.uploadVideo(buffer, {
           publicId: `${REEL_FOLDER}/reel_${postId}_${hash.slice(0, 16)}`,
         });

@@ -26,6 +26,15 @@ export const reelView = (post, audio = null) => {
   return {
     config: post.reel.config || { ...DEFAULT_REEL_CONFIG },
     configHash: post.reel.configHash || null,
+    // Slide Reels: the mode, the cover frame Instagram shows (after the
+    // first slide's text has appeared), whether the other mode is
+    // available and whether a slide can get a new paid photo.
+    mode: post.reel.config?.mode === "slides" ? "slides" : "single",
+    coverOffsetMs: post.reel.coverOffsetMs ?? null,
+    slidesAvailable:
+      post.reel.config?.mode === "slides" ||
+      Boolean(post.reel.slidesConfig?.slides?.length),
+    slidePhotos: Boolean(post.campaign?.slideDirection?.subjects?.length),
     autoAudio: Boolean(post.reel.autoAudio),
     audioMode: audioModeOf(post.reel),
     audioNote: post.reel.audioNote || null,
@@ -275,8 +284,11 @@ export const publishBlockers = (
       code: "INSTAGRAM_NOT_CONFIGURED",
       message: "Instagram publishing is not set up on the server",
     });
+  // Slide Reels never wait for audio: they publish with or without it.
+  const slides = view.reel?.config?.mode === "slides";
   if (
     view.format === "reel" &&
+    !slides &&
     !view.reel?.config?.audio?.audioId &&
     !allowSilentPublish
   )
@@ -285,7 +297,7 @@ export const publishBlockers = (
       message:
         "Pick audio for the Reel: silent Reels are switched off in Blog Automation → Settings",
     });
-  if (view.format === "reel" && view.reel?.audio?.missing)
+  if (view.format === "reel" && !slides && view.reel?.audio?.missing)
     blockers.push({
       code: "AUDIO_UNAVAILABLE",
       message: "The Reel's audio was removed from the library; pick another",
