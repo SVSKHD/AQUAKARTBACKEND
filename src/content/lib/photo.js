@@ -136,9 +136,16 @@ export const generatePhoto = async ({
   maxTries = MAX_TRIES,
   label = "The image provider",
   promptFor = (variation) => buildPhotoPrompt({ scene, variation }),
+  // Creative v2: a later paid try after a rejected picture starts at the
+  // next variation (its own idempotency key).
+  firstVariation = 0,
 }) => {
   const tried = [];
-  for (let variation = 0; variation < maxTries; variation += 1) {
+  for (
+    let variation = firstVariation;
+    variation < firstVariation + maxTries;
+    variation += 1
+  ) {
     const raw = await generate({
       model,
       prompt: promptFor(variation),

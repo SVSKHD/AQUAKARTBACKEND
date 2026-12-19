@@ -661,11 +661,20 @@ export const createReelService = ({
           audio = { buffer: await fetchAudio(record), format: record.format };
         }
         const image = await fetchImage(post.media);
+        // Editorial artwork (creative v2): only the picture area zooms, and
+        // only while the post still shows the artwork it was measured on.
+        const area = post.campaign?.motionArea;
+        const motionArea =
+          area?.mediaId &&
+          String(post.media?.mediaId || "") === String(area.mediaId)
+            ? { top: area.top, height: area.height }
+            : null;
         const { buffer, summary } = await renderer.render({
           image,
           audio,
           config,
           profile,
+          motionArea,
           comment: `aquakart-reel:${postId}:${hash.slice(0, 16)}`,
         });
         const stored = await storage.uploadVideo(buffer, {

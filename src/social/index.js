@@ -544,7 +544,7 @@ export const runScheduledPublishJob = async () => {
 // Reels switched off it waits for audio instead. Approval is still required.
 export const prepareAutomatedReel = async (
   postId,
-  { topic, slot, blogTitle } = {},
+  { topic, slot, blogTitle, creative = null } = {},
 ) => {
   const { reels } = await socialServices();
   const { contentSettings } = await import("../content/settings.js");
@@ -561,15 +561,49 @@ export const prepareAutomatedReel = async (
       },
     },
   );
-  const post = await mongoStore.findSocialPost(postId);
+  let post = await mongoStore.findSocialPost(postId);
   if (!post || post.format === "reel") return { post, unchanged: true };
+  // Editorial artwork (creative v2): remember the picture area of the 9:16
+  // artwork, so a zoom moves only the picture (headline and logo stay).
+  const art = post.reelArtwork?.mediaId ? post.reelArtwork : null;
+  const area = creative?.motionArea;
+  const height = art?.height || 1920;
+  const motion =
+    art && area && Number(area.height) > 0
+      ? {
+          mediaId: String(art.mediaId),
+          top: Math.max(0, Number(area.y) || 0) / height,
+          height: Math.min(1, Number(area.height) / height),
+        }
+      : null;
+  if (creative?.version) {
+    await mongoStore.updateSocialPost(
+      postId,
+      {},
+      {
+        $set: {
+          "campaign.creativeVersion": Number(creative.version) || null,
+          "campaign.composition":
+            String(creative.composition || "").slice(0, 40) || null,
+          ...(motion ? { "campaign.motionArea": motion } : {}),
+        },
+      },
+    );
+    post = await mongoStore.findSocialPost(postId);
+  }
+  const effect =
+    motion && creative.motion === "slow_zoom_in"
+      ? "zoom_in"
+      : motion && creative.motion === "slow_zoom_out"
+        ? "zoom_out"
+        : "none";
   const ctx = { auth: { clientId: "content-automation", scopes: [] } };
   return reels.saveReel(
     {
       postId,
       config: {
         durationSec: reelSettings.durationSec || 10,
-        effect: "none",
+        effect,
         background: "blur",
         fadeVideo: false,
         audioMode: "automatic",

@@ -12,16 +12,34 @@ import {
   similarScene,
 } from "../../lib/photo.js";
 import { MAX_ATTEMPTS } from "../../statuses.js";
+import { buildArtPrompt } from "../../creative/artPrompt.js";
+import {
+  directionFromLegacyConcept,
+  keepKnownCatalogueIds,
+  normalizeDirection,
+} from "../../creative/direction.js";
+import { renderEditorial } from "../../creative/editorial.js";
+import { CREATIVE_VERSION, EDITORIAL_FRAMES } from "../../creative/system.js";
+import {
+  checkArtwork,
+  compositeCheckRows,
+} from "../../creative/visualCheck.js";
 import { StageError, toStageError } from "../blog/stages.js";
 import {
   FESTIVAL_SYSTEM_PROMPT,
   INSTAGRAM_SYSTEM_PROMPT,
   buildCaptionPrompt,
   buildFestivalPrompt,
+  buildFestivalCreativePrompt,
+  buildSquareCreativePrompt,
+  buildStudioCreativePrompt,
   buildStudioPrompt,
   captionSchema,
+  festivalCreativeSchema,
   festivalSchema,
   photoCaptionSchema,
+  squareCreativeSchema,
+  studioCreativeSchema,
   studioSchema,
 } from "./prompts.js";
 
@@ -144,6 +162,8 @@ const photoOutput = async ({
   provider: chosen,
   recent: givenRecent,
   promptFor,
+  references = [],
+  firstVariation = 0,
 }) => {
   const provider =
     chosen === undefined ? photoProviderFor(settings, use) : chosen;
@@ -161,15 +181,21 @@ const photoOutput = async ({
     model = settings.imageGeneration.openai.model;
     // One paid request per job and variation; a retry of this stage gets
     // the stored picture back from the ledger instead of paying again.
-    generate = ({ prompt, variation, signal: requestSignal }) =>
-      deps.imageService.generate({
+    // With catalogue photos (creative v2) the picture is an edit with
+    // those references; otherwise a plain generation.
+    generate = ({ prompt, variation, signal: requestSignal }) => {
+      const request = {
         key: `${job?.key || "job"}:image:v${variation}`,
         jobKey: job?.key || null,
         purpose: PURPOSE[use] || "instagram_square",
         prompt,
         size: reelMode(settings) ? "1024x1536" : "1024x1024",
         signal: requestSignal,
-      });
+      };
+      return references.length
+        ? deps.imageService.edit({ ...request, references })
+        : deps.imageService.generate(request);
+    };
   } else {
     generate = deps.images?.gemini;
     model = settings.instagram.photoModel;
@@ -186,6 +212,7 @@ const photoOutput = async ({
       signal,
       maxTries: provider === "openai" ? 1 : undefined,
       label: PROVIDER_LABEL[provider],
+      firstVariation,
       ...(promptFor ? { promptFor } : {}),
     });
   } catch (error) {
@@ -221,6 +248,9 @@ const photoOutput = async ({
     variation: photo.variation,
     reused: false,
     portrait: provider === "openai" && reelMode(settings),
+    ...(provider === "openai" && references.length
+      ? { references: references.length }
+      : {}),
     ...(provider === "openai"
       ? {
           generationKey: photo.key,
@@ -231,7 +261,283 @@ const photoOutput = async ({
   };
 };
 
+// --- Creative system v2 ------------------------------------------------------
+
+const CREATIVE_DEFAULTS = Object.freeze({
+  editorial: true,
+  productReferences: true,
+  visualCheck: true,
+  maxImageTries: 2,
+});
+
+export const creativeOptions = (settings) => ({
+  ...CREATIVE_DEFAULTS,
+  ...(settings?.social?.creative || {}),
+});
+
+// Editorial layout only for creatives made with the v2 direction and a
+// generated photo (older jobs and illustration fallbacks keep their layout).
+export const isEditorial = (outputs) =>
+  Number(outputs?.write?.creative?.version) >= 2 &&
+  Boolean(outputs?.write?.direction) &&
+  outputs?.image?.kind === "photo";
+
+const artFrame = (settings) =>
+  reelMode(settings) ? EDITORIAL_FRAMES.reel : EDITORIAL_FRAMES.square;
+
+const MAX_REFERENCES = 2;
+
+// Catalogue photos of the products Claude named (catalogueId), as
+// references for GPT Image. A photo that can't be read is skipped.
+export const loadReferences = async ({
+  direction,
+  products = [],
+  deps,
+  log,
+}) => {
+  const byId = new Map(products.map((p) => [String(p.id), p]));
+  const ordered = [...direction.subjects].sort((a, b) =>
+    a.role === b.role ? 0 : a.role === "hero" ? -1 : 1,
+  );
+  const references = [];
+  const used = [];
+  for (const subject of ordered) {
+    if (references.length >= MAX_REFERENCES) break;
+    const product = subject.catalogueId ? byId.get(subject.catalogueId) : null;
+    if (!product?.photoUrl) continue;
+    try {
+      const raw = await deps.download(product.photoUrl);
+      const { default: sharp } = await import("sharp");
+      const buffer = await sharp(raw, { limitInputPixels: 50_000_000 })
+        .rotate()
+        .resize(1024, 1024, { fit: "inside", withoutEnlargement: true })
+        .flatten({ background: "#ffffff" })
+        .jpeg({ quality: 88 })
+        .toBuffer();
+      references.push({ buffer, mimeType: "image/jpeg" });
+      used.push({ productId: product.id, title: product.title });
+    } catch (error) {
+      log?.warn?.(
+        "content-automation: catalogue reference skipped:",
+        error?.message,
+      );
+    }
+  }
+  return { references, used };
+};
+
+// One checked artwork: GPT Image makes it from the direction, Claude checks
+// it; a rejected picture is made again (a new paid request with the
+// problems named) up to maxImageTries, each inside the budget and the daily
+// limit. Every picture rejected is listed; none becomes a post.
+const creativeImageOutput = async ({
+  job,
+  outputs,
+  settings,
+  signal,
+  deps,
+  use,
+  provider,
+  recent,
+  topic,
+}) => {
+  const options = creativeOptions(settings);
+  const { direction } = outputs.write;
+  const frame = artFrame(settings);
+  const chosen =
+    provider === undefined ? photoProviderFor(settings, use) : provider;
+  const { references, used } =
+    options.productReferences && chosen === "openai"
+      ? await loadReferences({
+          direction,
+          products: outputs.plan?.products || [],
+          deps,
+        })
+      : { references: [], used: [] };
+  const tries = options.visualCheck ? options.maxImageTries : 1;
+  const rejected = [];
+  let retryNote = null;
+  for (let attempt = 0; attempt < tries; attempt += 1) {
+    let photo;
+    try {
+      photo = await photoOutput({
+        job,
+        scene: direction.scene,
+        use,
+        settings,
+        signal,
+        deps,
+        provider: chosen,
+        recent,
+        references,
+        firstVariation: attempt,
+        promptFor: (variation) =>
+          buildArtPrompt({
+            direction,
+            frame,
+            variation,
+            references,
+            retryNote,
+          }),
+      });
+    } catch (error) {
+      if (signal?.aborted || attempt === 0) throw error;
+      // A later try refused (budget, daily limit, provider): stop; the
+      // rejected picture is never used.
+      throw permanent(
+        "VISUAL_CHECK_FAILED",
+        `The picture was rejected (${rejected.map((r) => r.failures.join(", ")).join(" | ")}) and no new picture could be made: ${String(error?.message || error).slice(0, 160)}`,
+      );
+    }
+    const common = {
+      ...photo,
+      frame: frame.id,
+      catalogueReferences: used,
+      rejected,
+    };
+    if (!options.visualCheck)
+      return { ...common, check: { skipped: true, passed: null } };
+    let check;
+    try {
+      const buffer = await deps.download(photo.url);
+      check = await checkArtwork({
+        claudeJson: deps.claudeJson,
+        buffer,
+        topic,
+        headline: outputs.write.banner?.headline || null,
+        direction,
+        signal,
+      });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      // The next attempt reuses the stored picture (no new payment).
+      throw new StageError(
+        "VISUAL_CHECK_UNAVAILABLE",
+        `The visual check couldn't run: ${String(error?.message || error).slice(0, 160)}`,
+      );
+    }
+    const summary = {
+      passed: check.passed,
+      score: check.score,
+      failures: check.failures,
+      warnings: check.warnings,
+      problems: check.problems,
+      summary: check.summary,
+      model: check.model,
+    };
+    if (check.passed)
+      return {
+        ...common,
+        check: summary,
+        productBox: check.productBox,
+        detailBox: direction.detail ? check.detailBox : null,
+      };
+    rejected.push({
+      url: photo.url,
+      variation: photo.variation,
+      score: check.score,
+      failures: check.failures,
+    });
+    retryNote = [...check.failures, ...check.problems].join("; ").slice(0, 400);
+  }
+  throw permanent(
+    "VISUAL_CHECK_FAILED",
+    `Rejected by the visual check (${rejected.length} ${rejected.length === 1 ? "picture" : "pictures"}): ${rejected.map((r) => `${r.failures.join(", ")} (score ${r.score}/10)`).join(" | ")}`.slice(
+      0,
+      600,
+    ),
+  );
+};
+
+const storeRendered = async (deps, rendered, folder) => {
+  const hash = sha256(rendered.buffer);
+  const stored = await deps.uploader.uploadImage(rendered.buffer, {
+    publicId: `aquakart/content/${folder}/${hash.slice(0, 32)}`,
+  });
+  return { stored, hash };
+};
+
+// Editorial brand: the same artwork rendered into the post's frames (4:5
+// feed + 9:16 Reel in Reel mode, else the square) with the real WHITE logo
+// file on navy. No extra paid picture.
+const editorialBrandOutput = async ({ outputs, settings, deps, text }) => {
+  const fonts = await deps.checkFonts();
+  if (!fonts.ok)
+    throw permanent(
+      "FONTS_MISSING",
+      `Banner fonts missing: ${fonts.missing.join(", ")}`,
+    );
+  const { logo: logoSettings } = settings.images;
+  const [art, logo] = await Promise.all([
+    deps.download(outputs.image.url),
+    deps.loadLogo(logoSettings.whiteUrl),
+  ]);
+  const common = {
+    art,
+    logo,
+    eyebrow: text.eyebrow,
+    headline: text.headline,
+    subline: text.subline,
+    widthPercent: logoSettings.widthPercent,
+    clearSpaceRatio: logoSettings.clearSpaceRatio,
+    detailBox: outputs.image.detailBox || null,
+    productBox: outputs.image.productBox || null,
+  };
+  const vertical = outputs.image.portrait === true;
+  const main = await renderEditorial({
+    ...common,
+    frame: vertical ? "feed" : "square",
+  });
+  const { stored, hash } = await storeRendered(
+    deps,
+    main,
+    vertical ? "feed" : "square",
+  );
+  let reel = null;
+  if (vertical) {
+    const art9x16 = await renderEditorial({ ...common, frame: "reel" });
+    const saved = await storeRendered(deps, art9x16, "reel-art");
+    reel = {
+      url: saved.stored.secure_url,
+      publicId: saved.stored.public_id,
+      sha256: saved.hash,
+      width: art9x16.width,
+      height: art9x16.height,
+      bytes: art9x16.bytes,
+      layout: art9x16.layout,
+      checks: art9x16.checks,
+    };
+  }
+  return {
+    output: {
+      url: stored.secure_url,
+      publicId: stored.public_id,
+      sha256: hash,
+      width: main.width,
+      height: main.height,
+      bytes: main.bytes,
+      quality: main.quality,
+      layout: main.layout,
+      checks: main.checks,
+      reel,
+    },
+    asset: {
+      kind: "branded",
+      provider: outputs.image.provider,
+      mimeType: "image/jpeg",
+      width: main.width,
+      height: main.height,
+      bytes: main.bytes,
+      sha256: hash,
+      publicId: stored.public_id,
+      url: stored.secure_url,
+    },
+  };
+};
+
 const brandOutput = async ({ outputs, settings, deps, text }) => {
+  if (isEditorial(outputs))
+    return editorialBrandOutput({ outputs, settings, deps, text });
   const fonts = await deps.checkFonts();
   if (!fonts.ok)
     throw permanent(
@@ -365,6 +671,27 @@ export const squareCheckStage = async ({ outputs }) => {
       ok: !problem,
       detail: problem || "Caption within Instagram's rules",
     },
+    // Creative v2: the composite checks the renderer measured, and the
+    // visual check of the artwork. A v2 photo without a passed (or
+    // deliberately switched off) check is never marked ready.
+    ...(brand.layout?.kind === "editorial"
+      ? [
+          ...compositeCheckRows(brand, "Picture"),
+          ...(brand.reel ? compositeCheckRows(brand.reel, "Reel artwork") : []),
+          {
+            id: "visual_check",
+            ok:
+              outputs.image?.check?.passed === true ||
+              outputs.image?.check?.skipped === true,
+            detail:
+              outputs.image?.check?.passed === true
+                ? `Visual check passed (${outputs.image.check.score}/10): ${outputs.image.check.summary || "relevant, right product, prominent"}`
+                : outputs.image?.check?.skipped
+                  ? "Visual check switched off in Settings"
+                  : "Visual check did not pass",
+          },
+        ]
+      : []),
   ];
   const failed = checks.filter((c) => !c.ok);
   if (failed.length)
@@ -372,9 +699,25 @@ export const squareCheckStage = async ({ outputs }) => {
       "VALIDATION_FAILED",
       `Instagram post not ready: ${failed.map((c) => c.detail).join("; ")}`,
     );
-  const warnings = outputs.image?.fallback
-    ? [`No photo, used the blog illustration: ${outputs.image.fallback}`]
-    : [];
+  const warnings = [
+    ...(outputs.image?.fallback
+      ? [`No photo, used the blog illustration: ${outputs.image.fallback}`]
+      : []),
+    ...(outputs.image?.check?.skipped
+      ? [
+          "The visual check is switched off: look at the picture carefully before approving",
+        ]
+      : []),
+    ...(outputs.image?.check?.warnings || []).map((w) => `Visual check: ${w}`),
+    ...(outputs.image?.rejected?.length
+      ? [
+          `${outputs.image.rejected.length} earlier ${outputs.image.rejected.length === 1 ? "picture was" : "pictures were"} rejected by the visual check`,
+        ]
+      : []),
+    ...(brand.checks?.inset?.startsWith?.("dropped")
+      ? ["Detail inset left out: it would have covered the product"]
+      : []),
+  ];
   return { output: { ok: true, checks, warnings } };
 };
 
@@ -453,11 +796,21 @@ const createDraft = async ({
   // the Reel and refresh the research in the CRM.
   const warnings = [];
   if (reelMode(settings) && deps.socialV2) {
+    // Editorial artwork: the Reel may move only the picture area (the
+    // headline and logo stay still) with the motion Claude chose.
+    const creative = isEditorial(outputs)
+      ? {
+          version: CREATIVE_VERSION,
+          composition: outputs.write.direction.composition,
+          motion: outputs.write.direction.motion,
+          motionArea: brand.reel?.layout?.motionArea || null,
+        }
+      : null;
     try {
-      await deps.socialV2.prepareReel(
-        post.postId,
-        campaign || { topic: title },
-      );
+      await deps.socialV2.prepareReel(post.postId, {
+        ...(campaign || { topic: title }),
+        ...(creative ? { creative } : {}),
+      });
     } catch (error) {
       warnings.push(
         `Reel not prepared: ${String(error?.message || error).slice(0, 160)}`,
@@ -495,6 +848,22 @@ export const squarePlanStage = async ({ job, settings, deps }) => {
       `${job.sourceJob} has no banner text or illustration to reuse`,
     );
   const photo = usesPhoto(settings);
+  // Creative v2: the blog's catalogue products (title, category, photo).
+  const creative = photo && creativeOptions(settings).editorial;
+  const productIds = [
+    write.blog.productId,
+    ...(Array.isArray(write.blog.suggestedProductIds)
+      ? write.blog.suggestedProductIds
+      : []),
+  ].filter(Boolean);
+  let products = [];
+  if (creative && productIds.length && deps.repo?.loadProductRefs) {
+    try {
+      products = await deps.repo.loadProductRefs(productIds);
+    } catch {
+      products = [];
+    }
+  }
   return {
     output: {
       sourceJob: job.sourceJob,
@@ -511,6 +880,9 @@ export const squarePlanStage = async ({ job, settings, deps }) => {
       illustrationProvider: image.provider || null,
       illustrationModel: image.model || null,
       photo,
+      creative,
+      products,
+      category: products[0]?.category || null,
       recentScenes: photo ? recentScenesOf(await loadRecent(deps)) : [],
       scheduledFor: source.job.draftBy
         ? new Date(source.job.draftBy).toISOString()
@@ -519,8 +891,48 @@ export const squarePlanStage = async ({ job, settings, deps }) => {
   };
 };
 
+// Creative v2 write: caption + Claude's creative direction.
+const squareCreativeWrite = async ({ plan, signal, deps }) => {
+  const { data, model, usage } = await deps.claudeJson({
+    system: INSTAGRAM_SYSTEM_PROMPT,
+    prompt: buildSquareCreativePrompt(plan),
+    schema: squareCreativeSchema,
+    maxTokens: 6000,
+    effort: "low",
+    timeoutMs: 120 * 1000,
+    signal,
+  });
+  const problem = captionProblem(data.caption);
+  if (problem) throw new StageError("INVALID_CAPTION", problem);
+  const direction = keepKnownCatalogueIds(
+    normalizeDirection(data.direction),
+    plan.products,
+  );
+  if (!direction)
+    throw new StageError(
+      "INVALID_OUTPUT",
+      "Claude's creative direction has no products or scene",
+    );
+  checkScene(direction.scene, plan.recentScenes || []);
+  return {
+    output: {
+      blog: { title: plan.title },
+      banner: plan.banner,
+      caption: data.caption.trim(),
+      altText: data.altText.trim(),
+      scene: direction.scene,
+      direction,
+      creative: { version: CREATIVE_VERSION },
+      model,
+      usage,
+    },
+  };
+};
+
 export const squareWriteStage = async ({ outputs, signal, deps }) => {
   const { plan } = outputs;
+  if (plan.photo && plan.creative)
+    return squareCreativeWrite({ plan, signal, deps });
   const photo = Boolean(plan.photo);
   const { data, model, usage } = await deps.claudeJson({
     system: INSTAGRAM_SYSTEM_PROMPT,
@@ -571,14 +983,26 @@ export const squareImageStage = async ({
   if (!plan.photo || !write.scene) return { output: reuseIllustration(plan) };
   try {
     return {
-      output: await photoOutput({
-        job,
-        scene: write.scene,
-        use: "instagram",
-        settings,
-        signal,
-        deps,
-      }),
+      output: write.direction
+        ? await creativeImageOutput({
+            job,
+            outputs,
+            settings,
+            signal,
+            deps,
+            use: "instagram",
+            topic: plan.keyword
+              ? `${plan.title} (${plan.keyword})`
+              : plan.title,
+          })
+        : await photoOutput({
+            job,
+            scene: write.scene,
+            use: "instagram",
+            settings,
+            signal,
+            deps,
+          }),
     };
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -645,7 +1069,7 @@ export const instagramSquareChannel = Object.freeze({
 
 // --- instagram_festival ----------------------------------------------------
 
-export const festivalPlanStage = async ({ job, deps }) => {
+export const festivalPlanStage = async ({ job, settings, deps }) => {
   const festival = job.festival;
   if (!festival?.name || !festival?.date)
     throw permanent("FESTIVAL_MISSING", `${job.key} has no festival details`);
@@ -658,14 +1082,58 @@ export const festivalPlanStage = async ({ job, deps }) => {
         note: festival.note || null,
       },
       title: `${festival.name} ${festival.date.slice(0, 4)} greeting`,
+      creative: creativeOptions(settings).editorial,
       recentScenes: recentScenesOf(recent),
       scheduledFor: job.draftBy ? new Date(job.draftBy).toISOString() : null,
     },
   };
 };
 
+const festivalCreativeWrite = async ({ plan, signal, deps }) => {
+  const { data, model, usage } = await deps.claudeJson({
+    system: FESTIVAL_SYSTEM_PROMPT,
+    prompt: buildFestivalCreativePrompt({
+      festival: plan.festival,
+      year: plan.festival.date.slice(0, 4),
+      recentScenes: plan.recentScenes || [],
+    }),
+    schema: festivalCreativeSchema,
+    maxTokens: 6000,
+    effort: "low",
+    timeoutMs: 120 * 1000,
+    signal,
+  });
+  const problem = captionProblem(data.caption);
+  if (problem) throw new StageError("INVALID_CAPTION", problem);
+  const direction = normalizeDirection(data.direction);
+  if (!direction)
+    throw new StageError(
+      "INVALID_OUTPUT",
+      "Claude's creative direction has no subjects or scene",
+    );
+  checkScene(direction.scene, plan.recentScenes || []);
+  return {
+    output: {
+      blog: { title: plan.title },
+      banner: {
+        eyebrow: data.eyebrow.trim(),
+        headline: data.headline.trim(),
+        subline: data.subline.trim(),
+      },
+      caption: data.caption.trim(),
+      altText: data.altText.trim(),
+      scene: direction.scene,
+      direction,
+      creative: { version: CREATIVE_VERSION },
+      model,
+      usage,
+    },
+  };
+};
+
 export const festivalWriteStage = async ({ outputs, signal, deps }) => {
   const { plan } = outputs;
+  if (plan.creative) return festivalCreativeWrite({ plan, signal, deps });
   const { data, model, usage } = await deps.claudeJson({
     system: FESTIVAL_SYSTEM_PROMPT,
     prompt: buildFestivalPrompt({
@@ -706,14 +1174,24 @@ export const festivalImageStage = async ({
   signal,
   deps,
 }) => ({
-  output: await photoOutput({
-    job,
-    use: "festivals",
-    scene: outputs.write.scene,
-    settings,
-    signal,
-    deps,
-  }),
+  output: outputs.write.direction
+    ? await creativeImageOutput({
+        job,
+        outputs,
+        settings,
+        signal,
+        deps,
+        use: "festivals",
+        topic: `${outputs.plan.festival.name} greeting (${outputs.plan.festival.date})`,
+      })
+    : await photoOutput({
+        job,
+        use: "festivals",
+        scene: outputs.write.scene,
+        settings,
+        signal,
+        deps,
+      }),
 });
 
 export const festivalDraftStage = async ({ job, outputs, settings, deps }) => {
@@ -781,13 +1259,18 @@ const studioConcept = (concept) => ({
   people: String(concept.people || "").trim() || null,
   caption: String(concept.caption || "").trim(),
   altText: String(concept.altText || "").trim(),
+  // Creative v2 concepts carry Claude's direction; older ones get one built
+  // from their subjects (null when they have none: the older layout).
+  direction:
+    normalizeDirection(concept.direction) ||
+    directionFromLegacyConcept(concept),
 });
 
 // Claude asks per write attempt: a scene too close to a recent post is
 // asked for again once, with that post named, before the attempt fails.
 const STUDIO_SCENE_ASKS = 2;
 
-export const studioPlanStage = async ({ job, deps }) => {
+export const studioPlanStage = async ({ job, settings, deps }) => {
   const request = job.studio || {};
   let blog = null;
   if (request.blogId) {
@@ -798,6 +1281,9 @@ export const studioPlanStage = async ({ job, deps }) => {
       id: String(row._id),
       title: row.title || null,
       shortDescription: row.shortDescription || row.summary || null,
+      productIds: [row.product, ...(row.relatedProducts || [])]
+        .filter(Boolean)
+        .map(String),
     };
   }
   const topic = String(request.topic || blog?.title || "").trim();
@@ -806,8 +1292,24 @@ export const studioPlanStage = async ({ job, deps }) => {
   const concept = request.concept?.scene
     ? studioConcept(request.concept)
     : null;
+  // Creative v2 unless switched off, or a "same concept" requeue of an
+  // older concept that has nothing to build a direction from.
+  const creative =
+    creativeOptions(settings).editorial &&
+    (!concept || Boolean(concept.direction));
+  let products = [];
+  if (creative && blog?.productIds?.length && deps.repo?.loadProductRefs) {
+    try {
+      products = await deps.repo.loadProductRefs(blog.productIds);
+    } catch {
+      products = [];
+    }
+  }
   return {
     output: {
+      creative,
+      products,
+      category: products[0]?.category || null,
       title: (concept?.headline || topic).slice(0, 150),
       topic,
       blog,
@@ -826,6 +1328,47 @@ export const studioWriteStage = async ({ outputs, signal, deps }) => {
   let concept = plan.concept;
   let model = null;
   let usage = null;
+  if (!concept && plan.creative) {
+    const recentScenes = plan.recentScenes || [];
+    let avoid = null;
+    for (let ask = 1; ask <= STUDIO_SCENE_ASKS; ask += 1) {
+      const result = await deps.claudeJson({
+        system: INSTAGRAM_SYSTEM_PROMPT,
+        prompt: buildStudioCreativePrompt({
+          topic: plan.topic,
+          blog: plan.blog,
+          note: plan.note,
+          products: plan.products || [],
+          category: plan.category,
+          recentScenes,
+          avoid,
+        }),
+        schema: studioCreativeSchema,
+        maxTokens: 6000,
+        effort: "low",
+        timeoutMs: 120 * 1000,
+        signal,
+      });
+      const direction = keepKnownCatalogueIds(
+        normalizeDirection(result.data.direction),
+        plan.products || [],
+      );
+      if (!direction)
+        throw new StageError(
+          "INVALID_OUTPUT",
+          "Claude's creative direction has no products or scene",
+        );
+      concept = {
+        ...studioConcept({ ...result.data, scene: direction.scene }),
+        direction,
+      };
+      ({ model, usage } = result);
+      const similar = similarScene(concept.scene, recentScenes);
+      if (!similar) break;
+      if (ask === STUDIO_SCENE_ASKS) checkScene(concept.scene, recentScenes);
+      avoid = similar.scene;
+    }
+  }
   if (!concept) {
     const recentScenes = plan.recentScenes || [];
     let avoid = null;
@@ -869,8 +1412,18 @@ export const studioWriteStage = async ({ outputs, signal, deps }) => {
       caption: concept.caption,
       altText: concept.altText,
       scene: concept.scene,
-      subjects: concept.subjects,
-      people: concept.people,
+      ...(plan.creative && concept.direction
+        ? {
+            // Shown in the studio queue like older concepts.
+            subjects: concept.direction.subjects.map((s) => ({
+              name: s.name,
+              look: s.look,
+            })),
+            people: concept.direction.people,
+            direction: concept.direction,
+            creative: { version: CREATIVE_VERSION },
+          }
+        : { subjects: concept.subjects, people: concept.people }),
       conceptReused: Boolean(plan.concept),
       model: model || (plan.concept ? "reused" : null),
       usage,
@@ -885,26 +1438,39 @@ export const studioImageStage = async ({
   signal,
   deps,
 }) => ({
-  output: await photoOutput({
-    job,
-    use: "studio",
-    scene: outputs.write.scene,
-    settings,
-    signal,
-    deps,
-    provider: studioProviderFor(settings),
-    // The products the concept is about lead the GPT Image prompt.
-    promptFor: (variation) =>
-      buildStudioPhotoPrompt({
+  output: outputs.write.direction
+    ? await creativeImageOutput({
+        job,
+        outputs,
+        settings,
+        signal,
+        deps,
+        use: "studio",
+        provider: studioProviderFor(settings),
+        // Staff asked for this picture: no "too like a recent post" check.
+        recent: [],
+        topic: outputs.plan.topic,
+      })
+    : await photoOutput({
+        job,
+        use: "studio",
         scene: outputs.write.scene,
-        subjects: outputs.write.subjects,
-        people: outputs.write.people,
-        variation,
+        settings,
+        signal,
+        deps,
+        provider: studioProviderFor(settings),
+        // The products the concept is about lead the GPT Image prompt.
+        promptFor: (variation) =>
+          buildStudioPhotoPrompt({
+            scene: outputs.write.scene,
+            subjects: outputs.write.subjects,
+            people: outputs.write.people,
+            variation,
+          }),
+        // Staff asked for this picture: no "too like a recent post" check that
+        // would throw away a picture already paid for.
+        recent: [],
       }),
-    // Staff asked for this picture: no "too like a recent post" check that
-    // would throw away a picture already paid for.
-    recent: [],
-  }),
 });
 
 export const studioDraftStage = async ({ job, outputs, settings, deps }) => {

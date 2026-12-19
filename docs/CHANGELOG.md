@@ -18,6 +18,23 @@ tests, or docs:
 - Limitations/follow-up: ... (or None).
 ```
 
+## 2026-12-19
+
+### Social creative system v2: creative direction, editorial navy layout, visual check, still-text Reel motion
+
+- Request/problem: user wants the automated social pictures (blog posts, festivals, Image studio) to look like a premium Aquakart campaign: Claude chooses a topic-aware composition, products shown accurately (catalogue references), people only when needed, a dark navy editorial layout with the headline left and the real logo right, a visual check before a picture is ready, aspect-aware 1:1 / 4:5 / 9:16 output and Reel motion that keeps text and logo still, without changing blog banners, approvals, publishing, cleanup or cost controls.
+- Changes/result:
+  - New `src/content/creative/`: `system.js` (version 2, palette, 8 composition styles, product look library, frames), `direction.js` (Claude direction schema/prompt block, normaliser, catalogue-id filter, legacy concept conversion), `artPrompt.js` (aspect-aware GPT Image prompt, no text/logos, people only when needed, retry notes), `editorial.js` (sharp renderer: artwork fading into navy, optional detail inset cut from the same artwork, eyebrow/serif headline/rule/subline left, real logo right; measures logo integrity, text contrast and safe margins), `visualCheck.js` (Claude vision check with pass/fail rules and product/detail boxes; composite check rows).
+  - Instagram stages (`channels/instagram/stages.js`, `prompts.js`): v2 write/image/brand/validate for square, festival and studio channels; catalogue photos sent as references (OpenAI edits, max 2); rejected pictures re-made up to `social.creative.maxImageTries` (default 2) with new ledger keys; blog posts fall back to the illustration, festival/studio fail with `VISUAL_CHECK_FAILED`; validate adds logo/contrast/safe-margin/visual-check rows. Older jobs/concepts keep their layout (`isEditorial`).
+  - `repo.loadProductRefs`; `loadBlogForBanner` also reads `product`/`relatedProducts`. `claudeJson` accepts images. `banner.js` exports its text helpers and takes an optional line spacing (banners unchanged).
+  - Settings `social.creative` (`editorial`, `productReferences`, `visualCheck`, `maxImageTries` 1-3).
+  - Reels: `campaign.creativeVersion/composition/motionArea` on SocialPost; `prepareAutomatedReel` sets the zoom Claude chose for editorial artwork; `motionRegion` + region-only zoompan/overlay in `ffmpeg.js` (renderer passes `motionArea` only while the post shows that artwork).
+  - Image studio view: `concept.direction`, `concept.creativeVersion`, `visualCheck` (score, warnings, rejected pictures), `catalogueReferences`.
+  - `src/scripts/creative-samples.js`: offline render of 8 sample topics in 3 frames with placeholder art.
+- Files: `src/content/creative/{system,direction,artPrompt,editorial,visualCheck}.js`, `src/content/channels/instagram/{stages,prompts}.js`, `src/content/channels/blog/repo.js`, `src/content/lib/{banner,photo}.js`, `src/content/providers/claude.js`, `src/content/settings.js`, `src/content/studio.js`, `src/models/socialPost.js`, `src/social/index.js`, `src/social/reels/{ffmpeg,renderer,reels}.js`, `src/scripts/creative-samples.js`, `test/contentCreativeV2.test.js` (new, 14), `test/contentInstagramPhotos.test.js`, `test/contentImageStudio.test.js` (pinned to the earlier layout), `docs/SOCIAL_CREATIVE.md`, `docs/PROJECT_MAP.md`, `docs/IMAGE_GENERATION.md`.
+- Validation: `node --test test/content*.test.js test/social*.test.js test/mcpSocialDrafts.test.js test/mcpInstagram.test.js` → 334 tests, 315 pass, 0 fail, 19 cancelled (all in `contentOpenAIImages.test.js`, same on main: one test stalls without network; the file passes 22/22 with `--test-skip-pattern="timeout after sending"`). `node src/scripts/creative-samples.js` → 8 topics × 3 frames, all composite checks pass. Real FFmpeg render of a 9:16 editorial Reel with zoom: text band difference between first and last frame 0.63 (encoding noise) vs 7.3 in the picture area. No Claude, GPT Image or Cloudinary call was made; nothing was published.
+- Limitations/follow-up: the Claude visual check and GPT Image prompts were not run live (no paid calls; Anthropic/OpenAI/Cloudinary unreachable here); sample renders use placeholder artwork and a stand-in logo. Each check is one extra Claude call with an image; a rejected picture costs one more paid picture (at most `maxImageTries`). The studio's pre-queue cost estimate doesn't include reference images. CRM shows the new fields only after the CRM update.
+
 ## 2026-12-16
 
 ### Threads: connection from the stored token, renewal, Meta callbacks, cross-posting

@@ -464,6 +464,16 @@ const SocialPostSchema = new mongoose.Schema(
       },
       reelMediaId: String,
       reelPermalink: String,
+      // Creative system v2: style and Reel motion Claude chose, and the part
+      // of the 9:16 artwork (fractions of its height) a zoom may move so the
+      // headline and logo stay still; only for that artwork (mediaId).
+      creativeVersion: Number,
+      composition: String,
+      motionArea: {
+        mediaId: String,
+        top: Number,
+        height: Number,
+      },
       storyMediaId: String,
       threadsMediaId: String,
       threadsPermalink: String,

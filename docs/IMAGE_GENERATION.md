@@ -237,6 +237,14 @@ Queue actions:
   picture is made again), `new_concept` asks Claude again. Each is one paid
   picture.
 
+## Creative system v2
+
+Instagram, festival and Image studio pictures follow the creative system in
+[SOCIAL_CREATIVE.md](SOCIAL_CREATIVE.md): Claude's creative direction, catalogue
+photos as references (`edit`), a Claude visual check before a picture is used
+and up to `social.creative.maxImageTries` paid pictures per job, each through
+this service's budget and ledger.
+
 ## Not built yet
 
 - MCP tools for paid generation (generate / edit / usage / status): needs a

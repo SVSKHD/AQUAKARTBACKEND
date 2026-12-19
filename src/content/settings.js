@@ -258,6 +258,17 @@ export const DEFAULT_SETTINGS = Object.freeze({
     // caption (shortened to 500 characters when needed). Off by default; a
     // post's own "Also post to Threads" tick wins.
     threads: { crossPost: false },
+    // Creative system v2 (src/content/creative): Claude's creative direction,
+    // the editorial navy layout, catalogue photos as references and a visual
+    // check before a picture becomes a post. maxImageTries: paid pictures a
+    // job may make when the check rejects one (each inside the image budget
+    // and daily limit; 1 = never a second picture).
+    creative: {
+      editorial: true,
+      productReferences: true,
+      visualCheck: true,
+      maxImageTries: 2,
+    },
     audio: { providerOrder: ["aureon", "cloudinary"], importHosts: [] },
     cleanup: {
       enabled: true,
@@ -488,6 +499,12 @@ export const settingsSchema = z
               ),
           )
           .max(20),
+      }),
+      creative: z.strictObject({
+        editorial: z.boolean(),
+        productReferences: z.boolean(),
+        visualCheck: z.boolean(),
+        maxImageTries: z.number().int().min(1).max(3),
       }),
       cleanup: z.strictObject({
         enabled: z.boolean(),

@@ -94,7 +94,16 @@ const escapeMarkup = (value) =>
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
 
-const renderText = async ({ text, font, size, color, width }) => {
+// spacing: extra line spacing as a share of the size (0.1 for the banners;
+// the editorial social layout uses tighter lines).
+const renderText = async ({
+  text,
+  font,
+  size,
+  color,
+  width,
+  spacing = 0.1,
+}) => {
   const { data, info } = await sharp({
     text: {
       text: `<span foreground="${color}">${escapeMarkup(text)}</span>`,
@@ -103,7 +112,7 @@ const renderText = async ({ text, font, size, color, width }) => {
       width,
       wrap: "word",
       rgba: true,
-      spacing: Math.round(size * 0.1),
+      spacing: Math.round(size * spacing),
     },
   })
     .png()
@@ -121,9 +130,17 @@ const fitText = async ({
   start,
   min,
   step,
+  spacing,
 }) => {
   for (let size = start; size >= min; size -= step) {
-    const rendered = await renderText({ text, font, size, color, width });
+    const rendered = await renderText({
+      text,
+      font,
+      size,
+      color,
+      width,
+      spacing,
+    });
     if (rendered.height <= maxHeight && rendered.width <= width)
       return { ...rendered, size };
   }
@@ -823,3 +840,6 @@ export const checkFonts = async ({ execFileImpl = execFile } = {}) => {
   });
   return { ok: missing.length === 0, missing, fontconfig };
 };
+
+// Shared with the editorial social layout (src/content/creative/editorial.js).
+export { escapeMarkup, fitText, renderText };
