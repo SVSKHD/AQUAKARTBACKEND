@@ -198,3 +198,5 @@ Times are stored in UTC; the CRM shows Asia/Kolkata.
 No FFmpeg runs in the unit tests. `test/socialReelsM1.test.js` covers V3 M1 (profiles, checks, audio modes, recovery, lease owners, fresh attempts, error details, publish states, Story verification); `test/media/` runs real FFmpeg in Docker.
 
 V2 (Aureon library, Stories, SEO, cleanup, campaigns): see [SOCIAL_V2.md](SOCIAL_V2.md).
+
+Direct Aureon Music API (music mixed into the silent Reel, silent fallback): see [SOCIAL_MUSIC.md](SOCIAL_MUSIC.md).

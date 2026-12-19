@@ -281,6 +281,48 @@ export const createReelRenderer = ({
     }
   },
 
+  // A finished MP4 made elsewhere (Aureon Music's mix of our silent Reel):
+  // the same FFprobe, keyframe and loudness checks as our own renders.
+  // Returns { problems, summary }; never throws for a bad file.
+  async inspect(buffer, { durationSec, profile = DEFAULT_PROFILE }) {
+    const dir = await mkdtemp(path.join(tmpRoot, "aquakart-reel-"));
+    try {
+      const file = path.join(dir, "mixed.mp4");
+      await writeFile(file, buffer);
+      let probed;
+      try {
+        probed = await probe(file);
+      } catch (error) {
+        return {
+          problems: [
+            `The file couldn't be read (${error?.message || "ffprobe failed"})`,
+          ],
+          summary: null,
+        };
+      }
+      const { problems, summary } = checkReelProbe(probed, {
+        durationSec,
+        bytes: buffer.length,
+        buffer,
+        profile,
+        expectAudio: true,
+        keyframes: await keyframes(file).catch(() => null),
+      });
+      const loudness = await volume(file).catch(() => ({ maxDb: null }));
+      summary.audioMaxDb = Number.isFinite(loudness.maxDb)
+        ? loudness.maxDb
+        : null;
+      summary.audioMeanDb = Number.isFinite(loudness.meanDb)
+        ? loudness.meanDb
+        : null;
+      if (!(loudness.maxDb > SILENCE_MAX_DB))
+        problems.push("The music is silent or couldn't be measured");
+      return { problems, summary };
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  },
+
   // Audio Library: an MP3 preview for codecs browsers may not play.
   async transcodePreview(buffer, format) {
     const dir = await mkdtemp(path.join(tmpRoot, "aquakart-audio-"));

@@ -5,6 +5,7 @@ import {
   slidesDigest,
   totalDuration,
 } from "../../content/creative/slides.js";
+import { musicDigest, normalizeMusic } from "./music.js";
 
 // Reel render settings for a social post: the video frame (1080x1920, 30 fps,
 // H.264 + AAC 48 kHz in MP4 with fast start) and the audio clip taken from
@@ -100,6 +101,7 @@ export const DEFAULT_REEL_CONFIG = Object.freeze({
   fadeVideo: false,
   silentTrack: DEFAULT_SILENT_TRACK,
   audio: null,
+  music: null,
 });
 
 const round2 = (value) => Math.round(value * 100) / 100;
@@ -205,6 +207,10 @@ export const normalizeReelConfig = (input = {}, audio = null) => {
       fadeOutSec,
     };
   }
+  // Aureon Music: the silent video is rendered here and Aureon mixes the
+  // track in (src/social/reels/music.js). Never together with a library
+  // clip.
+  const music = clip ? null : normalizeMusic(input.music);
   // Only meaningful without audio; a Reel with a track always has AAC.
   const silentTrack = clip
     ? DEFAULT_SILENT_TRACK
@@ -225,6 +231,7 @@ export const normalizeReelConfig = (input = {}, audio = null) => {
     fadeVideo,
     silentTrack,
     audio: clip,
+    music,
   };
 };
 
@@ -265,6 +272,8 @@ export const reelConfigHash = (config, { imageSha, audioSha }) =>
               fadeOutSec: config.audio.fadeOutSec,
             }
           : null,
+        // Aureon music (absent when none: older hashes are unchanged).
+        ...(config.music ? { music: musicDigest(config.music) } : {}),
       }),
     )
     .digest("hex");

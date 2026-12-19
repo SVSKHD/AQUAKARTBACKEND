@@ -965,6 +965,85 @@
         }
       }
     },
+    "/v1/social/audio/aureon/{trackId}/preview": {
+      "get": {
+        "description": "",
+        "parameters": [
+          {
+            "name": "trackId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "exp",
+            "in": "query",
+            "type": "string"
+          },
+          {
+            "name": "sig",
+            "in": "query",
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "tags": [
+          "Social Audio Stream"
+        ]
+      },
+      "head": {
+        "description": "",
+        "parameters": [
+          {
+            "name": "trackId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "exp",
+            "in": "query",
+            "type": "string"
+          },
+          {
+            "name": "sig",
+            "in": "query",
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "tags": [
+          "Social Audio Stream"
+        ]
+      },
+      "options": {
+        "description": "",
+        "parameters": [
+          {
+            "name": "trackId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "tags": [
+          "Social Audio Stream"
+        ]
+      }
+    },
     "/v1/social/audio/{audioId}/stream": {
       "get": {
         "description": "",
@@ -15835,6 +15914,71 @@
         ]
       }
     },
+    "/v1/crm/social-posts/audio/aureon/status": {
+      "get": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CRM / Social Posts"
+        ]
+      }
+    },
+    "/v1/crm/social-posts/audio/aureon/categories": {
+      "get": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CRM / Social Posts"
+        ]
+      }
+    },
+    "/v1/crm/social-posts/audio/aureon/tracks": {
+      "get": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CRM / Social Posts"
+        ]
+      }
+    },
+    "/v1/crm/social-posts/audio/aureon/tracks/{trackId}": {
+      "get": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CRM / Social Posts"
+        ]
+      }
+    },
+    "/v1/crm/social-posts/audio/aureon/recommend": {
+      "post": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CRM / Social Posts"
+        ]
+      }
+    },
     "/v1/crm/social-posts/audio": {
       "get": {
         "description": "",
@@ -19341,6 +19485,14 @@
                             ],
                             "importHosts": []
                           },
+                          "music": {
+                            "provider": "aureon",
+                            "autoSelect": true,
+                            "silentFallback": true,
+                            "renderWaitSec": 300,
+                            "volume": 1,
+                            "brandTone": "premium, calm, trustworthy"
+                          },
                           "cleanup": {
                             "enabled": true,
                             "dryRun": true,
@@ -19455,6 +19607,11 @@
                               "cloudflare_api_token",
                               "gemini_api_key",
                               "openai_api_key",
+                              "aureon_music_base_url",
+                              "aureon_music_api_key",
+                              "aureon_music_cf_client_id",
+                              "aureon_music_cf_client_secret",
+                              "aureon_music_timeout_seconds",
                               "discord_webhook"
                             ]
                           },
@@ -19473,7 +19630,8 @@
                               "cloudflare",
                               "gemini",
                               "openai",
-                              "discord"
+                              "discord",
+                              "aureon"
                             ]
                           },
                           "secret": {
@@ -19808,6 +19966,14 @@
                             ],
                             "importHosts": []
                           },
+                          "music": {
+                            "provider": "aureon",
+                            "autoSelect": true,
+                            "silentFallback": true,
+                            "renderWaitSec": 300,
+                            "volume": 1,
+                            "brandTone": "premium, calm, trustworthy"
+                          },
                           "cleanup": {
                             "enabled": true,
                             "dryRun": true,
@@ -19922,6 +20088,11 @@
                               "cloudflare_api_token",
                               "gemini_api_key",
                               "openai_api_key",
+                              "aureon_music_base_url",
+                              "aureon_music_api_key",
+                              "aureon_music_cf_client_id",
+                              "aureon_music_cf_client_secret",
+                              "aureon_music_timeout_seconds",
                               "discord_webhook"
                             ]
                           },
@@ -19940,7 +20111,8 @@
                               "cloudflare",
                               "gemini",
                               "openai",
-                              "discord"
+                              "discord",
+                              "aureon"
                             ]
                           },
                           "secret": {
@@ -22428,6 +22600,11 @@
               "cloudflare_api_token",
               "gemini_api_key",
               "openai_api_key",
+              "aureon_music_base_url",
+              "aureon_music_api_key",
+              "aureon_music_cf_client_id",
+              "aureon_music_cf_client_secret",
+              "aureon_music_timeout_seconds",
               "discord_webhook"
             ]
           },
@@ -22631,6 +22808,14 @@
                             ],
                             "importHosts": []
                           },
+                          "music": {
+                            "provider": "aureon",
+                            "autoSelect": true,
+                            "silentFallback": true,
+                            "renderWaitSec": 300,
+                            "volume": 1,
+                            "brandTone": "premium, calm, trustworthy"
+                          },
                           "cleanup": {
                             "enabled": true,
                             "dryRun": true,
@@ -22745,6 +22930,11 @@
                               "cloudflare_api_token",
                               "gemini_api_key",
                               "openai_api_key",
+                              "aureon_music_base_url",
+                              "aureon_music_api_key",
+                              "aureon_music_cf_client_id",
+                              "aureon_music_cf_client_secret",
+                              "aureon_music_timeout_seconds",
                               "discord_webhook"
                             ]
                           },
@@ -22763,7 +22953,8 @@
                               "cloudflare",
                               "gemini",
                               "openai",
-                              "discord"
+                              "discord",
+                              "aureon"
                             ]
                           },
                           "secret": {
@@ -23026,6 +23217,11 @@
               "cloudflare_api_token",
               "gemini_api_key",
               "openai_api_key",
+              "aureon_music_base_url",
+              "aureon_music_api_key",
+              "aureon_music_cf_client_id",
+              "aureon_music_cf_client_secret",
+              "aureon_music_timeout_seconds",
               "discord_webhook"
             ]
           },
@@ -23213,6 +23409,14 @@
                             ],
                             "importHosts": []
                           },
+                          "music": {
+                            "provider": "aureon",
+                            "autoSelect": true,
+                            "silentFallback": true,
+                            "renderWaitSec": 300,
+                            "volume": 1,
+                            "brandTone": "premium, calm, trustworthy"
+                          },
                           "cleanup": {
                             "enabled": true,
                             "dryRun": true,
@@ -23327,6 +23531,11 @@
                               "cloudflare_api_token",
                               "gemini_api_key",
                               "openai_api_key",
+                              "aureon_music_base_url",
+                              "aureon_music_api_key",
+                              "aureon_music_cf_client_id",
+                              "aureon_music_cf_client_secret",
+                              "aureon_music_timeout_seconds",
                               "discord_webhook"
                             ]
                           },
@@ -23345,7 +23554,8 @@
                               "cloudflare",
                               "gemini",
                               "openai",
-                              "discord"
+                              "discord",
+                              "aureon"
                             ]
                           },
                           "secret": {
@@ -23551,7 +23761,8 @@
               "cloudflare",
               "gemini",
               "openai",
-              "discord"
+              "discord",
+              "aureon"
             ]
           },
           {
@@ -23581,7 +23792,8 @@
                         "cloudflare",
                         "gemini",
                         "openai",
-                        "discord"
+                        "discord",
+                        "aureon"
                       ]
                     },
                     "ok": {
