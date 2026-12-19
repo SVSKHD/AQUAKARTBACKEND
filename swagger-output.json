@@ -19296,7 +19296,9 @@
                             "totalUsd": 50,
                             "capUsd": 48,
                             "warnBelowUsd": 5,
-                            "dailyLimit": 10
+                            "dailyLimit": 10,
+                            "weeklyUsd": null,
+                            "monthlyUsd": null
                           }
                         },
                         "social": {
@@ -19761,7 +19763,9 @@
                             "totalUsd": 50,
                             "capUsd": 48,
                             "warnBelowUsd": 5,
-                            "dailyLimit": 10
+                            "dailyLimit": 10,
+                            "weeklyUsd": null,
+                            "monthlyUsd": null
                           }
                         },
                         "social": {
@@ -22287,6 +22291,123 @@
         ]
       }
     },
+    "/v1/crm/content-automation/calendar": {
+      "get": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CRM / Content Automation"
+        ]
+      }
+    },
+    "/v1/crm/content-automation/calendar/overview": {
+      "get": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CRM / Content Automation"
+        ]
+      }
+    },
+    "/v1/crm/content-automation/calendar/budget": {
+      "get": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CRM / Content Automation"
+        ]
+      }
+    },
+    "/v1/crm/content-automation/calendar/forecast": {
+      "get": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CRM / Content Automation"
+        ]
+      }
+    },
+    "/v1/crm/content-automation/calendar/history": {
+      "get": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CRM / Content Automation"
+        ]
+      }
+    },
+    "/v1/crm/content-automation/calendar/festivals": {
+      "get": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CRM / Content Automation"
+        ]
+      }
+    },
+    "/v1/crm/content-automation/calendar/occurrences/skip": {
+      "post": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CRM / Content Automation"
+        ]
+      }
+    },
+    "/v1/crm/content-automation/calendar/occurrences/restore": {
+      "post": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CRM / Content Automation"
+        ]
+      }
+    },
+    "/v1/crm/content-automation/calendar/occurrences/move": {
+      "post": {
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CRM / Content Automation"
+        ]
+      }
+    },
     "/v1/crm/content-automation/secrets/{name}": {
       "put": {
         "tags": [
@@ -22465,7 +22586,9 @@
                             "totalUsd": 50,
                             "capUsd": 48,
                             "warnBelowUsd": 5,
-                            "dailyLimit": 10
+                            "dailyLimit": 10,
+                            "weeklyUsd": null,
+                            "monthlyUsd": null
                           }
                         },
                         "social": {
@@ -23045,7 +23168,9 @@
                             "totalUsd": 50,
                             "capUsd": 48,
                             "warnBelowUsd": 5,
-                            "dailyLimit": 10
+                            "dailyLimit": 10,
+                            "weeklyUsd": null,
+                            "monthlyUsd": null
                           }
                         },
                         "social": {

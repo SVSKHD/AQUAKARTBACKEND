@@ -20,6 +20,47 @@ tests, or docs:
 
 ## 2026-12-19
 
+### Content Calendar: unified calendar, forecasts, festival calendar, budget views and limits
+
+- Request/problem: user wants Blog Automation to become a central Content Calendar. It should cover:
+  - every content type
+  - overview, month, week, day, agenda, pipeline, budget and history views
+  - future jobs for 7/30/60/90 days and custom ranges, without creating records or spending credits
+  - a festival calendar with year-specific and fixed dates
+  - cost forecasting and weekly/monthly limits with 80/95 % alerts
+  - occurrence-level schedule actions that change the real scheduler, with no duplicate scheduler or ledger
+- Changes/result:
+  - New read model, `src/content/calendar/`:
+    - `forecast.js`: projections with the dispatcher's own job keys; existing keys are left out; cost estimates with unknown parts marked unavailable; pipeline labels mapped from existing statuses.
+    - `items.js`: one item shape for jobs, posts, blogs and projections; shared filters.
+    - `service.js`: items, overview, budget, forecast, history and festivals.
+    - `service.js` also has the occurrence actions skip, restore and move.
+    - `sources.js`: the Mongo queries.
+  - Routes `GET /v1/crm/content-automation/calendar{,/overview,/budget,/forecast,/history,/festivals}` (settings.read) and `POST …/calendar/occurrences/{skip,restore,move}` (settings.manage, audited). Controller: `src/controllers/crm/contentCalendar.js`.
+  - Festivals: new optional fields `category`, `recurrence` (`fixed` yearly; `once` is the default for lunar dates), `leadDays`, `postAt`, `style` and `dateSource`. The dispatcher uses the per-festival lead days and post time and the yearly dates. The style is added to Claude's note.
+  - Content jobs: new field `timesPinned`. A job moved in the calendar is no longer moved or dropped by slot setting changes (`untouched` in `queue/mongoStore.js` and the test fake).
+  - Image budget:
+    - New optional limits `weeklyUsd` and `monthlyUsd`. `images/service.js` refuses a paid picture that would pass one (`WEEKLY_LIMIT` / `MONTHLY_LIMIT`) before anything is sent.
+    - New store method `periodSpend` (Mongo and memory).
+    - New HTTP codes for the two limits in `aiHttpErrors` and the social posts controller.
+  - Date helpers `weekStart`, `monthStart` and `monthEnd` moved into `lib/time.js`.
+  - New indexes:
+    - social posts: `publishSchedule.at`, `publishedAt`, `createdAt`
+    - content jobs: `{status, finishedAt}`
+    - image ledger: `day`, `jobKey`
+- Files: `src/content/calendar/*`, `src/controllers/crm/contentCalendar.js`, `src/routes/crm/contentAutomation.js`, `src/content/{dispatcher,settings}.js`, `src/content/lib/time.js`, `src/content/images/{service,store}.js`, `src/content/queue/mongoStore.js`, `src/models/content/{contentJob,imageGeneration}.js`, `src/models/socialPost.js`, `src/controllers/crm/socialPosts.js`, `src/utils/aiHttpErrors.js`, `test/contentCalendar.test.js` (new, 12), `test/support/contentQueueFakes.js`, `docs/CONTENT_CALENDAR.md` (new), `docs/PROJECT_MAP.md`, `swagger-output.json`.
+- Validation:
+  - `node --test test/contentCalendar.test.js`: 12/12 pass.
+  - `npm test`: 936 tests, 917 pass, 0 fail, 19 cancelled. The cancelled tests are the network-dependent `contentOpenAIImages` tests, the same as before.
+  - `npm run swagger` succeeded.
+  - All tests use in-memory records; no provider was called and nothing was published.
+- Limitations/follow-up:
+  - Claude token usage is not recorded, so Claude costs show as unavailable.
+  - LinkedIn is not integrated.
+  - The weekly and monthly limits are checked just before the atomic reserve, so simultaneous requests could pass one by a picture.
+  - Per-festival format, audio and platforms follow Settings → Social media.
+  - Not run against a live database.
+
 ### Multi-slide educational Reels: answer on slide 1, takeaways on slide 2, FFmpeg transitions, CRM slide editing
 
 - Request/problem: user wants automated educational Reels as 2 slides by default (slide 1: topic headline with the concise answer under it; slide 2: 2-3 practical takeaways from the blog with a quiet CTA), Claude writing the words and picture choices, GPT Image making photographs only, all typography, logo and motion by the app/FFmpeg (crossfade, subtle zoom, parallax, gentle text entrance, stationary original logo), 12-15 s with configurable durations, every slide validated, audio never blocking, reuse of artwork before paying for more, and CRM previews/editing/reordering/new picture per slide/transition choice, keeping the single-picture Reel and the approval/publishing flow.

@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { localDate } from "../lib/time.js";
+import {
+  addDays,
+  localDate,
+  monthEnd,
+  monthStart,
+  weekStart,
+} from "../lib/time.js";
 import { openaiEdit, openaiGenerate } from "../providers/openai.js";
 import {
   OPENAI_IMAGE_MODELS,
@@ -87,6 +93,31 @@ export const createImageService = ({
   const configOf = async () => {
     const settings = await getSettings();
     return { settings, gen: settings.imageGeneration };
+  };
+
+  const periodLimitHit = async ({ budget, day, estimatedUsd }) => {
+    if (typeof store.periodSpend !== "function") return null;
+    const limits = [
+      ["week", budget.weeklyUsd, weekStart(day), addDays(weekStart(day), 6)],
+      ["month", budget.monthlyUsd, monthStart(day), monthEnd(day)],
+    ];
+    for (const [name, limit, fromDay, toDay] of limits) {
+      if (typeof limit !== "number") continue;
+      const spend = await store.periodSpend({
+        provider: "openai",
+        fromDay,
+        toDay,
+      });
+      // This request's own claimed row is "reserved" at its estimate, but
+      // not yet in the budget; count it once.
+      const used = spend.spentUsd + spend.reservedUsd;
+      if (used > limit + 1e-9)
+        return {
+          code: name === "week" ? "WEEKLY_LIMIT" : "MONTHLY_LIMIT",
+          message: `The ${name}ly image limit of $${limit} would be passed ($${(used - estimatedUsd).toFixed(2)} used this ${name} + $${estimatedUsd.toFixed(2)} for this picture)`,
+        };
+    }
+    return null;
   };
 
   const validateConfig = async () => {
@@ -310,6 +341,19 @@ export const createImageService = ({
       day,
     });
     if (!claim.claimed) return handleExisting(claim.row);
+
+    // Optional weekly / monthly hard limits (Content Calendar). Checked from
+    // the ledger before the atomic reserve; the cap and the daily limit stay
+    // the atomic guard. A refused request is never sent and costs nothing.
+    const period = await periodLimitHit({
+      budget: gen.budget,
+      day,
+      estimatedUsd,
+    });
+    if (period) {
+      await store.refuse(key, { ...period, billed: "no" });
+      throw new ImageGenerationError(period.code, period.message);
+    }
 
     const held = await store.reserve({
       provider: "openai",
