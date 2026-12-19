@@ -1,5 +1,6 @@
 import sharp from "sharp";
 import { z } from "zod";
+import { validSubject } from "./subjects.js";
 import { COMPOSITIONS } from "./system.js";
 
 // Visual quality check, run before a picture can become a post.
@@ -41,6 +42,18 @@ export const artworkCheckSchema = z.object({
   problems: z.array(z.string().trim().max(200)).max(6),
   productBox: box,
   detailBox: box,
+  // Composition v3: what the layout must keep clear of the dark fade.
+  subjects: z
+    .array(
+      z.object({
+        kind: z.enum(["face", "person", "pet", "product", "other"]),
+        x: z.number(),
+        y: z.number(),
+        width: z.number(),
+        height: z.number(),
+      }),
+    )
+    .max(8),
   summary: z.string().trim().min(5).max(300),
 });
 
@@ -80,6 +93,7 @@ Return:
 - problems: short, concrete problems (empty when none).
 - productBox: the hero product's bounding box as fractions of the picture (x, y, width, height between 0 and 1), or null if not visible.
 - detailBox: ${direction.detail ? `a box (fractions) around "${direction.detail.subject}" for a close-up inset, roughly square and at least 0.12 wide, or null if it isn't clearly visible.` : "null."}
+- subjects: boxes (fractions) of what must stay clearly visible: every face (human or animal) as "face", each whole person as "person", each pet as "pet", the hero product and its key parts as "product", any other key subject as "other". Most important first, at most 8; empty when there is nothing.
 - summary: one sentence on what the picture shows.`;
 };
 
@@ -115,6 +129,7 @@ export const judgeArtwork = (verdict, direction) => {
     summary: verdict.summary,
     productBox: verdict.productBox || null,
     detailBox: verdict.detailBox || null,
+    subjects: (verdict.subjects || []).filter(validSubject).slice(0, 8),
   };
 };
 

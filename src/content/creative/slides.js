@@ -280,6 +280,11 @@ export const composeSlides = async ({
         frame: SLIDE_FRAME,
         anchor: "top",
         logoTop,
+        // The picture check's boxes (photos only; crops have none, and the
+        // renderer then estimates the busy part of the picture).
+        subjects: slide.art?.check?.subjects?.length
+          ? slide.art.check.subjects
+          : null,
       });
     } catch (error) {
       if (error?.code === "TEXT_OVERFLOW")

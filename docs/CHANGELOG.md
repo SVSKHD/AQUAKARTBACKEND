@@ -20,6 +20,19 @@ tests, or docs:
 
 ## 2026-12-19
 
+### Social creative composition v3: bigger photo, lower and shorter fade, subject-aware placement
+
+- Request/problem: user wants the automated social pictures to show about 75 % photograph, the title/description/logo group lower with less empty space at the bottom, the dark fade starting much lower with a shorter smooth ramp, faces, pets and products never darkened needlessly, the same typography, navy and accent colours, title and the original logo in one row, and safe margins for Reels and Stories, for the whole pipeline.
+- Changes/result:
+  - `src/content/creative/subjects.js` (new): subject list from the picture check (plus the product box), a local estimate of the busy area when there are no boxes, the fade curve (`overlayAt`), and `placeArtwork` (scale, zoom up to 1.2×, shift) that keeps weighted faces, products and pets out of the dark part of the fade.
+  - `editorial.js`: composition v3 (`COMPOSITION_VERSION = 3`; `CREATIVE_VERSION` stays 2 for the CRM). Content block anchored to the bottom margin; fade computed from the text block (`fadeFor`), short smootherstep ramp to 86 % navy above the eyebrow, solid behind the headline; inset placed above the words and kept off faces, products and pets; `layout.metrics` (photoArea, photoClear, emptyBelow, subject fates), `layout.fade`, `checks.subjects` (information only).
+  - `system.js`: bottom margins 44/48 px for square/feed, per-frame `fade` settings, 9:16 safe area top 14 %, bottom 20 %, sides 6 % / right 12 % (Reel action column).
+  - Picture check asks Claude for `subjects` (faces, people, pets, products, other); Instagram stages, slide Reels, the slide editor and the samples script pass them on. Slides keep their top-anchored layout and shared logo row.
+  - Measured on 8 photographs (portrait, face low, dog, dog low, cat, sports action, building, still life): text top 0.693 → 0.730 of the height on feed, 0.641 → 0.671 on square, 0.577 → 0.578 on 9:16; fully clear photo 0.46 → 0.59 (feed), 0.42 → 0.53 (square), 0.36 → 0.46 (9:16); empty space below the words 7.3 % → 3.6 % (feed); faces covered 0 % in every case; contrast ≥ 9.4:1; all logo, contrast and margin checks passed.
+- Files: `src/content/creative/{subjects,editorial,system,visualCheck,slides}.js`, `src/content/channels/instagram/{stages,slides}.js`, `src/social/reels/slideEditor.js`, `src/scripts/creative-samples.js`, `test/contentComposition.test.js` (new, 6), `docs/SOCIAL_CREATIVE.md`.
+- Validation: `node --test test/contentComposition.test.js test/contentCreativeV2.test.js test/contentSlides.test.js` → 31 pass; `npm test` → 943 tests, 924 pass, 0 fail, 19 cancelled (network tests, as before). Before/after sheets rendered locally from public sample photographs with hand-marked subject boxes and a stand-in logo (Cloudinary, Anthropic and OpenAI are blocked here); no paid calls, nothing uploaded or published.
+- Limitations/follow-up: the 9:16 frame keeps the bottom 20 % plain navy because the Reel caption and Story reply bar cover it. Subject boxes come from the picture check, which is one Claude call per picture as before (no extra call); pictures checked before this change use the local estimate. A subject at the very bottom of a wide photo (a ball at a player's feet) can still sit in the fade; `checks.subjects` reports it. No existing post is re-rendered.
+
 ### Content Calendar: unified calendar, forecasts, festival calendar, budget views and limits
 
 - Request/problem: user wants Blog Automation to become a central Content Calendar. It should cover:

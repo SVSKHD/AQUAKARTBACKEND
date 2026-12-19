@@ -33,19 +33,56 @@ brand names are ever drawn.
 
 ## Layout (`EDITORIAL_FRAMES`)
 
-| Frame  | Size      | Generated at | Notes                                                                                        |
-| ------ | --------- | ------------ | -------------------------------------------------------------------------------------------- |
-| square | 1000×1000 | 1024×1024    | Non-Reel mode                                                                                |
-| feed   | 1080×1350 | 1024×1536    | The post's picture in Reel mode                                                              |
-| reel   | 1080×1920 | 1024×1536    | Reel and Story; text/logo clear of Instagram's overlays (top 12.5 %, bottom 20 %, sides 6 %) |
+| Frame  | Size      | Generated at | Notes                                               |
+| ------ | --------- | ------------ | --------------------------------------------------- |
+| square | 1000×1000 | 1024×1024    | Non-Reel mode                                       |
+| feed   | 1080×1350 | 1024×1536    | The post's picture in Reel mode                     |
+| reel   | 1080×1920 | 1024×1536    | Reel and Story (one picture serves both, see below) |
 
-Deep navy `#04192B` background; the artwork fills the top and fades into
-navy (no opaque text boxes). Content band below: eyebrow (`#7FE3F5`),
-Playfair headline (white) on the left, the original logo on the right in the
-same band (with its clear space), an aqua rule (`#22C3E6`) and supporting
-text (`#E2EEF5`) underneath. Optional detail inset: a crop of the same
-artwork (no extra paid picture), placed beside the product; left out when it
-would cover the product.
+### Composition v3 (`layout.composition = 3`)
+
+Deep navy `#04192B` background with the photograph on top; no opaque text
+boxes. The content block (eyebrow `#7FE3F5`, Playfair headline in white, an
+aqua rule `#22C3E6`, supporting text `#E2EEF5`) sits at the bottom of the
+frame, ending at the bottom margin (44 px square, 48 px feed). The original
+logo stays on the headline's row, at its right.
+
+- **Photo area.** Everything above the words shows the photograph: about
+  73 % of the height on feed, 67 % on square, 58 % on the 9:16 frame
+  (`layout.metrics.photoArea`); the photo is fully clear down to 59 % /
+  53 % / 46 % (`photoClear`). Composition v2 left 46 % / 42 % / 36 % fully
+  clear.
+- **Fade.** Starts low and is short: it reaches 86 % navy (`textOpacity`)
+  just above the eyebrow, over 13 % of the height on feed/square and 11 % on
+  9:16, with a smootherstep curve (no visible edge), then turns solid behind
+  the headline. Frame settings: `fade` in `src/content/creative/system.js`.
+- **Subjects.** The picture check now returns `subjects`: boxes of faces
+  (people and animals), people, pets, the hero product and other key things.
+  `placeArtwork` (`src/content/creative/subjects.js`) scales, zooms (up to
+  1.2×) and shifts the artwork so the weighted subjects stay out of the dark
+  part of the fade and inside the canvas; faces weigh most, then products and
+  pets. It may also pick a shorter ramp (down to 7 % / 6 %) when that keeps a
+  subject clear. Older verdicts (only `productBox`) and pictures without a
+  check use a local estimate of the busiest area (`estimateSubjects`).
+  `layout.metrics.subjects` reports, per subject, how much the fade covers
+  and how much the edges crop; `checks.subjects` names a face, product or pet
+  left under the dark part. It is information only and never blocks a draft
+  (a ball at the very bottom of a wide photo, say).
+- **Inset.** The optional close-up sits just above the words and is left out
+  when it would touch a face, cover more than 12 % of a product or pet, or be
+  more than a third product.
+- **Contrast.** Every text box is still measured against the composited
+  background (`checks.contrast`, 4.5:1 minimum); the words sit on at least
+  86 % navy.
+
+### Reels and Stories
+
+The 9:16 picture is the Reel's artwork and, for picture posts, the Story
+(a Reel's Story is the Reel video itself), so its safe area is the union of
+both: top 14 % (Story header), bottom 20 % (Reel caption and Story reply
+bar), left 6 %, right 12 % (the Reel's like/comment/share column). The words
+end above the bottom 20 %, so the 9:16 frame keeps that area plain navy;
+feed and square use only their small margins.
 
 Logo: never generated. The configured white logo file is resized with its
 proportions and composited last; the renderer verifies its pixels and

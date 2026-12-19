@@ -442,6 +442,7 @@ const creativeImageOutput = async ({
         check: summary,
         productBox: check.productBox,
         detailBox: direction.detail ? check.detailBox : null,
+        subjects: check.subjects || [],
       };
     rejected.push({
       url: photo.url,
@@ -493,6 +494,9 @@ const editorialBrandOutput = async ({ outputs, settings, deps, text }) => {
     clearSpaceRatio: logoSettings.clearSpaceRatio,
     detailBox: outputs.image.detailBox || null,
     productBox: outputs.image.productBox || null,
+    // Faces, people, pets and products to keep out of the dark fade. Older
+    // jobs have none: the renderer then estimates the busy area itself.
+    subjects: outputs.image.subjects?.length ? outputs.image.subjects : null,
   };
   const vertical = outputs.image.portrait === true;
   const main = await renderEditorial({
