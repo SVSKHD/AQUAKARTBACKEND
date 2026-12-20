@@ -168,9 +168,10 @@ export const buildSquareCreativePrompt = (plan) =>
   `${buildCaptionPrompt({ ...plan, photo: false, creative: true })}${buildDirectionBlock(
     {
       title: plan.title,
-      summary: plan.shortDescription,
+      summary: plan.shortDescription || plan.summary || null,
       keyword: plan.keyword,
       category: plan.category,
+      excerpt: plan.excerpt || null,
       products: plan.products || [],
       recentScenes: plan.recentScenes || [],
       avoid: plan.avoid || null,

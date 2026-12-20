@@ -34,6 +34,13 @@ export const buildArtPrompt = ({
     references.length
       ? `The reference image${references.length > 1 ? "s show" : " shows"} the real catalogue product${references.length > 1 ? "s" : ""}: reproduce ${references.length > 1 ? "their" : "its"} shape, proportions, colours and parts faithfully, but leave out any printed text, labels, stickers and logos.`
       : "",
+    direction.required?.length
+      ? `MUST CLEARLY SHOW (this picture is about the article, not a generic product photo): ${direction.required.map((r) => `${r.name} (${clean(r.look)})`).join("; ")}. Each one sharp, recognisable and in the frame.`
+      : "",
+    direction.required?.length &&
+    !direction.required.some((r) => r.kind === "animal")
+      ? "No animals or pets."
+      : "",
     direction.humanPresence?.needed && direction.people
       ? `Person: ${clean(direction.people)}. The person stands beside or behind the hero product and never covers it; the product stays the visual focus.`
       : "No people, no hands, no faces.",

@@ -5,6 +5,7 @@ import {
   CREATIVE_VERSION,
   productLooksFor,
 } from "./system.js";
+import { requiredSubjects, requiredSubjectsBlock } from "./topics.js";
 
 // Claude's creative direction for one social picture: what the picture must
 // communicate, which composition style, which products (with how they
@@ -73,10 +74,19 @@ export const buildDirectionBlock = ({
   products = [],
   recentScenes = [],
   avoid = null,
+  excerpt = null,
 }) => {
   const looks = productLooksFor(title, summary, keyword, note, category);
+  const required = requiredSubjects({
+    title,
+    keyword,
+    summary,
+    category,
+    excerpt: [note, excerpt].filter(Boolean).join(" "),
+    occasion: occasion ? String(occasion).split("(")[0] : "",
+  });
   return `
-Creative direction ("direction"): before anything is drawn, decide how ONE premium Aquakart advertising picture communicates this topic even without its headline. The artwork is made by an image model, then the headline, supporting text and the real Aquakart logo are added below it on a deep navy (#04192B) background in an editorial magazine-advert layout. The artwork itself never contains text, logos, labels or watermarks.
+Creative direction ("direction"): before anything is drawn, decide how ONE premium Aquakart advertising picture communicates this topic even without its headline. The artwork is made by an image model and shown as a large rounded photo card filling most of the frame; the headline, a short answer and the real Aquakart logo are added later over a short, local navy (#04192B) shade at the bottom of the photo, in an editorial magazine-advert layout. The artwork itself never contains text, logos, labels or watermarks.
 ${category ? `Category: ${category}\n` : ""}${occasion ? `Occasion: ${occasion}\n` : ""}
 - message: the customer problem or educational point the picture must make clear, in one sentence.
 - composition: pick the ONE style that best communicates the message:
@@ -102,7 +112,7 @@ Product looks (how these really look):
 ${bullet(
   looks.map((l) => `${l.name}: ${l.look}`),
   "  (use your knowledge of real Indian water-treatment equipment; keep it plain and accurate)",
-)}`;
+)}${requiredSubjectsBlock(required)}`;
 };
 
 // Normalised direction as stored in stage outputs (null when missing).
@@ -150,6 +160,20 @@ export const normalizeDirection = (direction) => {
     motion: ["slow_zoom_in", "slow_zoom_out"].includes(direction.motion)
       ? direction.motion
       : "still",
+    // Cinematic v3: the topic's required visual subjects (topics.js),
+    // attached by the write stage; kept when a stored direction is read.
+    ...(Array.isArray(direction.required) && direction.required.length
+      ? {
+          required: direction.required
+            .filter((r) => r?.name)
+            .slice(0, 4)
+            .map((r) => ({
+              name: String(r.name).trim(),
+              kind: String(r.kind || "object"),
+              look: String(r.look || "").trim(),
+            })),
+        }
+      : {}),
   };
 };
 

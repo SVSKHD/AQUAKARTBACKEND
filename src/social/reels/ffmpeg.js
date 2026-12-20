@@ -261,6 +261,8 @@ export const SLIDE_XFADE = Object.freeze({
   crossfade: "fade",
   fade_navy: "fadeblack",
   slide: "smoothleft",
+  mask_reveal: "circleopen",
+  wipe_up: "smoothup",
   cut: null,
 });
 
@@ -381,6 +383,194 @@ export const buildSlideshowArgs = ({
     graph.push(
       audioChain(
         audioPath ? audioConfig : { ...audioConfig, audio: null },
+        audioIndex,
+      ),
+    );
+  return [
+    "-hide_banner",
+    "-nostdin",
+    "-loglevel",
+    "error",
+    "-y",
+    ...inputs,
+    "-filter_complex",
+    graph.join(";"),
+    ...outputArgs({ profile, withAudio, d, comment }),
+    outPath,
+  ];
+};
+
+// ---- Cinematic slide Reels (composition v4) ---------------------------
+//
+// Layers per slide, bottom to top:
+//   back       the blurred photo (2x), drifting slowly the other way
+//              (layered parallax)
+//   card       the photo inside the rounded card (alphamerge with the
+//              card mask), eased cinematic zoom or drift with a short
+//              settle at the start of every slide
+//   deco       local scrim, hairline, the detail inset (still)
+//   watermark  the logo at 10 % (still, identical on every slide)
+//   text parts lead, takeaways and the info row, staggered: each fades in
+//              and rises a few pixels with an ease-out curve
+// Slides are joined with xfade (mask transitions keep identical pixels, so
+// the watermark never moves), and the brand layer (aquakart.co.in and the
+// real logo) is overlaid last on the whole Reel: it never moves or fades.
+
+export const CINEMATIC_XFADE = Object.freeze({
+  crossfade: "fade",
+  fade_navy: "fadeblack",
+  slide: "smoothleft",
+  mask_reveal: "circleopen",
+  wipe_up: "smoothup",
+  cut: null,
+});
+const CARD_SETTLE = 0.05; // the card photo settles from 5 % larger
+const SETTLE_SEC = 1.1;
+const PART_RISE_PX = 18;
+const PART_FADE_SEC = 0.6;
+const PART_STAGGER_SEC = 0.28;
+
+// Eased progress 0-1 over the slide (sine in-out), for zoompan (`on`).
+const eased = (last) => `(0.5-0.5*cos(PI*on/${last}))`;
+
+const cardZoom = (motion, last, fps) => {
+  const e = eased(last);
+  const settle = `(1+${CARD_SETTLE}*pow(max(0,1-on/${Math.round(SETTLE_SEC * fps)}),3))`;
+  const base =
+    motion === "zoom_in"
+      ? `(1+0.08*${e})`
+      : motion === "zoom_out"
+        ? `(1.1-0.08*${e})`
+        : motion === "parallax"
+          ? "1.1"
+          : `(1+0.03*${e})`;
+  return `${base}*${settle}`;
+};
+
+export const buildCinematicSlideshowArgs = ({
+  slides, // [{ backPath, cardPath, maskPath, decoPath, watermarkPath, parts: [path], card: {x,y,width,height}, durationSec, motion }]
+  brandPath,
+  transition,
+  config,
+  profile: profileId,
+  audioPath,
+  outPath,
+  comment,
+}) => {
+  const profile = profileOf(profileId);
+  const { fps, width, height } = profile;
+  const xfade = CINEMATIC_XFADE[transition?.type] ?? "fade";
+  const timeline = slideTimeline(slides, {
+    ...transition,
+    type: xfade ? "crossfade" : "cut",
+  });
+  const { starts, overlap, total } = timeline;
+  const d = fixed(total);
+  const withAudio = Boolean(audioPath) || expectsAudio(config);
+  const inputs = [];
+  const loop = (file, len) =>
+    inputs.push("-loop", "1", "-framerate", String(fps), "-t", len, "-i", file);
+  const index = [];
+  let n = 0;
+  for (const slide of slides) {
+    const len = fixed(slide.durationSec);
+    const at = { back: n, card: n + 1, mask: n + 2, deco: n + 3, mark: n + 4 };
+    loop(slide.backPath, len);
+    loop(slide.cardPath, len);
+    loop(slide.maskPath, len);
+    loop(slide.decoPath, len);
+    loop(slide.watermarkPath, len);
+    n += 5;
+    at.parts = slide.parts.map((file) => {
+      loop(file, len);
+      n += 1;
+      return n - 1;
+    });
+    index.push(at);
+  }
+  const brandIndex = n;
+  loop(brandPath, d);
+  const audioIndex = brandIndex + 1;
+  if (audioPath) inputs.push("-i", audioPath);
+  else if (withAudio)
+    inputs.push(
+      "-f",
+      "lavfi",
+      "-t",
+      d,
+      "-i",
+      `anullsrc=channel_layout=stereo:sample_rate=${AUDIO_SAMPLE_RATE}`,
+    );
+
+  const graph = [];
+  slides.forEach((slide, i) => {
+    const at = index[i];
+    const frames = Math.max(2, Math.round(slide.durationSec * fps));
+    const last = frames - 1;
+    const e = eased(last);
+    const { card } = slide;
+    const dir = i % 2 ? -1 : 1;
+    // Back: slow zoom and a sideways drift against the card's movement.
+    graph.push(
+      `[${at.back}:v]zoompan=z='1.06+0.03*${e}':x='(iw-iw/zoom)*(0.5+${0.35 * dir}*(${e}-0.5))':y='(ih-ih/zoom)/2':d=1:s=${width}x${height}:fps=${fps},setsar=1,format=rgba[b${i}]`,
+    );
+    const y =
+      slide.motion === "parallax"
+        ? `(ih-ih/zoom)*(0.7-0.4*${e})`
+        : "(ih-ih/zoom)*0.4";
+    graph.push(
+      `[${at.card}:v]zoompan=z='${cardZoom(slide.motion, last, fps)}':x='(iw-iw/zoom)/2':y='${y}':d=1:s=${card.width}x${card.height}:fps=${fps},setsar=1,format=rgba[c${i}]`,
+      `[${at.mask}:v]scale=${card.width}:${card.height},format=gray[m${i}]`,
+      `[c${i}][m${i}]alphamerge${i === 0 ? ",fade=t=in:st=0:d=0.6:alpha=1" : ""}[cm${i}]`,
+      `[b${i}][cm${i}]overlay=x=${card.x}:y=${card.y}:shortest=1[bc${i}]`,
+      `[${at.deco}:v]format=rgba${i === 0 ? ",fade=t=in:st=0.15:d=0.6:alpha=1" : ""}[d${i}]`,
+      `[bc${i}][d${i}]overlay=0:0:shortest=1[bd${i}]`,
+      `[bd${i}][${at.mark}:v]overlay=0:0:shortest=1[w${i}]`,
+    );
+    // Text parts, staggered once the slide is in view.
+    const start = i === 0 ? 0.5 : overlap + 0.15;
+    let prev = `[w${i}]`;
+    at.parts.forEach((input, k) => {
+      const st = start + k * PART_STAGGER_SEC;
+      const p = `clip((t-${fixed(st)})/${fixed(PART_FADE_SEC)},0,1)`;
+      graph.push(
+        `[${input}:v]format=rgba,fade=t=in:st=${fixed(st)}:d=${fixed(PART_FADE_SEC)}:alpha=1[t${i}_${k}]`,
+        `${prev}[t${i}_${k}]overlay=x=0:y='${PART_RISE_PX}*pow(1-${p},3)':eval=frame:shortest=1[o${i}_${k}]`,
+      );
+      prev = `[o${i}_${k}]`;
+    });
+    graph.push(`${prev}fps=${fps},settb=1/${fps},format=yuv420p[s${i}]`);
+  });
+  let joined = "[s0]";
+  if (slides.length > 1) {
+    if (xfade) {
+      for (let i = 1; i < slides.length; i += 1) {
+        const out = `[x${i}]`;
+        graph.push(
+          `${joined}[s${i}]xfade=transition=${xfade}:duration=${fixed(overlap)}:offset=${fixed(starts[i])}${out}`,
+        );
+        joined = out;
+      }
+    } else {
+      graph.push(
+        `${slides.map((_, i) => `[s${i}]`).join("")}concat=n=${slides.length}:v=1:a=0[x]`,
+      );
+      joined = "[x]";
+    }
+  }
+  const tail = ["overlay=0:0:shortest=1", "setsar=1"];
+  if (config.fadeVideo) {
+    const out = Math.min(0.6, total / 4);
+    tail.push(`fade=t=out:st=${fixed(total - out)}:d=${fixed(out)}`);
+  }
+  tail.push("format=yuv420p");
+  graph.push(`${joined}[${brandIndex}:v]${tail.join(",")}[v]`);
+  if (withAudio)
+    graph.push(
+      audioChain(
+        audioPath
+          ? { ...config, durationSec: total }
+          : { ...config, durationSec: total, audio: null },
         audioIndex,
       ),
     );

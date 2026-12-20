@@ -19451,7 +19451,7 @@
                               "enabled": true,
                               "count": 2,
                               "slideSec": null,
-                              "transition": "crossfade",
+                              "transition": "mask_reveal",
                               "transitionSec": 0.8,
                               "extraPictures": true
                             },
@@ -19474,6 +19474,7 @@
                           },
                           "creative": {
                             "editorial": true,
+                            "layout": "cinematic",
                             "productReferences": true,
                             "visualCheck": true,
                             "maxImageTries": 2
@@ -19932,7 +19933,7 @@
                               "enabled": true,
                               "count": 2,
                               "slideSec": null,
-                              "transition": "crossfade",
+                              "transition": "mask_reveal",
                               "transitionSec": 0.8,
                               "extraPictures": true
                             },
@@ -19955,6 +19956,7 @@
                           },
                           "creative": {
                             "editorial": true,
+                            "layout": "cinematic",
                             "productReferences": true,
                             "visualCheck": true,
                             "maxImageTries": 2
@@ -22774,7 +22776,7 @@
                               "enabled": true,
                               "count": 2,
                               "slideSec": null,
-                              "transition": "crossfade",
+                              "transition": "mask_reveal",
                               "transitionSec": 0.8,
                               "extraPictures": true
                             },
@@ -22797,6 +22799,7 @@
                           },
                           "creative": {
                             "editorial": true,
+                            "layout": "cinematic",
                             "productReferences": true,
                             "visualCheck": true,
                             "maxImageTries": 2
@@ -23375,7 +23378,7 @@
                               "enabled": true,
                               "count": 2,
                               "slideSec": null,
-                              "transition": "crossfade",
+                              "transition": "mask_reveal",
                               "transitionSec": 0.8,
                               "extraPictures": true
                             },
@@ -23398,6 +23401,7 @@
                           },
                           "creative": {
                             "editorial": true,
+                            "layout": "cinematic",
                             "productReferences": true,
                             "visualCheck": true,
                             "maxImageTries": 2

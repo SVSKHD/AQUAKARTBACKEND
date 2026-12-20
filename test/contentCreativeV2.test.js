@@ -571,6 +571,13 @@ test("blog square v2: direction → catalogue reference → checked artwork → 
     "Picture_text_contrast",
     "Picture_safe_margins",
     "Reel artwork_logo_integrity",
+    // Cinematic (composition v4, the default layout).
+    "Picture_text_share",
+    "Picture_visual_share",
+    "Picture_watermark",
+    "Picture_domain",
+    "Picture_corners",
+    "Reel artwork_watermark",
     "visual_check",
     "feed_size",
     "reel_art",
@@ -583,8 +590,10 @@ test("blog square v2: direction → catalogue reference → checked artwork → 
   const { campaign } = world.calls.prepare[0];
   assert.equal(campaign.creative.version, 2);
   assert.equal(campaign.creative.motion, "slow_zoom_in");
-  assert.equal(campaign.creative.motionArea.y, 0);
-  assert.ok(campaign.creative.motionArea.height < 1920 * 0.6);
+  // Cinematic: the photo above the text inside the rounded card.
+  assert.equal(outputs.brand.layout.style, "cinematic");
+  assert.equal(campaign.creative.motionArea.y, 36);
+  assert.ok(campaign.creative.motionArea.height < 1920 * 0.75);
 });
 
 test("a rejected picture is made again once (new key, problems named); never used", async () => {
@@ -698,6 +707,7 @@ test("editorial off keeps the earlier photo layout", async () => {
 test("settings: creative defaults and limits", () => {
   assert.deepEqual(DEFAULT_SETTINGS.social.creative, {
     editorial: true,
+    layout: "cinematic",
     productReferences: true,
     visualCheck: true,
     maxImageTries: 2,
@@ -705,6 +715,9 @@ test("settings: creative defaults and limits", () => {
   const settings = clone(DEFAULT_SETTINGS);
   settings.social.creative.maxImageTries = 4;
   assert.throws(() => validateSettings(settings));
+  const layout = clone(DEFAULT_SETTINGS);
+  layout.social.creative.layout = "poster";
+  assert.throws(() => validateSettings(layout));
 });
 
 // --- Reel motion ------------------------------------------------------------

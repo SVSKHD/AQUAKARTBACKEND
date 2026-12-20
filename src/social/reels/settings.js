@@ -128,7 +128,11 @@ export const normalizeReelConfig = (input = {}, audio = null) => {
     throw invalid("mode", `mode must be one of ${REEL_MODES.join(", ")}`);
   const slideSet =
     mode === "slides"
-      ? normalizeSlides({ slides: input.slides, transition: input.transition })
+      ? normalizeSlides({
+          slides: input.slides,
+          transition: input.transition,
+          layout: input.layout,
+        })
       : null;
   const durationSec = slideSet
     ? number(
@@ -223,7 +227,11 @@ export const normalizeReelConfig = (input = {}, audio = null) => {
   return {
     mode,
     ...(slideSet
-      ? { slides: slideSet.slides, transition: slideSet.transition }
+      ? {
+          slides: slideSet.slides,
+          transition: slideSet.transition,
+          layout: slideSet.layout,
+        }
       : {}),
     durationSec,
     effect: slideSet ? "none" : effect,

@@ -253,6 +253,7 @@ export const createReelService = ({
           ? {
               slides: config.slides ?? savedSlides?.slides,
               transition: config.transition ?? savedSlides?.transition,
+              layout: config.layout ?? savedSlides?.layout,
             }
           : {}),
         silentTrack:
@@ -810,22 +811,45 @@ export const createReelService = ({
             widthPercent: logoSettings.widthPercent || 16,
             clearSpaceRatio: logoSettings.clearSpaceRatio ?? 0.25,
             finish: false,
+            layout: config.layout || "editorial",
           });
           const first = composed[0].layers.logo;
-          rendered = await renderer.renderSlides({
-            slides: config.slides.map((slide, i) => ({
-              plate: composed[i].layers.plate,
-              text: composed[i].layers.text,
-              durationSec: slide.durationSec,
-              motion: slide.motion,
-            })),
-            logo: { data: first.data, x: first.box.x, y: first.box.y },
-            transition: config.transition,
-            audio,
-            config,
-            profile,
-            comment,
-          });
+          rendered =
+            config.layout === "cinematic"
+              ? await renderer.renderCinematicSlides({
+                  slides: config.slides.map((slide, i) => {
+                    const l = composed[i].layers;
+                    return {
+                      back: l.back,
+                      card: l.card,
+                      deco: l.deco,
+                      watermark: l.watermark.layer,
+                      textParts: l.textParts.map((p) => p.layer),
+                      durationSec: slide.durationSec,
+                      motion: slide.motion,
+                    };
+                  }),
+                  brand: composed[0].layers.brand,
+                  transition: config.transition,
+                  audio,
+                  config,
+                  profile,
+                  comment,
+                })
+              : await renderer.renderSlides({
+                  slides: config.slides.map((slide, i) => ({
+                    plate: composed[i].layers.plate,
+                    text: composed[i].layers.text,
+                    durationSec: slide.durationSec,
+                    motion: slide.motion,
+                  })),
+                  logo: { data: first.data, x: first.box.x, y: first.box.y },
+                  transition: config.transition,
+                  audio,
+                  config,
+                  profile,
+                  comment,
+                });
         } else {
           const image = await fetchImage(post.media);
           // Editorial artwork (creative v2): only the picture area zooms,
