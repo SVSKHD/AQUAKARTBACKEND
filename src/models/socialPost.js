@@ -142,6 +142,11 @@ const ReelSchema = new mongoose.Schema(
         ),
         default: null,
       },
+      // Aureon Music (src/social/reels/music.js): { provider: "aureon",
+      // selection: automatic | manual, trackId, startSec, volume, fades,
+      // title, artist }. The silent video is rendered here; Aureon mixes the
+      // track in. null: no Aureon music (audio above, or silent).
+      music: { type: mongoose.Schema.Types.Mixed, default: null },
     },
     configHash: String,
     // Slide Reels: the cover frame (ms) Instagram shows, slide 1 with its
@@ -186,6 +191,10 @@ const ReelSchema = new mongoose.Schema(
       finishedAt: Date,
       lockedUntil: Date,
       error: { type: ErrorSchema, default: undefined },
+      // What happened to the Aureon music of the current video: state
+      // mixed | silent | skipped, the track, the Aureon job, and why a
+      // Reel went out silent. Display and audit only.
+      music: { type: mongoose.Schema.Types.Mixed, default: undefined },
       // The last validation: problems found and the probe summary.
       validation: {
         type: new mongoose.Schema(
@@ -534,6 +543,9 @@ const SocialPostSchema = new mongoose.Schema(
       threadsPermalink: String,
       audio: {
         audioId: String,
+        // "aureon" for Aureon Music tracks (trackId), else the Audio Library.
+        provider: String,
+        trackId: String,
         title: String,
         artist: String,
         licence: String,

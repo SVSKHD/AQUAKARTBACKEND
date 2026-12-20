@@ -57,6 +57,24 @@ export const reelView = (post, audio = null) => {
       startedAt: iso(render.startedAt),
       finishedAt: iso(render.finishedAt),
       error: errorView(render.error),
+      // Aureon Music: mixed (with the track and licence) or silent (why).
+      music:
+        current && render.music?.state
+          ? {
+              provider: render.music.provider || "aureon",
+              state: render.music.state,
+              selection: render.music.selection || null,
+              track: render.music.track || null,
+              startSec: render.music.startSec ?? null,
+              reasons: render.music.reasons || [],
+              step: render.music.step || null,
+              code: render.music.code || null,
+              aureonCode: render.music.aureonCode || null,
+              message: render.music.message || null,
+              problems: render.music.problems || [],
+              finishedAt: iso(render.music.finishedAt),
+            }
+          : null,
       validation: render.validation?.checkedAt
         ? {
             profile: render.validation.profile || null,

@@ -173,6 +173,7 @@ export const slideArtOutputs = async ({
             score: hero.check.score ?? null,
             productBox: validBox(hero.productBox) ? hero.productBox : null,
             detailBox: validBox(hero.detailBox) ? hero.detailBox : null,
+            subjects: hero.subjects || [],
           }
         : null,
     },

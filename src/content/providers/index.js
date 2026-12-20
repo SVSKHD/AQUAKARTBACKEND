@@ -1,4 +1,5 @@
 import { testAnthropic } from "./anthropic.js";
+import { testAureon } from "./aureon.js";
 import { testCloudflare } from "./cloudflare.js";
 import { testGemini } from "./gemini.js";
 import { testDiscord } from "./discord.js";
@@ -12,6 +13,7 @@ export const PROVIDER_TESTS = Object.freeze({
   gemini: testGemini,
   openai: testOpenAI,
   discord: testDiscord,
+  aureon: testAureon,
 });
 
 export const PROVIDERS = Object.keys(PROVIDER_TESTS);

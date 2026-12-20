@@ -13,6 +13,8 @@ import { createStreamSigner } from "./audio/streamToken.js";
 import { createReelRenderer } from "./reels/renderer.js";
 import { cloudinaryReelStorage } from "./reels/storage.js";
 import { createReelService } from "./reels/reels.js";
+import { createReelMusic } from "./reels/music.js";
+import { createAureonMusic } from "./audio/aureonMusic.js";
 import { createSlideEditor } from "./reels/slideEditor.js";
 import { makeFeedPicture } from "./feedPicture.js";
 import { createPublishScheduler } from "./publishSchedule.js";
@@ -167,19 +169,33 @@ export const socialServices = async () => {
     refPattern: AUREON_REF_PATTERN,
     requireMount: process.env.NODE_ENV === "production",
   });
+  const streamSigner = createStreamSigner({
+    secret: () => process.env.JWT_SECRET,
+  });
   const audioLibrary = createAudioLibrary({
     renderer,
     audit,
     aureon,
-    signer: createStreamSigner({ secret: () => process.env.JWT_SECRET }),
+    signer: streamSigner,
     streamUrl: (audioId, { exp, sig }) =>
       `${apiBase()}/v1/social/audio/${audioId}/stream?exp=${exp}&sig=${encodeURIComponent(sig)}`,
     getSettings,
+  });
+  // Aureon Music REST API: licensed music mixed into finished silent Reels.
+  // Key and Cloudflare token stay in the encrypted settings store.
+  const aureonMusic = createAureonMusic({
+    getSecret: (name) => contentSettings.getSecret(name),
+  });
+  const reelMusic = createReelMusic({
+    client: aureonMusic,
+    inspect: (buffer, opts) => renderer.inspect(buffer, opts),
   });
   const reels = createReelService({
     store: mongoStore,
     audioLibrary,
     renderer,
+    music: reelMusic,
+    aureonConfigured: async () => (await aureonMusic.configured()).configured,
     storage: cloudinaryReelStorage,
     fetchImage: (media) => trusted(media.imageUrl, 25 * 1024 * 1024),
     // The real logo file for slide Reels (Settings → images.logo.whiteUrl).
@@ -257,7 +273,19 @@ export const socialServices = async () => {
     const settings = await getSettings().catch(() => ({}));
     let audioSnapshot;
     const audioId = post.reel?.config?.audio?.audioId;
-    if (audioId) {
+    const mixed =
+      post.reel?.render?.music?.state === "mixed"
+        ? post.reel.render.music.track
+        : null;
+    if (mixed?.trackId)
+      audioSnapshot = {
+        provider: "aureon",
+        trackId: mixed.trackId,
+        title: mixed.title || "",
+        artist: mixed.artist || "",
+        licence: mixed.licence?.name || "",
+      };
+    else if (audioId) {
       const record = await SocialAudio.findById(audioId)
         .lean()
         .catch(() => null);
@@ -462,8 +490,19 @@ export const socialServices = async () => {
       return paidDeps;
     },
   });
+  // Signed playback link for an Aureon Music preview (the browser can't
+  // send the CRM token from an <audio> element; the API key stays here).
+  const aureonPreviewUrl = (trackId) => {
+    const { exp, sig } = streamSigner.sign(`aureon:${trackId}`);
+    return `${apiBase()}/v1/social/audio/aureon/${encodeURIComponent(trackId)}/preview?exp=${exp}&sig=${encodeURIComponent(sig)}`;
+  };
   services = {
     audioLibrary,
+    aureonMusic,
+    aureonPreviewUrl,
+    streamSigner,
+    getSettings,
+    findPost: (id) => mongoStore.findSocialPost(id),
     reels,
     slides,
     scheduler,

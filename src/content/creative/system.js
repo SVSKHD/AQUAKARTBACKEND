@@ -187,6 +187,24 @@ export const productLooksFor = (...texts) => {
 // overlays (profile row, caption and buttons on Reels and Stories).
 // `focus` is where the products must sit in the generated picture
 // (fractions of its height), so the prompt and the layout agree.
+// The dark fade above the text (composition v3), in fractions of the frame
+// height: `length` of the smooth ramp (shortened down to `min` only when
+// that keeps a face or product clear), `gap` between the ramp's end and the
+// top of the text, and the overlay opacity reached there (`textOpacity`);
+// it then turns solid navy over the text block.
+const FEED_FADE = Object.freeze({
+  length: 0.13,
+  min: 0.07,
+  gap: 0.012,
+  textOpacity: 0.86,
+});
+const REEL_FADE = Object.freeze({
+  length: 0.11,
+  min: 0.06,
+  gap: 0.01,
+  textOpacity: 0.86,
+});
+
 export const EDITORIAL_FRAMES = Object.freeze({
   square: Object.freeze({
     id: "square",
@@ -195,8 +213,12 @@ export const EDITORIAL_FRAMES = Object.freeze({
     height: 1000,
     providerSize: "1024x1024",
     margin: 64,
+    // Feed posts have no Instagram overlay at the bottom: a smaller bottom
+    // margin brings the text block down (composition v3).
+    marginBottom: 44,
     safe: { top: 0, bottom: 0, left: 0, right: 0 },
-    band: 300, // content band height
+    band: 300, // tallest text block; the block sits at the band's bottom
+    fade: FEED_FADE,
     headline: { start: 64, min: 38 },
     focus: { top: 0.06, bottom: 0.62 },
     maxBytes: 700 * 1024,
@@ -208,8 +230,10 @@ export const EDITORIAL_FRAMES = Object.freeze({
     height: 1350,
     providerSize: "1024x1536",
     margin: 64,
+    marginBottom: 48,
     safe: { top: 0, bottom: 0, left: 0, right: 0 },
     band: 370,
+    fade: FEED_FADE,
     headline: { start: 74, min: 42 },
     focus: { top: 0.06, bottom: 0.6 },
     maxBytes: 1000 * 1024,
@@ -221,9 +245,14 @@ export const EDITORIAL_FRAMES = Object.freeze({
     height: 1920,
     providerSize: "1024x1536",
     margin: 64,
-    // Same fractions as the reel_cover format (images/formats.js).
-    safe: { top: 0.125, bottom: 0.2, left: 0.06, right: 0.06 },
+    // One 9:16 picture serves the Reel and the Story, so its safe area is
+    // the union of both overlays: the Story header (top 14 %), the Reel
+    // caption and Story reply bar (bottom 20 %) and, on the right, the
+    // Reel's like / comment / share column that runs through the lower half
+    // where the headline and logo sit (12 %).
+    safe: { top: 0.14, bottom: 0.2, left: 0.06, right: 0.12 },
     band: 430,
+    fade: REEL_FADE,
     headline: { start: 80, min: 46 },
     focus: { top: 0.12, bottom: 0.6 },
     maxBytes: 1200 * 1024,

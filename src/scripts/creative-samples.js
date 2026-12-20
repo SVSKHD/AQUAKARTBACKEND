@@ -482,6 +482,7 @@ const main = async () => {
         frame: frameId,
         detailBox: direction.detail ? verdict.detailBox : null,
         productBox: verdict.productBox,
+        subjects: verdict.subjects.length ? verdict.subjects : null,
       });
       const file = path.join(out, `${sample.id}-${frameId}.jpg`);
       await writeFile(file, rendered.buffer);

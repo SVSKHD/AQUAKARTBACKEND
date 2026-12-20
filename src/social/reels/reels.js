@@ -9,6 +9,7 @@ import {
   AUDIO_MODES,
   DEFAULT_PROFILE,
   PROFILE_IDS,
+  profileOf,
   audioModeOf,
   normalizeReelConfig,
   reelConfigHash,
@@ -17,6 +18,7 @@ import { errorRecord } from "../../services/mcp/metaErrors.js";
 import { defaultSegment } from "../audio/recommend.js";
 import { REEL_FOLDER } from "./storage.js";
 import { audioView } from "./audioLibrary.js";
+import { musicSettingsOf } from "./music.js";
 import {
   composeSlides,
   normalizeSlides,
@@ -61,6 +63,8 @@ const renderBackoffMs = (attempts) =>
   Math.min(2 ** Math.max(0, attempts - 1) * 60000, 15 * 60000);
 export const NO_TRACK_NOTE =
   "No licensed track in the Audio Library fits this post yet, so the Reel is silent";
+export const AUTO_MUSIC_OFF_NOTE =
+  "Automatic music is switched off in Settings, so the Reel is silent";
 
 // Which audio mode a save asks for. Older callers send autoAudio or just a
 // track (or nothing).
@@ -94,6 +98,10 @@ export const createReelService = ({
   makeFeedMedia = null,
   // (https url) → Buffer of the real logo file (slide Reels draw it).
   fetchLogo = null,
+  // Aureon Music (src/social/reels/music.js) and whether its base URL and
+  // key are stored. Without them automatic Reels use the Audio Library.
+  music = null,
+  aureonConfigured = async () => false,
 }) => {
   const event = (status, by, note) => ({
     status,
@@ -170,6 +178,16 @@ export const createReelService = ({
     return PROFILE_IDS.includes(id) ? id : DEFAULT_PROFILE;
   };
   const topicOf = (post) => post.campaign?.topic || post.title || "";
+  const musicSettings = async () =>
+    musicSettingsOf(await getSettings().catch(() => ({})));
+  // Aureon is the music provider for this Reel: chosen in Settings and set
+  // up (base URL and key stored).
+  const aureonActive = async (settings) =>
+    Boolean(
+      music &&
+      settings.provider === "aureon" &&
+      (await aureonConfigured().catch(() => false)),
+    );
 
   // A track for a Reel the server picks the audio for (automation, or "Pick
   // audio for me"): the best recommendation, with a segment the length of
@@ -257,19 +275,63 @@ export const createReelService = ({
           );
         input = { ...input, audio: null };
       }
-      if (audioMode === "manual" && !input.audio?.audioId)
+      if (
+        audioMode === "manual" &&
+        !input.audio?.audioId &&
+        !input.music?.trackId
+      )
         throw new BlogToolError(
           "VALIDATION_FAILED",
-          "Pick a track from the Audio Library",
+          "Pick a track from the Audio Library or Aureon Music",
           { field: "audio.audioId" },
         );
+      // Aureon Music: a manual pick (config.music.trackId), or automatic
+      // music chosen by Aureon when the video is rendered.
+      const musicSet = await musicSettings();
+      const aureon = await aureonActive(musicSet);
+      let musicNote = null;
+      if (
+        audioMode === "manual" &&
+        input.music?.trackId &&
+        !input.audio?.audioId
+      ) {
+        if (!aureon)
+          throw new BlogToolError(
+            "AUREON_NOT_CONFIGURED",
+            "Aureon Music isn't set up (or Settings use the Audio Library); pick a track from the Audio Library instead",
+          );
+        input = {
+          ...input,
+          audio: null,
+          music: { ...input.music, selection: "manual" },
+        };
+      } else if (audioMode !== "automatic" || input.audio?.audioId) {
+        input = { ...input, music: null };
+      }
       if (autoAudio && !input.audio?.audioId) {
-        pick = await pickAudio(post, Number(input.durationSec) || 10, {
-          fade: input.audioFade !== false,
-        });
-        if (pick) {
-          const { reasons: _reasons, ...clip } = pick;
-          input = { ...input, audio: clip };
+        if (aureon) {
+          input = {
+            ...input,
+            audio: null,
+            music: musicSet.autoSelect
+              ? {
+                  selection: "automatic",
+                  volume: musicSet.volume,
+                  fadeInSec: input.audioFade === false ? 0 : 0.5,
+                  fadeOutSec: input.audioFade === false ? 0 : 1,
+                }
+              : null,
+          };
+          if (!musicSet.autoSelect) musicNote = AUTO_MUSIC_OFF_NOTE;
+        } else {
+          input = { ...input, music: null };
+          pick = await pickAudio(post, Number(input.durationSec) || 10, {
+            fade: input.audioFade !== false,
+          });
+          if (pick) {
+            const { reasons: _reasons, ...clip } = pick;
+            input = { ...input, audio: clip };
+          }
         }
       }
       const audio = input?.audio?.audioId
@@ -278,9 +340,13 @@ export const createReelService = ({
       const normalized = normalizeReelConfig(input, audio);
       // Only an automatic single Reel with no fitting track while silent
       // Reels are off waits for audio; otherwise it is rendered silent.
-      const waiting = !normalized.audio && !silentOk && !slidesMode;
+      const waiting =
+        !normalized.audio && !normalized.music && !silentOk && !slidesMode;
       const audioNote =
-        autoAudio && !normalized.audio && !waiting ? NO_TRACK_NOTE : null;
+        musicNote ||
+        (autoAudio && !normalized.audio && !normalized.music && !waiting
+          ? NO_TRACK_NOTE
+          : null);
       const profile = PROFILE_IDS.includes(settings.profile)
         ? settings.profile
         : DEFAULT_PROFILE;
@@ -550,6 +616,8 @@ export const createReelService = ({
     async audioAvailable(postId) {
       const post = await loadPost(postId);
       const settings = await getSettings().catch(() => ({}));
+      const musicSet = musicSettingsOf(settings);
+      if ((await aureonActive(musicSet)) && musicSet.autoSelect) return true;
       return Boolean(
         await pickAudio(post, settings?.social?.reels?.durationSec || 10),
       );
@@ -693,7 +761,12 @@ export const createReelService = ({
       try {
         let config = post.reel.config;
         const slidesMode = config.mode === "slides";
-        if (!slidesMode && !config.audio?.audioId && !(await allowSilent()))
+        if (
+          !slidesMode &&
+          !config.audio?.audioId &&
+          !config.music &&
+          !(await allowSilent())
+        )
           throw new BlogToolError(
             "AUDIO_REQUIRED",
             "Pick audio for this Reel; silent Reels are switched off",
@@ -773,10 +846,88 @@ export const createReelService = ({
             comment,
           });
         }
-        const { buffer, summary } = rendered;
-        const stored = await storage.uploadVideo(buffer, {
+        let { buffer, summary } = rendered;
+        let stored = await storage.uploadVideo(buffer, {
           publicId: `${REEL_FOLDER}/reel_${postId}_${hash.slice(0, 16)}`,
         });
+        // Aureon Music: mix the track into the stored silent video. On any
+        // failure the silent video stays (or, with silentFallback off, the
+        // render fails with the reason).
+        let musicRecord;
+        let releaseJob = null;
+        if (config.music && music) {
+          const musicSet = await musicSettings();
+          const startedMix = clock();
+          const result = await music.mix({
+            postId,
+            hash,
+            post,
+            video: {
+              url: stored.url,
+              sha256: sha256(buffer),
+              durationSec: summary.durationSec || config.durationSec,
+            },
+            music: config.music,
+            profile: profileOf(profile),
+            waitSec: musicSet.renderWaitSec,
+            brandTone: musicSet.brandTone,
+          });
+          if (result.ok) {
+            const mixed = await storage.uploadVideo(result.buffer, {
+              publicId: `${REEL_FOLDER}/reel_${postId}_${hash.slice(0, 16)}_m`,
+            });
+            await storage.destroyVideo(stored.publicId).catch(() => {});
+            stored = mixed;
+            ({ buffer, summary } = result);
+            releaseJob = result.jobId;
+            musicRecord = {
+              provider: "aureon",
+              state: "mixed",
+              selection: config.music.selection,
+              track: result.track,
+              startSec: result.startSec,
+              reasons: result.reasons || [],
+              strategy: result.strategy || null,
+              jobId: result.jobId,
+              startedAt: startedMix,
+              finishedAt: clock(),
+            };
+          } else {
+            musicRecord = {
+              provider: "aureon",
+              state: "silent",
+              selection: config.music.selection,
+              track: result.track || null,
+              jobId: result.jobId || null,
+              step: result.step,
+              code: result.code,
+              aureonCode: result.aureonCode || null,
+              message: result.message,
+              problems: result.problems || [],
+              startedAt: startedMix,
+              finishedAt: clock(),
+            };
+            if (!musicSet.silentFallback) {
+              await storage.destroyVideo(stored.publicId).catch(() => {});
+              throw Object.assign(
+                new BlogToolError(
+                  "MUSIC_UNAVAILABLE",
+                  `No music: ${result.message} (silent fallback is off)`,
+                ),
+                { retryable: result.retryable === true },
+              );
+            }
+            log.warn?.(
+              JSON.stringify({
+                event: "social.reel.music",
+                postId,
+                ok: false,
+                code: result.code,
+                aureonCode: result.aureonCode || null,
+              }),
+            );
+          }
+        }
         const done = await store.updateSocialPost(
           postId,
           { "reel.configHash": hash, "reel.render.status": "rendering" },
@@ -787,6 +938,7 @@ export const createReelService = ({
               "reel.render.lockedUntil": null,
               "reel.render.error": null,
               "reel.render.profile": profile,
+              "reel.render.music": musicRecord ?? null,
               "reel.render.validation": {
                 profile,
                 ok: true,
@@ -822,6 +974,8 @@ export const createReelService = ({
             },
           },
         );
+        // The mixed file is stored here: Aureon's copy can go.
+        if (releaseJob) await music.release(releaseJob);
         if (!done) {
           // Settings changed while rendering: this video is stale.
           await storage.destroyVideo(stored.publicId).catch(() => {});

@@ -78,6 +78,53 @@ export const SECRETS = Object.freeze({
       /^sk-[A-Za-z0-9_-]{20,}$/.test(value) ||
       "Paste an OpenAI secret key (starts with sk-)",
   },
+  // Aureon Music REST API (src/social/audio/aureonMusic.js): licensed music
+  // for Reels. Backend only; the key and the Cloudflare Access service token
+  // never reach the CRM (it sees the last four characters).
+  aureon_music_base_url: {
+    envKey: "AUREON_MUSIC_BASE_URL",
+    label: "Aureon Music base URL",
+    provider: "aureon",
+    secret: false,
+    validate: (value) =>
+      /^https:\/\/[a-z0-9.-]+(:443)?(\/[A-Za-z0-9._~/-]*)?$/i.test(value) ||
+      "Use the https base URL, e.g. https://api.example.com/api/v1/music",
+  },
+  aureon_music_api_key: {
+    envKey: "AUREON_MUSIC_API_KEY",
+    label: "Aureon Music API key",
+    provider: "aureon",
+    secret: true,
+    validate: (value) =>
+      /^amk_[A-Za-z0-9_-]{16,}$/.test(value) ||
+      "Paste the Aquakart key issued by Aureon (starts with amk_)",
+  },
+  aureon_music_cf_client_id: {
+    envKey: "AUREON_MUSIC_CF_ACCESS_CLIENT_ID",
+    label: "Cloudflare Access client ID (optional)",
+    provider: "aureon",
+    secret: true,
+    validate: (value) =>
+      value.length >= 8 || "Looks too short for a service-token client ID",
+  },
+  aureon_music_cf_client_secret: {
+    envKey: "AUREON_MUSIC_CF_ACCESS_CLIENT_SECRET",
+    label: "Cloudflare Access client secret (optional)",
+    provider: "aureon",
+    secret: true,
+    validate: (value) =>
+      value.length >= 16 || "Looks too short for a service-token secret",
+  },
+  aureon_music_timeout_seconds: {
+    envKey: "AUREON_MUSIC_TIMEOUT_SECONDS",
+    label: "Aureon Music request timeout (seconds)",
+    provider: "aureon",
+    secret: false,
+    fallback: "30",
+    validate: (value) =>
+      (/^\d{1,3}$/.test(value) && Number(value) >= 5 && Number(value) <= 120) ||
+      "Use a whole number of seconds between 5 and 120",
+  },
   discord_webhook: {
     envKey: "CONTENT_DISCORD_WEBHOOK",
     label: "Discord webhook URL",
@@ -291,6 +338,25 @@ export const DEFAULT_SETTINGS = Object.freeze({
       maxImageTries: 2,
     },
     audio: { providerOrder: ["aureon", "cloudinary"], importHosts: [] },
+    // Music for Reels (src/social/reels/music.js). provider "aureon": new
+    // automatic Reels get licensed music from the Aureon Music API (the
+    // silent Reel is rendered here, then Aureon mixes a recommended track
+    // into it without changing the picture); "library": the older Audio
+    // Library pick. autoSelect off: automatic Reels stay silent unless a
+    // person picks a track. silentFallback on: when Aureon has no track,
+    // refuses the key, is down or fails the mix, the silent Reel is used;
+    // off: the render fails with the reason (Render again retries). Approved
+    // posts never wait for music: the video is final before approval.
+    // renderWaitSec: how long one mix may take before the silent Reel is
+    // used. brandTone is sent to Aureon's recommender.
+    music: {
+      provider: "aureon",
+      autoSelect: true,
+      silentFallback: true,
+      renderWaitSec: 300,
+      volume: 1,
+      brandTone: "premium, calm, trustworthy",
+    },
     cleanup: {
       enabled: true,
       dryRun: true,
@@ -544,6 +610,14 @@ export const settingsSchema = z
               ),
           )
           .max(20),
+      }),
+      music: z.strictObject({
+        provider: z.enum(["aureon", "library"]),
+        autoSelect: z.boolean(),
+        silentFallback: z.boolean(),
+        renderWaitSec: z.number().int().min(60).max(600),
+        volume: z.number().min(0.1).max(2),
+        brandTone: z.string().trim().max(200),
       }),
       creative: z.strictObject({
         editorial: z.boolean(),

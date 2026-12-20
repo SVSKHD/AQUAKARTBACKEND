@@ -2,6 +2,7 @@ import express from "express";
 import { requirePermission } from "../../middleware/permissions.js";
 import { createSocialPostController } from "../../controllers/crm/socialPosts.js";
 import { createSocialReelController } from "../../controllers/crm/socialReels.js";
+import { createAureonMusicController } from "../../controllers/crm/aureonMusic.js";
 import { mcpServices } from "../mcp.js";
 import { createSocialOriginResolver } from "../../content/socialOrigin.js";
 
@@ -33,6 +34,34 @@ export const createSocialPostRouter = (
   const reels = createSocialReelController({ getServices, resolveOrigins });
 
   router.get("/", ...requirePermission("social.read"), controller.list);
+
+  // Aureon Music (licensed music API; the key stays on the server).
+  const aureonMusic = createAureonMusicController({ getServices });
+  router.get(
+    "/audio/aureon/status",
+    ...requirePermission("social.read"),
+    aureonMusic.status,
+  );
+  router.get(
+    "/audio/aureon/categories",
+    ...requirePermission("social.read"),
+    aureonMusic.categories,
+  );
+  router.get(
+    "/audio/aureon/tracks",
+    ...requirePermission("social.read"),
+    aureonMusic.tracks,
+  );
+  router.get(
+    "/audio/aureon/tracks/:trackId",
+    ...requirePermission("social.read"),
+    aureonMusic.track,
+  );
+  router.post(
+    "/audio/aureon/recommend",
+    ...requirePermission("social.read"),
+    aureonMusic.recommend,
+  );
 
   // Audio Library (before "/:id" so "audio" isn't read as a post id).
   router.get("/audio", ...requirePermission("social.read"), reels.audioList);

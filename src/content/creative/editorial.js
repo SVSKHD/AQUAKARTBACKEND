@@ -1,26 +1,38 @@
 import sharp from "sharp";
 import { BannerError, FONTS, fitText } from "../lib/banner.js";
 import { CREATIVE_VERSION, EDITORIAL_FRAMES, PALETTE } from "./system.js";
+import {
+  collectSubjects,
+  estimateSubjects,
+  overlayAt,
+  placeArtwork,
+} from "./subjects.js";
 
-// Editorial social layout (creative system v2), composed with sharp:
+// Layout generation recorded with every render: 3 = text block at the
+// bottom, a lower and shorter smooth fade, subject-aware artwork placement.
+export const COMPOSITION_VERSION = 3;
+
+// Editorial social layout (creative system v2, composition v3), composed
+// with sharp:
 //
 //   +--------------------------------------+
-//   |  artwork (cinematic, full width)     |  visual area
-//   |                  +---------+         |
-//   |                  | detail  |         |  optional inset cut from
-//   |                  +---------+         |  the same artwork
-//   |  ...fades into deep navy...          |
+//   |  artwork (cinematic, full width),    |
+//   |  about three quarters of the frame;  |  visual area, placed so faces,
+//   |  faces, pets and products are kept   |  pets and products stay clear
+//   |  above the fade                      |  of the fade
+//   |  ...short smooth fade into navy...   |
 //   |  EYEBROW                             |
-//   |  Headline in serif          [ LOGO ] |  content band
+//   |  Headline in serif          [ LOGO ] |  text block at the bottom
 //   |  ---                                 |
 //   |  Supporting text                     |
 //   +--------------------------------------+
 //
 // The logo is the real file (never redrawn), resized with its proportions
-// and placed with its clear space; nothing else enters that zone. No opaque
-// boxes behind the text: the artwork fades into the navy background. Every
-// render reports its own checks (logo integrity, text contrast, safe
-// margins) for the validate stage.
+// and placed with its clear space in the headline's row; nothing else
+// enters that zone. No opaque boxes behind the text: the artwork fades into
+// the navy background just above it. Every render reports its own checks
+// (logo integrity, text contrast, safe margins, subjects under the fade)
+// for the validate stage.
 
 const rect = (x, y, width, height) => ({ x, y, width, height });
 const intersects = (a, b) =>
@@ -61,8 +73,11 @@ export const frameOf = (id) => {
   return frame;
 };
 
-// Pure layout: safe rectangle, content band, logo and its zone, text column,
-// visual area and the fade. Text is measured later inside `text`.
+// Pure layout: safe rectangle, content band (the tallest the text block
+// may be, ending at the bottom margin), logo and its zone, text column, and
+// the fade for a block that starts at the band's top. Text is measured
+// later inside `text`; the fade then follows the block's real top
+// (`fadeFor`).
 export const computeEditorialLayout = ({
   frame,
   logoWidth,
@@ -73,7 +88,10 @@ export const computeEditorialLayout = ({
   const top = Math.max(margin, Math.round(H * frame.safe.top));
   const left = Math.max(margin, Math.round(W * frame.safe.left));
   const right = Math.max(margin, Math.round(W * frame.safe.right));
-  const bottom = Math.max(margin, Math.round(H * frame.safe.bottom));
+  const bottom = Math.max(
+    frame.marginBottom ?? margin,
+    Math.round(H * frame.safe.bottom),
+  );
   const safe = rect(left, top, W - left - right, H - top - bottom);
   const band = rect(left, H - bottom - frame.band, safe.width, frame.band);
   const clear = Math.ceil(logoHeight * clearSpaceRatio);
@@ -91,18 +109,14 @@ export const computeEditorialLayout = ({
   );
   const gap = Math.round(W * 0.03);
   const text = rect(band.x, band.y, logoZone.x - gap - band.x, band.height);
-  // Pure navy from fadeEnd down; the artwork fades in over fadeLength above.
-  const fadeEnd = band.y - Math.round(H * 0.02);
-  const fadeLength = Math.round(H * 0.2);
-  const fadeStart = fadeEnd - fadeLength;
-  const visual = rect(0, 0, W, fadeEnd);
+  const fade = fadeFor({ frame, textTop: band.y, textBottom: H - bottom });
   const canvas = rect(0, 0, W, H);
   const problems = [];
   if (!inside(logoZone, canvas)) problems.push("logo zone leaves the canvas");
   if (!inside(logo, safe)) problems.push("logo outside the safe area");
   if (intersects(logoZone, text)) problems.push("text enters the logo zone");
   if (text.width < W * 0.45) problems.push("headline column too narrow");
-  if (fadeStart < H * 0.3) problems.push("visual area too small");
+  if (fade.fadeStart < H * 0.3) problems.push("visual area too small");
   if (problems.length)
     throw new BannerError(
       "LAYOUT_INVALID",
@@ -116,72 +130,102 @@ export const computeEditorialLayout = ({
     logoZone,
     clear,
     text,
-    visual,
-    fadeStart,
-    fadeEnd,
+    bottom: H - bottom,
+    visual: rect(0, 0, W, fade.fadeEnd),
+    ...fade,
   };
 };
 
-// Where the artwork goes: scaled to cover the width, moved up so the
-// products (frame.focus of its height) sit above the fade, and taller when
-// needed so it always reaches the fade's end.
-export const placeArtwork = ({ artWidth, artHeight, frame, layout }) => {
-  let scale = frame.width / artWidth;
-  if (artHeight * scale < layout.fadeEnd) scale = layout.fadeEnd / artHeight;
-  const width = Math.round(artWidth * scale);
-  const height = Math.round(artHeight * scale);
-  const focusTop = frame.focus.top * height;
-  const focusBottom = frame.focus.bottom * height;
-  const target = layout.fadeStart + (layout.fadeEnd - layout.fadeStart) * 0.2;
-  // The top of the products never leaves the canvas (they may reach into
-  // the fade rather than lose their top).
-  const topBound = Math.round(frame.height * 0.03);
-  let y = Math.round(target - focusBottom);
-  y = Math.max(y, Math.round(topBound - focusTop));
-  y = Math.min(0, Math.max(y, layout.fadeEnd - height));
-  const x = Math.round((frame.width - width) / 2);
-  return { x, y, width, height, scale };
+const FALLBACK_FADE = { length: 0.2, min: 0.2, gap: 0.02, textOpacity: 1 };
+
+// The fade for a text block whose top is at `textTop`: a smooth ramp of
+// `length` (fraction of the height) ending `gap` above the text, where the
+// overlay reaches `textOpacity`, then solid navy by the middle of the
+// block. `length` overrides the frame's (a shorter ramp for a low subject).
+export const fadeFor = ({ frame, textTop, textBottom, length = null }) => {
+  const spec = frame.fade || FALLBACK_FADE;
+  const H = frame.height;
+  const fadeEnd = textTop - Math.round(H * spec.gap);
+  const fadeStart = fadeEnd - Math.round(H * (length ?? spec.length));
+  const solidAt = Math.max(
+    fadeEnd + 1,
+    Math.round(textTop + (textBottom - textTop) * 0.45),
+  );
+  return {
+    fadeStart,
+    fadeEnd,
+    solidAt,
+    textOpacity: spec.textOpacity,
+    fadeLength: (fadeEnd - fadeStart) / H,
+  };
 };
 
-const fadeSvg = ({ frame, layout }) => {
+// Ramp lengths the placement may use, longest (softest) first, each with a
+// small cost so a shorter ramp is only chosen when it frees a subject.
+const fadeOptions = ({ frame, textTop, textBottom }) => {
+  const spec = frame.fade || FALLBACK_FADE;
+  const lengths = [spec.length, (spec.length + spec.min) / 2, spec.min];
+  return [...new Set(lengths)].map((length, i) => ({
+    fade: fadeFor({ frame, textTop, textBottom, length }),
+    penalty: i * 0.08,
+  }));
+};
+
+// The overlay as an SVG: a light top shade (Reels/Stories only, under
+// Instagram's header), a soft edge vignette, and the fade as many stops of
+// the same smooth curve the placement scores with (overlayAt), so what is
+// scored is what is drawn.
+const fadeSvg = ({ frame, fade }) => {
   const { width: W, height: H } = frame;
-  const { fadeStart, fadeEnd } = layout;
-  const topShade = Math.round(H * 0.16);
+  const { fadeStart, solidAt } = fade;
+  const stops = [];
+  const STEPS = 16;
+  for (let i = 0; i <= STEPS; i += 1) {
+    const y = fadeStart + ((solidAt - fadeStart) * i) / STEPS;
+    stops.push(
+      `<stop offset="${(i / STEPS).toFixed(4)}" stop-color="${PALETTE.navy}" stop-opacity="${overlayAt(y, fade).toFixed(4)}"/>`,
+    );
+  }
+  const vertical = H / W > 1.6;
+  const topShade = vertical ? Math.round(H * 0.1) : 0;
   return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
   <defs>
     <linearGradient id="top" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="${PALETTE.navy}" stop-opacity="0.45"/>
+      <stop offset="0" stop-color="${PALETTE.navy}" stop-opacity="0.32"/>
       <stop offset="1" stop-color="${PALETTE.navy}" stop-opacity="0"/>
     </linearGradient>
     <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="${PALETTE.navy}" stop-opacity="0"/>
-      <stop offset="0.55" stop-color="${PALETTE.navy}" stop-opacity="0.72"/>
-      <stop offset="1" stop-color="${PALETTE.navy}" stop-opacity="1"/>
+      ${stops.join("\n      ")}
     </linearGradient>
-    <radialGradient id="vignette" cx="0.5" cy="0.38" r="0.75">
-      <stop offset="0.6" stop-color="${PALETTE.navy}" stop-opacity="0"/>
-      <stop offset="1" stop-color="${PALETTE.navy}" stop-opacity="0.5"/>
+    <radialGradient id="vignette" cx="0.5" cy="0.42" r="0.8">
+      <stop offset="0.7" stop-color="${PALETTE.navy}" stop-opacity="0"/>
+      <stop offset="1" stop-color="${PALETTE.navy}" stop-opacity="0.3"/>
     </radialGradient>
   </defs>
-  <rect width="${W}" height="${fadeEnd}" fill="url(#vignette)"/>
-  <rect width="${W}" height="${topShade}" fill="url(#top)"/>
-  <rect y="${fadeStart}" width="${W}" height="${fadeEnd - fadeStart}" fill="url(#fade)"/>
-  <rect y="${fadeEnd}" width="${W}" height="${H - fadeEnd}" fill="${PALETTE.navy}"/>
+  <rect width="${W}" height="${fadeStart}" fill="url(#vignette)"/>
+  ${topShade ? `<rect width="${W}" height="${topShade}" fill="url(#top)"/>` : ""}
+  <rect y="${fadeStart}" width="${W}" height="${solidAt - fadeStart}" fill="url(#fade)"/>
+  <rect y="${solidAt}" width="${W}" height="${H - solidAt}" fill="${PALETTE.navy}"/>
 </svg>`);
 };
 
 // Detail inset: a crop of the artwork (box in 0-1 fractions of the art),
-// in the lower part of the visual area, beside the product, never over the
-// band. Returns null when it can't be placed without covering the product.
+// low in the visual area just above the fade, never over the text. It may
+// not touch a face, and may cover at most 12 % of a product or pet and a
+// quarter of anything else. Returns null when it can't be placed.
+const INSET_LIMITS = { face: 0, product: 0.12, pet: 0.12 };
 export const placeInset = ({
   frame,
   layout,
   placement,
   detailBox,
-  productBox,
+  productBox = null,
+  subjects = [],
 }) => {
   if (!detailBox) return null;
-  const width = Math.round(frame.width * (frame.id === "reel" ? 0.36 : 0.32));
+  const width = Math.round(
+    frame.width * (frame.height / frame.width > 1.6 ? 0.36 : 0.32),
+  );
   const ratio = Math.min(
     1.25,
     Math.max(
@@ -191,20 +235,38 @@ export const placeInset = ({
     ),
   );
   const height = Math.round(width * ratio);
-  const y = layout.fadeEnd - height - Math.round(frame.height * 0.04);
+  const fadeEnd = placement.fade?.fadeEnd ?? layout.fadeEnd;
+  const y = fadeEnd - height - Math.round(frame.height * 0.04);
   if (y < layout.safe.y) return null;
-  const product = productBox
-    ? rect(
-        placement.x + productBox.x * placement.width,
-        placement.y + productBox.y * placement.height,
-        productBox.width * placement.width,
-        productBox.height * placement.height,
-      )
-    : null;
-  const productArea = product ? product.width * product.height : 0;
+  const toCanvas = (b) =>
+    rect(
+      placement.x + b.x * placement.width,
+      placement.y + b.y * placement.height,
+      b.width * placement.width,
+      b.height * placement.height,
+    );
+  const guarded = [
+    ...subjects,
+    ...(productBox && !subjects.some((sub) => sub.kind === "product")
+      ? [{ kind: "product", ...productBox }]
+      : []),
+  ].map((sub) => ({ kind: sub.kind, box: toCanvas(sub) }));
+  const fits = (box) =>
+    guarded.every(({ kind, box: g }) => {
+      const limit = INSET_LIMITS[kind] ?? 0.25;
+      const overlap = overlapArea(box, g);
+      if (limit === 0) return overlap === 0;
+      // A key subject may only brush the inset's edge: at most a small
+      // share of the subject and of the inset itself.
+      const own = kind === "product" || kind === "pet" ? 0.35 : 1;
+      return (
+        overlap <= g.width * g.height * limit &&
+        overlap <= box.width * box.height * own
+      );
+    });
   for (const x of [layout.safe.x + layout.safe.width - width, layout.safe.x]) {
     const box = rect(x, y, width, height);
-    if (!product || overlapArea(box, product) <= productArea * 0.12)
+    if (fits(box))
       return { ...box, side: x === layout.safe.x ? "left" : "right" };
   }
   return null;
@@ -345,7 +407,8 @@ export const composeEditorialLayers = async ({
   frame: frameId = "feed",
   detailBox = null,
   productBox = null,
-  anchor = "balanced",
+  subjects: subjectList = null,
+  anchor = "bottom",
   logoTop: fixedLogoTop = null,
 }) => {
   const frame = typeof frameId === "string" ? frameOf(frameId) : frameId;
@@ -452,12 +515,12 @@ export const composeEditorialLayers = async ({
     step: 4,
   });
 
-  // Text block: a little below the band's top (balanced) or at its top.
+  // Text block: at the bottom of the band, just above the bottom margin
+  // (single pictures), or at the band's top so every slide of a Reel puts
+  // its headline, and the logo, in the same place.
   const total = reserved + headImg.height;
-  let y =
-    anchor === "top"
-      ? text.y
-      : text.y + Math.max(0, Math.round((text.height - total) * 0.35));
+  let y = anchor === "top" ? text.y : text.y + Math.max(0, text.height - total);
+  const blockTop = y;
   const layers = [];
   const placed = [];
   const place = (image, id, x = text.x, column = text) => {
@@ -522,16 +585,29 @@ export const composeEditorialLayers = async ({
     if (intersects(box, logoZone))
       throw new BannerError("TEXT_OVERFLOW", "Text enters the logo zone");
 
-  // Artwork, fade and optional inset.
+  // Artwork, fade and optional inset. The fade ends just above the text
+  // block; the artwork is placed (and the ramp shortened when that frees a
+  // face) so the subjects stay clear of it.
   const artInfo = await sharp(art, { limitInputPixels: 50_000_000 }).metadata();
+  const detail = validBox(detailBox) ? detailBox : null;
+  const product = validBox(productBox) ? productBox : null;
+  let subjects = collectSubjects({
+    subjects: subjectList,
+    productBox: product,
+  });
+  if (!subjects.length) subjects = await estimateSubjects(art);
+  const textBottom = Math.max(y, blockTop + 1);
+  const fades = fadeOptions({ frame, textTop: blockTop, textBottom });
   const placement = placeArtwork({
     artWidth: artInfo.width,
     artHeight: artInfo.height,
     frame,
-    layout,
+    fade: fades[0].fade,
+    fades,
+    coverTo: fades[0].fade.solidAt,
+    subjects,
   });
-  const detail = validBox(detailBox) ? detailBox : null;
-  const product = validBox(productBox) ? productBox : null;
+  const fade = placement.fade;
   const inset = detail
     ? placeInset({
         frame,
@@ -539,6 +615,7 @@ export const composeEditorialLayers = async ({
         placement,
         detailBox: detail,
         productBox: product,
+        subjects: subjects.filter((sub) => sub.kind !== "salient"),
       })
     : null;
   const artLayer = await sharp(art, { limitInputPixels: 50_000_000 })
@@ -574,7 +651,7 @@ export const composeEditorialLayers = async ({
         left: Math.max(0, placement.x),
         top: Math.max(0, placement.y),
       },
-      { input: fadeSvg({ frame, layout }) },
+      { input: fadeSvg({ frame, fade }) },
       ...(inset
         ? await insetLayers({ art, artInfo, detailBox: detail, inset })
         : []),
@@ -599,12 +676,23 @@ export const composeEditorialLayers = async ({
     text: textLayer,
     logo: { data: logoData, info: logoInfo, box: logo, zone: logoZone },
     logoMeta,
-    layout,
+    // The fade actually drawn (its ramp may be shorter than the frame's).
+    layout: { ...layout, ...fade, textTop: blockTop, textBottom },
     placed,
     placement,
+    subjects,
     inset,
     detail,
     headlineSize: headImg.size,
+  };
+};
+
+const SUBJECT_LIMITS = { face: 0.12, product: 0.3, pet: 0.35 };
+const subjectCheck = (fates = []) => {
+  const hidden = fates.filter((f) => f.covered > (SUBJECT_LIMITS[f.kind] ?? 1));
+  return {
+    clear: hidden.length === 0,
+    hidden: hidden.map((f) => `${f.kind} ${Math.round(f.covered * 100)}%`),
   };
 };
 
@@ -672,8 +760,27 @@ export const finishEditorial = async (parts) => {
       headlineSize: parts.headlineSize,
       band: layout.band,
       safe: layout.safe,
+      composition: COMPOSITION_VERSION,
       art: parts.placement,
       inset: parts.inset,
+      fade: {
+        start: layout.fadeStart,
+        end: layout.fadeEnd,
+        solidAt: layout.solidAt,
+        textOpacity: layout.textOpacity,
+      },
+      // Share of the height showing the photograph: fully clear above the
+      // fade, and down to the text block (through the short ramp).
+      metrics: {
+        photoClear: Math.round((layout.fadeStart / H) * 1000) / 1000,
+        photoArea: Math.round((layout.textTop / H) * 1000) / 1000,
+        emptyBelow:
+          Math.round(
+            ((H - Math.max(...placed.map((b) => b.y + b.height))) / H) * 1000,
+          ) / 1000,
+        subjects: parts.placement.subjects,
+        subjectsEstimated: parts.placement.estimated,
+      },
       // The area a Reel may zoom: artwork only, above the text and logo.
       motionArea: { y: 0, height: layout.fadeEnd },
     },
@@ -695,8 +802,12 @@ export const finishEditorial = async (parts) => {
       inset: parts.detail
         ? parts.inset
           ? "placed"
-          : "dropped (it would cover the product)"
+          : "dropped (it would cover a face, pet or product)"
         : "none",
+      // Information only (never blocks a draft): a subject the placement
+      // could not keep out of the dark part (a ball at the very bottom of a
+      // wide photo, say).
+      subjects: subjectCheck(parts.placement.subjects),
     },
   };
 };
@@ -712,6 +823,7 @@ export const renderEditorial = async ({
   frame = "feed",
   detailBox = null,
   productBox = null,
+  subjects = null,
 }) =>
   finishEditorial(
     await composeEditorialLayers({
@@ -723,5 +835,6 @@ export const renderEditorial = async ({
       frame,
       detailBox,
       productBox,
+      subjects,
     }),
   );

@@ -271,6 +271,8 @@ export const createSlideEditor = ({
           check: {
             passed: true,
             score: verdict.score,
+            // Kept clear of the fade when the slide is drawn.
+            subjects: verdict.subjects || [],
             ...(index === 0
               ? {
                   productBox: verdict.productBox || null,
