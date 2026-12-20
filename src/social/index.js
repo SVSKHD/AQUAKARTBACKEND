@@ -669,8 +669,9 @@ export const prepareAutomatedReel = async (
         : "none";
   const ctx = { auth: { clientId: "content-automation", scopes: [] } };
   // Multi-slide educational Reel: made by the app from the checked slides;
-  // renders with or without audio. If the slides are refused, the post
-  // keeps the single-picture Reel below.
+  // renders with or without audio. If the slides are refused the error
+  // goes back to the pipeline, which flags the draft for review: a slide
+  // Reel never silently becomes a single-picture Reel.
   if (slides?.slides?.length) {
     if (slides.direction)
       await mongoStore.updateSocialPost(
@@ -678,28 +679,22 @@ export const prepareAutomatedReel = async (
         {},
         { $set: { "campaign.slideDirection": slides.direction } },
       );
-    try {
-      return await reels.saveReel(
-        {
-          postId,
-          config: {
-            mode: "slides",
-            slides: slides.slides,
-            transition: slides.transition,
-            background: "blur",
-            fadeVideo: false,
-            audioMode: "automatic",
-            audioFade: reelSettings.audioFade !== false,
-          },
+    return reels.saveReel(
+      {
+        postId,
+        config: {
+          mode: "slides",
+          slides: slides.slides,
+          transition: slides.transition,
+          ...(slides.layout ? { layout: slides.layout } : {}),
+          background: "blur",
+          fadeVideo: false,
+          audioMode: "automatic",
+          audioFade: reelSettings.audioFade !== false,
         },
-        ctx,
-      );
-    } catch (error) {
-      console.warn(
-        "social: slide Reel refused, using a single picture:",
-        error?.code || error?.message,
-      );
-    }
+      },
+      ctx,
+    );
   }
   return reels.saveReel(
     {

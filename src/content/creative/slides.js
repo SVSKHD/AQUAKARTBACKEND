@@ -1,4 +1,9 @@
 import { BlogToolError } from "../../services/mcp/errors.js";
+import {
+  cinematicCheckRows,
+  composeCinematicLayers,
+  finishCinematic,
+} from "./cinematic.js";
 import { composeEditorialLayers, finishEditorial } from "./editorial.js";
 import { EDITORIAL_FRAMES } from "./system.js";
 
@@ -34,8 +39,16 @@ export const TRANSITIONS = Object.freeze({
   crossfade: { label: "Crossfade", xfade: "fade" },
   fade_navy: { label: "Fade through dark", xfade: "fadeblack" },
   slide: { label: "Gentle slide", xfade: "smoothleft" },
+  // Cinematic (composition v4): mask transitions. Pixels that are the same
+  // on both slides (the watermark) don't move.
+  mask_reveal: { label: "Rounded reveal", xfade: "circleopen" },
+  wipe_up: { label: "Soft wipe up", xfade: "smoothup" },
   cut: { label: "Cut", xfade: null },
 });
+// "cinematic": composition v4 (rounded photo card, info row with the
+// domain and logo, 10 % watermark, text at most 15 %); "editorial": the
+// older navy band. Sets saved before v4 have no layout and stay editorial.
+export const SLIDE_LAYOUTS = ["cinematic", "editorial"];
 export const TRANSITION_TYPES = Object.keys(TRANSITIONS);
 export const ART_SOURCES = ["photo", "detail", "reuse"];
 
@@ -121,7 +134,7 @@ const normalizeArt = (art, field) => {
 // CRM). Returns { slides, transition }. The first slide is the hook (its
 // answer is required: never a question alone); the others are value
 // slides with 2-3 points.
-export const normalizeSlides = ({ slides, transition } = {}) => {
+export const normalizeSlides = ({ slides, transition, layout } = {}) => {
   if (!Array.isArray(slides)) throw invalid("slides", "slides must be a list");
   if (
     slides.length < SLIDE_LIMITS.minSlides ||
@@ -219,7 +232,11 @@ export const normalizeSlides = ({ slides, transition } = {}) => {
         `slides.${out.indexOf(slide)}.durationSec`,
         "A slide must last well over the transition",
       );
-  return { slides: out, transition: { type, durationSec } };
+  return {
+    slides: out,
+    transition: { type, durationSec },
+    layout: SLIDE_LAYOUTS.includes(layout) ? layout : "editorial",
+  };
 };
 
 // Length of the Reel: slides overlap by the transition.
@@ -239,8 +256,10 @@ export const slideContent = (slide) => ({
 });
 
 // Everything that shapes the rendered slides, for the Reel's config hash.
-export const slidesDigest = ({ slides, transition }) => ({
+export const slidesDigest = ({ slides, transition, layout }) => ({
   v: SLIDES_VERSION,
+  // Only cinematic sets carry it, so older Reels keep their config hash.
+  ...(layout === "cinematic" ? { layout } : {}),
   transition,
   slides: slides.map((s) => ({
     role: s.role,
@@ -255,6 +274,21 @@ export const slidesDigest = ({ slides, transition }) => ({
   })),
 });
 
+// What the cinematic renderer draws for each slide: slide 1 is the hook
+// picture with its headline in the info row; slide 2 answers the hook (its
+// answer as the lead line) with 2-3 takeaways; a third slide carries its
+// takeaways only. The CTA is replaced by the domain in the info row.
+export const cinematicContent = (slides, index) => {
+  const slide = slides[index];
+  if (slide.role === "hook")
+    return { eyebrow: slide.eyebrow, headline: slide.headline };
+  return {
+    headline: slide.headline,
+    lead: index === 1 ? slides[0].answer : null,
+    points: slide.points,
+  };
+};
+
 // Layers and the finished picture of every slide. The first slide fixes
 // the logo's place; every other slide reuses it, so the logo stays still
 // through the transitions. `arts` are the slides' picture buffers.
@@ -265,7 +299,41 @@ export const composeSlides = async ({
   widthPercent,
   clearSpaceRatio,
   finish = true,
+  layout = "editorial",
 }) => {
+  if (layout === "cinematic") {
+    const out = [];
+    for (const [index, slide] of slides.entries()) {
+      let layers;
+      try {
+        layers = await composeCinematicLayers({
+          art: arts[index],
+          logo,
+          content: cinematicContent(slides, index),
+          widthPercent,
+          frame: "reel",
+          detailBox: null,
+          subjects: slide.art?.check?.subjects?.length
+            ? slide.art.check.subjects
+            : null,
+        });
+      } catch (error) {
+        if (error?.code === "TEXT_OVERFLOW")
+          throw new BlogToolError(
+            "SLIDE_TEXT_TOO_LONG",
+            `The text of slide ${index + 1} doesn't fit; shorten the headline${slide.role === "hook" ? "" : index === 1 ? ", slide 1's answer or the points" : " or the points"}`,
+            { field: `slides.${index}`, slide: index + 1 },
+          );
+        throw error;
+      }
+      out.push({
+        id: slide.id,
+        layers,
+        finished: finish ? await finishCinematic(layers) : null,
+      });
+    }
+    return out;
+  }
   const out = [];
   let logoTop = null;
   for (const [index, slide] of slides.entries()) {
@@ -329,5 +397,28 @@ export const slideCheckRows = (composed) =>
         ok: finished.checks.safeMargins.ok,
         detail: `Slide ${n}: text and logo inside the Reel safe area`,
       },
+      ...cinematicCheckRows(finished, `Slide ${n}`).map((row) => ({
+        ...row,
+        id: row.id.replace(/^Slide (\d+)_/, "slide_$1_"),
+      })),
     ];
   });
+
+// Cinematic sets: slide 2 must not show the same picture as slide 1 (a
+// distinct photo or a component close-up), and the set must have 2+
+// slides. Returns problems (empty when fine).
+export const cinematicSetProblems = (slides) => {
+  const problems = [];
+  if (slides.length < 2)
+    problems.push("a cinematic Reel needs 2 or more slides");
+  const first = slides[0]?.art?.sha256;
+  slides.slice(1).forEach((s, i) => {
+    if (s.art?.sha256 === first)
+      problems.push(`slide ${i + 2} repeats slide 1's picture`);
+    if (s.art?.source === "reuse")
+      problems.push(
+        `slide ${i + 2} is only a wider crop of slide 1's photo (needs its own photo or a component close-up)`,
+      );
+  });
+  return problems;
+};

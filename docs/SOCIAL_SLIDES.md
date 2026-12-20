@@ -4,7 +4,8 @@ Automated blog Reels can be made of 2 (default) or 3 slides instead of one
 picture. Slide 1 asks the topic's question and answers it right underneath;
 slides 2–3 give 2–3 practical points from the blog and a quiet CTA. The app
 draws every word and the logo; GPT Image only makes photographs; FFmpeg makes
-all movement. The single-picture Reel stays available and is the fallback.
+all movement. The single-picture Reel stays available (CRM switch), but a
+slide Reel that fails is flagged for review, not swapped for it.
 
 ## Who does what
 
@@ -41,11 +42,23 @@ moves or fades.
      apply;
    - `reuse`: a wider crop of slide 1's photo (free), also when the extra
      photo is refused or rejected (with a note).
+
+   Cinematic sets (`social.creative.layout = "cinematic"`) want a distinct
+   second picture: own photo first, then the close-up; a `reuse` crop (or the
+   same image as slide 1) fails `cinematicSetProblems` and the post is
+   flagged for review instead of repeating slide 1.
+
 4. **brand**: the feed picture and Reel artwork as before, then every slide
    finished with its checks (logo pixels and proportions, text contrast,
    safe margins) and one Claude vision review of all slides (relevant,
-   readable, accurate to the blog). Any failure keeps the single-picture
-   Reel; the reason becomes a warning. The post is never lost.
+   readable, accurate to the blog). A failed or unavailable review throws
+   `SLIDES_NOT_READY` while attempts remain, so the brand stage runs again
+   (stored pictures reused, no new payment). After the last attempt, or for
+   problems another try can't fix (too few slides, a repeated picture, text
+   too long), the post is **flagged**: a `NEEDS REVIEW: <reason>` warning,
+   `needsReview` on the validate output, draft notes starting with
+   `NEEDS REVIEW:` and no Reel prepared. It is never silently turned into a
+   single-picture Reel. The post itself is never lost.
 5. **validate**: rows `slide_N_logo_integrity`, `slide_N_text_contrast`,
    `slide_N_safe_margins`, `slide_review`.
 6. **draft**: `prepareAutomatedReel` saves the Reel with
@@ -121,14 +134,33 @@ The Reel view adds `mode`, `coverOffsetMs`, `slidesAvailable` and
 
 ## Settings (`social.reels.slides`)
 
-| Key             | Default   | Meaning                                                                  |
-| --------------- | --------- | ------------------------------------------------------------------------ |
-| `enabled`       | true      | Automatic Reels use slides (only in Reel mode with the editorial layout) |
-| `count`         | 2         | Slides per Reel (2–3)                                                    |
-| `slideSec`      | null      | Seconds per slide; null: 7 for 2 slides, 5.5 for 3                       |
-| `transition`    | crossfade | crossfade, fade_navy, slide, cut                                         |
-| `transitionSec` | 0.8       | 0.3–1.2                                                                  |
-| `extraPictures` | true      | A value slide may get its own paid photo when Claude asks for one        |
+| Key             | Default     | Meaning                                                                  |
+| --------------- | ----------- | ------------------------------------------------------------------------ |
+| `enabled`       | true        | Automatic Reels use slides (only in Reel mode with the editorial layout) |
+| `count`         | 2           | Slides per Reel (2–3)                                                    |
+| `slideSec`      | null        | Seconds per slide; null: 7 for 2 slides, 5.5 for 3                       |
+| `transition`    | mask_reveal | mask_reveal (rounded reveal), wipe_up, crossfade, fade_navy, slide, cut  |
+| `transitionSec` | 0.8         | 0.3–1.2                                                                  |
+| `extraPictures` | true        | A value slide may get its own paid photo when Claude asks for one        |
+
+## Cinematic slides (`layout: "cinematic"`)
+
+`reel.config.layout` is `"cinematic"` or `"editorial"` (absent = editorial;
+the config hash includes it only for cinematic sets, so older Reels keep
+their hash). Slide 1: the hook photo, eyebrow + headline in the bottom row.
+Slide 2: its own photo, headline, the answer and 2–3 points. Slide 3 (only
+when asked): more points. The closing line is not drawn; the domain is on
+every slide.
+
+`renderCinematicSlides` / `buildCinematicSlideshowArgs` animate the layers
+separately: the blurred back drifts slowly; the card settles in (5 % over
+1.1 s) then zooms in/out or drifts (parallax) with cosine easing, fading in on
+slide 1; text parts enter one by one (0.28 s apart, 0.6 s fade, 18 px eased
+rise); slides change with an xfade (`mask_reveal` = circleopen, `wipe_up` =
+smoothup, or the earlier types). The watermark is drawn on every slide at the
+same place and the domain + logo layer is overlaid once over the whole Reel,
+so the logo, watermark and domain never move. Audio stays optional (Aureon or
+silent); a music failure never makes a new picture.
 
 ## Cost
 

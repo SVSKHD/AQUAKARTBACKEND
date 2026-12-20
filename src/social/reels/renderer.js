@@ -10,6 +10,7 @@ import {
   buildPreviewArgs,
   buildRenderArgs,
   buildSlideshowArgs,
+  buildCinematicSlideshowArgs,
   slideTimeline,
   checkReelProbe,
   expectsAudio,
@@ -269,6 +270,153 @@ export const createReelRenderer = ({
           problems.push("The audio is silent");
       }
       summary.slides = slides.length;
+      if (problems.length)
+        throw new BlogToolError(
+          "RENDER_INVALID",
+          `The video failed its checks: ${problems.join("; ")}`,
+          { problems, summary },
+        );
+      return { buffer, summary };
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  },
+
+  // Cinematic slide Reel (composition v4): per slide the layers of
+  // composeCinematicLayers (back, card photo + mask + box, deco,
+  // watermark, staggered text parts), the brand layer (domain + logo,
+  // stationary), the transition and the audio or none. Layers are made for
+  // 1080x1920; other profiles get them scaled. Same checks as render().
+  async renderCinematicSlides({
+    slides,
+    brand,
+    transition,
+    audio,
+    config,
+    comment,
+    profile = DEFAULT_PROFILE,
+  }) {
+    const size = profileOf(profile);
+    const k = size.width / 1080;
+    const even = (v) => Math.max(2, Math.round((v * k) / 2) * 2);
+    const dir = await mkdtemp(path.join(tmpRoot, "aquakart-cinematic-"));
+    const png = (buffer, w, h) =>
+      sharp(buffer).resize(w, h, { fit: "fill" }).png().toBuffer();
+    try {
+      const prepared = [];
+      for (const [i, slide] of slides.entries()) {
+        const card = {
+          x: even(slide.card.box.x),
+          y: even(slide.card.box.y),
+          width: even(slide.card.box.width),
+          height: even(slide.card.box.height),
+        };
+        const file = (name) => path.join(dir, `${name}-${i}`);
+        const backPath = `${file("back")}.jpg`;
+        await writeFile(
+          backPath,
+          await sharp(slide.back)
+            .resize(size.width * 2, size.height * 2, { fit: "fill" })
+            .flatten({ background: "#04192B" })
+            .jpeg({ quality: 90 })
+            .toBuffer(),
+        );
+        const cardPath = `${file("card")}.jpg`;
+        await writeFile(
+          cardPath,
+          await sharp(slide.card.photo)
+            .resize(card.width * 2, card.height * 2, { fit: "fill" })
+            .flatten({ background: "#04192B" })
+            .jpeg({ quality: 93, chromaSubsampling: "4:4:4" })
+            .toBuffer(),
+        );
+        const maskPath = `${file("mask")}.png`;
+        await writeFile(
+          maskPath,
+          await sharp(slide.card.mask)
+            .resize(card.width, card.height, { fit: "fill" })
+            .flatten({ background: "#000000" })
+            .greyscale()
+            .png()
+            .toBuffer(),
+        );
+        const decoPath = `${file("deco")}.png`;
+        await writeFile(
+          decoPath,
+          await png(slide.deco, size.width, size.height),
+        );
+        const watermarkPath = `${file("mark")}.png`;
+        await writeFile(
+          watermarkPath,
+          await png(slide.watermark, size.width, size.height),
+        );
+        const parts = [];
+        for (const [j, part] of slide.textParts.entries()) {
+          const partPath = `${file(`text${j}`)}.png`;
+          await writeFile(partPath, await png(part, size.width, size.height));
+          parts.push(partPath);
+        }
+        prepared.push({
+          backPath,
+          cardPath,
+          maskPath,
+          decoPath,
+          watermarkPath,
+          parts,
+          card,
+          durationSec: slide.durationSec,
+          motion: slide.motion,
+        });
+      }
+      const brandPath = path.join(dir, "brand.png");
+      await writeFile(brandPath, await png(brand, size.width, size.height));
+      let audioPath = null;
+      if (config.audio && audio?.buffer) {
+        audioPath = path.join(dir, `audio.${AUDIO_EXT[audio.format] || "bin"}`);
+        await writeFile(audioPath, audio.buffer);
+      }
+      const outPath = path.join(dir, "reel.mp4");
+      const { total } = slideTimeline(prepared, {
+        ...transition,
+        type: transition?.type === "cut" ? "cut" : "crossfade",
+      });
+      await run(
+        FFMPEG,
+        buildCinematicSlideshowArgs({
+          slides: prepared,
+          brandPath,
+          transition,
+          config,
+          profile,
+          audioPath,
+          outPath,
+          comment,
+        }),
+        { timeoutMs },
+      );
+      const { size: bytes } = await stat(outPath);
+      const buffer = await readFile(outPath);
+      const { problems, summary } = checkReelProbe(await probe(outPath), {
+        durationSec: total,
+        bytes,
+        buffer,
+        profile,
+        expectAudio: expectsAudio(config),
+        keyframes: await keyframes(outPath),
+      });
+      if (config.audio) {
+        const loudness = await volume(outPath);
+        summary.audioMaxDb = Number.isFinite(loudness.maxDb)
+          ? loudness.maxDb
+          : null;
+        summary.audioMeanDb = Number.isFinite(loudness.meanDb)
+          ? loudness.meanDb
+          : null;
+        if (!(loudness.maxDb > SILENCE_MAX_DB))
+          problems.push("The audio is silent");
+      }
+      summary.slides = slides.length;
+      summary.layout = "cinematic";
       if (problems.length)
         throw new BlogToolError(
           "RENDER_INVALID",

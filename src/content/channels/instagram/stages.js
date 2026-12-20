@@ -19,6 +19,12 @@ import {
   normalizeDirection,
 } from "../../creative/direction.js";
 import { renderEditorial } from "../../creative/editorial.js";
+import {
+  cinematicCheckRows,
+  layoutOf,
+  renderCinematic,
+} from "../../creative/cinematic.js";
+import { attachRequired } from "../../creative/topics.js";
 import { CREATIVE_VERSION, EDITORIAL_FRAMES } from "../../creative/system.js";
 import {
   checkArtwork,
@@ -276,6 +282,7 @@ const photoOutput = async ({
 
 const CREATIVE_DEFAULTS = Object.freeze({
   editorial: true,
+  layout: "cinematic",
   productReferences: true,
   visualCheck: true,
   maxImageTries: 2,
@@ -499,10 +506,28 @@ const editorialBrandOutput = async ({ outputs, settings, deps, text }) => {
     subjects: outputs.image.subjects?.length ? outputs.image.subjects : null,
   };
   const vertical = outputs.image.portrait === true;
-  const main = await renderEditorial({
-    ...common,
-    frame: vertical ? "feed" : "square",
-  });
+  // Cinematic (composition v4, the default): rounded photo card, info row
+  // (headline, aquakart.co.in, logo) and the 10 % watermark; the subline
+  // is the short answer above the row.
+  const cinematic = layoutOf(settings) === "cinematic";
+  const render = cinematic
+    ? ({ frame }) =>
+        renderCinematic({
+          art,
+          logo,
+          content: {
+            eyebrow: text.eyebrow,
+            headline: text.headline,
+            lead: text.subline,
+          },
+          widthPercent: logoSettings.widthPercent,
+          frame,
+          detailBox: common.detailBox,
+          productBox: common.productBox,
+          subjects: common.subjects,
+        })
+    : (options) => renderEditorial({ ...common, ...options });
+  const main = await render({ frame: vertical ? "feed" : "square" });
   const { stored, hash } = await storeRendered(
     deps,
     main,
@@ -510,7 +535,7 @@ const editorialBrandOutput = async ({ outputs, settings, deps, text }) => {
   );
   let reel = null;
   if (vertical) {
-    const art9x16 = await renderEditorial({ ...common, frame: "reel" });
+    const art9x16 = await render({ frame: "reel" });
     const saved = await storeRendered(deps, art9x16, "reel-art");
     reel = {
       url: saved.stored.secure_url,
@@ -704,7 +729,13 @@ export const squareCheckStage = async ({ outputs }) => {
     ...(brand.layout?.kind === "editorial"
       ? [
           ...compositeCheckRows(brand, "Picture"),
-          ...(brand.reel ? compositeCheckRows(brand.reel, "Reel artwork") : []),
+          ...cinematicCheckRows(brand, "Picture"),
+          ...(brand.reel
+            ? [
+                ...compositeCheckRows(brand.reel, "Reel artwork"),
+                ...cinematicCheckRows(brand.reel, "Reel artwork"),
+              ]
+            : []),
           {
             id: "visual_check",
             ok:
@@ -742,15 +773,37 @@ export const squareCheckStage = async ({ outputs }) => {
         ]
       : []),
     ...(outputs.image?.slideNotes || []),
-    ...(outputs.image?.slidesSkipped ? [outputs.image.slidesSkipped] : []),
-    ...(brand.slides && !brand.slides.kept
-      ? [`Single-picture Reel instead of slides: ${brand.slides.reason}`]
+    ...(slidesReview(outputs)
+      ? [`NEEDS REVIEW: ${slidesReview(outputs)}`]
       : []),
     ...(brand.checks?.inset?.startsWith?.("dropped")
       ? ["Detail inset left out: it would have covered the product"]
       : []),
   ];
-  return { output: { ok: true, checks, warnings } };
+  const review = slidesReview(outputs);
+  return {
+    output: {
+      ok: true,
+      checks,
+      warnings,
+      ...(review ? { needsReview: review } : {}),
+    },
+  };
+};
+
+// The reason a post that should have been a slide Reel needs a person:
+// its slide pictures failed, or its slides didn't pass. Never a silent
+// single-picture Reel (null when slides weren't expected or were kept).
+export const slidesReview = (outputs) => {
+  if (!outputs?.write?.slides?.length) return null;
+  if (outputs.brand?.slides?.kept) return null;
+  const reason =
+    outputs.brand?.slides?.reason ||
+    outputs.image?.slidesSkipped ||
+    (outputs.image?.slides?.length ? null : "the slide pictures weren't made");
+  return reason
+    ? `the multi-slide Reel couldn't be made (${String(reason).slice(0, 300)}). No Reel was prepared: fix the slides or make the Reel in Social Posts before approving.`
+    : null;
 };
 
 // Stores the square through the blog media pipeline, then creates the
@@ -827,6 +880,8 @@ const createDraft = async ({
   // Reel + Social SEO. Failures here never lose the draft: staff can make
   // the Reel and refresh the research in the CRM.
   const warnings = [];
+  const review = slidesReview(outputs);
+  if (review) warnings.push(`NEEDS REVIEW: ${review}`);
   if (reelMode(settings) && deps.socialV2) {
     // Editorial artwork: the Reel may move only the picture area (the
     // headline and logo stay still) with the motion Claude chose.
@@ -838,24 +893,28 @@ const createDraft = async ({
           motionArea: brand.reel?.layout?.motionArea || null,
         }
       : null;
-    try {
-      await deps.socialV2.prepareReel(post.postId, {
-        ...(campaign || { topic: title }),
-        ...(creative ? { creative } : {}),
-        ...(brand.slides?.kept
-          ? {
-              slides: {
-                ...brand.slides.config,
-                direction: outputs.write.direction,
-              },
-            }
-          : {}),
-      });
-    } catch (error) {
-      warnings.push(
-        `Reel not prepared: ${String(error?.message || error).slice(0, 160)}`,
-      );
-    }
+    if (!review)
+      try {
+        await deps.socialV2.prepareReel(post.postId, {
+          ...(campaign || { topic: title }),
+          ...(creative ? { creative } : {}),
+          ...(brand.slides?.kept
+            ? {
+                slides: {
+                  ...brand.slides.config,
+                  direction: outputs.write.direction,
+                },
+              }
+            : {}),
+        });
+      } catch (error) {
+        const why = String(error?.message || error).slice(0, 160);
+        warnings.push(
+          brand.slides?.kept
+            ? `NEEDS REVIEW: the slide Reel was refused (${why}); no single-picture Reel was made`
+            : `Reel not prepared: ${why}`,
+        );
+      }
     try {
       await deps.socialV2.research(post.postId);
     } catch (error) {
@@ -974,9 +1033,15 @@ const squareCreativeWrite = async ({ plan, signal, deps }) => {
   });
   const problem = captionProblem(data.caption);
   if (problem) throw new StageError("INVALID_CAPTION", problem);
-  const direction = keepKnownCatalogueIds(
-    normalizeDirection(data.direction),
-    plan.products,
+  const direction = attachRequired(
+    keepKnownCatalogueIds(normalizeDirection(data.direction), plan.products),
+    {
+      title: plan.title,
+      keyword: plan.keyword,
+      summary: plan.shortDescription || plan.summary,
+      category: plan.category,
+      excerpt: plan.excerpt,
+    },
   );
   if (!direction)
     throw new StageError(
@@ -1113,7 +1178,13 @@ export const squareImageStage = async ({
   }
 };
 
-export const squareBrandStage = async ({ outputs, settings, deps, signal }) => {
+export const squareBrandStage = async ({
+  job,
+  outputs,
+  settings,
+  deps,
+  signal,
+}) => {
   const result = await brandOutput({
     outputs,
     settings,
@@ -1131,6 +1202,13 @@ export const squareBrandStage = async ({ outputs, settings, deps, signal }) => {
       signal,
       topic: plan.keyword ? `${plan.title} (${plan.keyword})` : plan.title,
     });
+    // Claude's slide review may pass another time: the job retries the
+    // brand stage (no new paid picture) before it flags the draft.
+    if (!made.kept && made.retry && (job?.attempts || 0) + 1 < MAX_ATTEMPTS)
+      throw new StageError(
+        "SLIDES_NOT_READY",
+        `Slides not ready yet, trying again: ${made.reason}`,
+      );
     slides = {
       kept: made.kept,
       reason: made.reason || null,
@@ -1142,12 +1220,13 @@ export const squareBrandStage = async ({ outputs, settings, deps, signal }) => {
             config: {
               slides: made.set.slides,
               transition: made.set.transition,
+              layout: made.set.layout,
             },
           }
         : {}),
     };
   } catch (error) {
-    if (signal?.aborted) throw error;
+    if (signal?.aborted || error?.code === "SLIDES_NOT_READY") throw error;
     slides = {
       kept: false,
       reason: `Slides couldn't be made: ${String(error?.message || error).slice(0, 160)}`,
@@ -1172,7 +1251,7 @@ export const squareDraftStage = async ({ job, outputs, settings, deps }) => {
       blogTitle: plan.title,
     },
     title: plan.title,
-    notes: `Automated Instagram post for ${plan.sourceJob}${plan.blogId ? ` (blog ${plan.blogId})` : ""}. Review the caption, then approve and publish.`,
+    notes: `${slidesReview(outputs) ? `NEEDS REVIEW: ${slidesReview(outputs)} ` : ""}Automated Instagram post for ${plan.sourceJob}${plan.blogId ? ` (blog ${plan.blogId})` : ""}. Review the caption, then approve and publish.`,
     origin: {
       contentJob: plan.sourceJob,
       blogId: plan.blogId ? String(plan.blogId) : undefined,
@@ -1240,7 +1319,11 @@ const festivalCreativeWrite = async ({ plan, signal, deps }) => {
   });
   const problem = captionProblem(data.caption);
   if (problem) throw new StageError("INVALID_CAPTION", problem);
-  const direction = normalizeDirection(data.direction);
+  const direction = attachRequired(normalizeDirection(data.direction), {
+    title: `${plan.festival.name} greeting`,
+    occasion: plan.festival.name,
+    summary: plan.festival.note,
+  });
   if (!direction)
     throw new StageError(
       "INVALID_OUTPUT",
@@ -1484,9 +1567,17 @@ export const studioWriteStage = async ({ outputs, signal, deps }) => {
         timeoutMs: 120 * 1000,
         signal,
       });
-      const direction = keepKnownCatalogueIds(
-        normalizeDirection(result.data.direction),
-        plan.products || [],
+      const direction = attachRequired(
+        keepKnownCatalogueIds(
+          normalizeDirection(result.data.direction),
+          plan.products || [],
+        ),
+        {
+          title: plan.topic,
+          summary: plan.blog?.shortDescription,
+          category: plan.category,
+          excerpt: plan.note,
+        },
       );
       if (!direction)
         throw new StageError(

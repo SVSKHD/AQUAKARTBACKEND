@@ -75,6 +75,58 @@ logo stays on the headline's row, at its right.
   background (`checks.contrast`, 4.5:1 minimum); the words sit on at least
   86 % navy.
 
+### Cinematic layout v4 (`social.creative.layout = "cinematic"`, default)
+
+`cinematic.js` (`CINEMATIC_VERSION = 4`) replaces the navy band with a
+magazine-style picture. Every layer is composited with sharp; GPT Image only
+makes the logo-free, text-free photo.
+
+- **Back**: a blurred, darkened copy of the same photo (no extra picture), so
+  the frame is never flat navy.
+- **Card**: the photo in a rounded card (margin 30/32/36 px, radius 30/32/36
+  for square/feed/Reel) with a soft shadow. The cover crop is subject-aware
+  and may zoom up to 1.35× to lift low subjects above the text.
+- **Scrim**: a short local navy shade behind the text only (no full-height
+  gradient).
+- **Bottom row** (bottom of the safe area): eyebrow + headline LEFT,
+  `aquakart.co.in` CENTRED between the headline column and the logo, the
+  real white logo RIGHT at 100 % opacity. Body text (the answer, 2–3 points
+  with aqua dashes) sits above the row.
+- **Watermark**: the same logo file's alpha × 0.10, centred at 46 % of the
+  height, behind the text. Never redrawn or recoloured; the source file is
+  not changed.
+- **Palette**: navy #04192B, aqua #22C3E6, light cyan #7FE3F5, white,
+  #E2EEF5.
+- **85:15**: text boxes (eyebrow, headline, body) may cover at most 15 % of
+  the canvas; picture area (canvas minus text) and the sharp card must be
+  at least 85 % (the required logo + domain row is reported as `brandShare`, not charged to text). Text that doesn't fit at a readable size throws
+  `TEXT_OVERFLOW` (slides: `SLIDE_TEXT_TOO_LONG`): split it across slides,
+  never shrink it.
+
+Extra composite checks (validate rows, also per slide as `slide_N_…`):
+`*_text_share`, `*_visual_share`, `*_watermark` (opacity within 0.005 of
+0.10), `*_domain` (present, inside the safe area), `*_corners` (corner pixel
+shows the back layer, so the card is really rounded), alongside the existing
+logo integrity (region difference ≤ 6, aspect drift ≤ 2 %), contrast ≥ 4.5
+against the composited plate plus watermark, and safe margins.
+
+`layout: "editorial"` keeps composition v3 below unchanged.
+
+### Topic subjects (`topics.js`)
+
+`requiredSubjects({title, keyword, summary, category, excerpt, occasion})`
+reads the topic and returns up to 4 subjects the picture must show, for
+example: cats → softener + domestic cat + pet bowl; resin → softener + resin
+beads; overhead tank scaling → overhead tank + scale deposits; electricity →
+softener + electronic controller; sand filter → filter + media/parts; RO
+maintenance → RO + membrane/cartridges. Animals appear only when the title or
+keyword names them. The list is added to Claude's direction prompt, kept on
+`direction.required`, written into the art prompt ("MUST CLEARLY SHOW…", and
+"No animals or pets." when none are required) and checked by the visual check
+(`required[]`; a missing subject fails the picture and the next try names
+it). Verdicts from before this change have no `required` and are not judged on
+it.
+
 ### Reels and Stories
 
 The 9:16 picture is the Reel's artwork and, for picture posts, the Story
@@ -99,12 +151,13 @@ behaviour for that artwork; other artwork zooms whole, as before.
 
 ## Settings (`social.creative`, Blog Automation settings)
 
-| Key                 | Default | Meaning                                                                                         |
-| ------------------- | ------- | ----------------------------------------------------------------------------------------------- |
-| `editorial`         | true    | Creative direction + editorial layout. Off: the earlier photo layout and prompts.               |
-| `productReferences` | true    | Send catalogue photos as references (OpenAI edits).                                             |
-| `visualCheck`       | true    | Claude checks each artwork. Off: the post carries a warning to look carefully.                  |
-| `maxImageTries`     | 2       | Paid pictures per job when the check rejects one (1-3); each inside the budget and daily limit. |
+| Key                 | Default   | Meaning                                                                                                  |
+| ------------------- | --------- | -------------------------------------------------------------------------------------------------------- |
+| `editorial`         | true      | Creative direction + editorial layout. Off: the earlier photo layout and prompts.                        |
+| `productReferences` | true      | Send catalogue photos as references (OpenAI edits).                                                      |
+| `visualCheck`       | true      | Claude checks each artwork. Off: the post carries a warning to look carefully.                           |
+| `maxImageTries`     | 2         | Paid pictures per job when the check rejects one (1-3); each inside the budget and daily limit.          |
+| `layout`            | cinematic | `cinematic` (v4: photo card, text ≤ 15 %, centred domain, 10 % watermark) or `editorial` (v3 navy band). |
 
 ## Failures
 
@@ -130,6 +183,16 @@ Posts already published are not touched.
 `npm run creative:samples -- --out /tmp/creative [--logo logo-white.png]`
 renders eight sample topics in all three frames with placeholder artwork,
 the art prompts and the composite checks (`report.json`, `sheet-feed.jpg`).
+No paid call, nothing stored or published.
+
+`npm run creative:cinematic -- --out /tmp/cinematic [--logo logo-white.png]
+[--art-dir photos/] [--video]` renders the six V3 test topics (cats, resin
+lifespan, overhead tank scaling, softener maintenance, RO maintenance,
+festival) in the cinematic layout: feed, square, Reel, both slides,
+`contact-slides.jpg`, `report.json` (required subjects, text shares, checks)
+and, with `--video`, the real FFmpeg slide Reel (`<topic>-reel.mp4`, silent AAC track).
+Without `--art-dir` it uses illustrated stand-in scenes labelled "STAND-IN
+ART"; `--art-dir` takes real photos named `<topic>-1.jpg` / `<topic>-2.jpg`.
 No paid call, nothing stored or published.
 
 Multi-slide educational Reels (2–3 slides, same layout and logo rules):

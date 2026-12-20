@@ -307,7 +307,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
         enabled: true,
         count: 2,
         slideSec: null,
-        transition: "crossfade",
+        transition: "mask_reveal",
         transitionSec: 0.8,
         extraPictures: true,
       },
@@ -331,8 +331,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
     // check before a picture becomes a post. maxImageTries: paid pictures a
     // job may make when the check rejects one (each inside the image budget
     // and daily limit; 1 = never a second picture).
+    // layout "cinematic" (composition v4): rounded photo card, info row with
+    // headline, aquakart.co.in and the logo, 10 % logo watermark, text at
+    // most 15 % of the picture; "editorial": the older navy band.
     creative: {
       editorial: true,
+      layout: "cinematic",
       productReferences: true,
       visualCheck: true,
       maxImageTries: 2,
@@ -577,7 +581,14 @@ export const settingsSchema = z
           enabled: z.boolean(),
           count: z.number().int().min(2).max(3),
           slideSec: z.number().min(3).max(10).nullable(),
-          transition: z.enum(["crossfade", "fade_navy", "slide", "cut"]),
+          transition: z.enum([
+            "crossfade",
+            "fade_navy",
+            "slide",
+            "mask_reveal",
+            "wipe_up",
+            "cut",
+          ]),
           transitionSec: z.number().min(0.3).max(1.2),
           extraPictures: z.boolean(),
         }),
@@ -621,6 +632,7 @@ export const settingsSchema = z
       }),
       creative: z.strictObject({
         editorial: z.boolean(),
+        layout: z.enum(["cinematic", "editorial"]),
         productReferences: z.boolean(),
         visualCheck: z.boolean(),
         maxImageTries: z.number().int().min(1).max(3),

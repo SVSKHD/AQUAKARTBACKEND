@@ -284,8 +284,8 @@ const fakeWorld = async ({
   return { deps, calls, files };
 };
 
-const runSquare = async (world, settings) => {
-  const job = { key: "2026-12-19:morning:ig", attempts: 0 };
+const runSquare = async (world, settings, { attempts = 0 } = {}) => {
+  const job = { key: "2026-12-19:morning:ig", attempts };
   const outputs = {};
   for (const [name, stage] of [
     ["plan", squarePlanStage],
@@ -370,14 +370,25 @@ test("blog → two-slide Reel: answer on slide 1, close-up on slide 2 (no extra 
     "slide_1_safe_margins",
     "slide_2_logo_integrity",
     "slide_2_safe_margins",
+    // Cinematic (the default layout): 85:15, watermark, domain, corners.
+    "slide_1_text_share",
+    "slide_1_visual_share",
+    "slide_1_watermark",
+    "slide_2_domain",
+    "slide_2_corners",
     "slide_review",
   ])
     assert.ok(ids.includes(id), id);
   assert.ok(outputs.validate.checks.every((c) => c.ok));
-  // The Reel is saved in slide mode with the settings' transition.
+  assert.equal(outputs.validate.needsReview, undefined);
+  // The Reel is saved in slide mode, cinematic, with the rounded reveal.
   const { slides } = world.calls.prepare[0].campaign;
   assert.equal(slides.slides.length, 2);
-  assert.deepEqual(slides.transition, { type: "crossfade", durationSec: 0.8 });
+  assert.equal(slides.layout, "cinematic");
+  assert.deepEqual(slides.transition, {
+    type: "mask_reveal",
+    durationSec: 0.8,
+  });
   assert.equal(slides.slides[0].motion, "zoom_in");
   assert.equal(slides.slides[1].motion, "parallax");
   assert.equal(totalDuration(slides.slides, slides.transition), 13.2);
@@ -397,18 +408,19 @@ test("slide 2 with its own photo: one extra paid picture under its own key, chec
   assert.equal(outputs.brand.slides.kept, true);
 });
 
-test("own photo off or rejected: slide 2 reuses a crop of slide 1's photo, with a note", async () => {
+test("own photo off or rejected: slide 2 is the close-up of slide 1's photo, with a note", async () => {
   const off = await fakeWorld({ visual: PHOTO_VISUAL });
   const a = await runSquare(off, settingsFor({ extraPictures: false }));
   assert.equal(off.calls.edit.length + off.calls.generate.length, 1);
-  assert.equal(a.image.slides[1].source, "reuse");
+  assert.equal(a.image.slides[1].source, "detail");
+  assert.equal(a.brand.slides.kept, true);
 
   const rejected = await fakeWorld({
     visual: PHOTO_VISUAL,
     artChecks: [PASS, { ...PASS, relevant: false, score: 3 }],
   });
   const b = await runSquare(rejected, settingsFor());
-  assert.equal(b.image.slides[1].source, "reuse");
+  assert.equal(b.image.slides[1].source, "detail");
   assert.ok(
     b.validate.warnings.some((w) =>
       /Slide 2: its own photo was rejected/.test(w),
@@ -417,29 +429,57 @@ test("own photo off or rejected: slide 2 reuses a crop of slide 1's photo, with 
   assert.equal(b.brand.slides.kept, true);
 });
 
-test("a failed slide review keeps the single-picture Reel and says why", async () => {
+test("editorial layout: without an own photo slide 2 reuses a crop of slide 1's photo", async () => {
+  const world = await fakeWorld({ visual: PHOTO_VISUAL });
+  const settings = settingsFor({ extraPictures: false });
+  settings.social.creative.layout = "editorial";
+  const outputs = await runSquare(world, settings);
+  assert.equal(outputs.image.slides[1].source, "reuse");
+  assert.equal(outputs.brand.slides.kept, true);
+  assert.equal(world.calls.prepare[0].campaign.slides.layout, "editorial");
+});
+
+test("cinematic: slide 2 that only repeats slide 1 is flagged for review, never a silent single picture", async () => {
   const world = await fakeWorld({
-    review: {
-      slides: [
-        { relevant: true, readable: true, accurate: true, problems: [] },
-        {
-          relevant: true,
-          readable: true,
-          accurate: false,
-          problems: ["claims a figure the blog doesn't state"],
-        },
-      ],
-      summary: "Slide 2 is not accurate",
-    },
+    visual: PHOTO_VISUAL,
+    artChecks: [{ ...PASS, detailBox: null }],
   });
-  const outputs = await runSquare(world, settingsFor());
+  const outputs = await runSquare(world, settingsFor({ extraPictures: false }));
+  assert.equal(outputs.image.slides[1].source, "reuse");
   assert.equal(outputs.brand.slides.kept, false);
-  assert.ok(
-    outputs.validate.warnings.some((w) =>
-      /Single-picture Reel instead of slides/.test(w),
-    ),
+  assert.match(outputs.brand.slides.reason, /wider crop of slide 1/);
+  assert.match(outputs.validate.needsReview, /couldn't be made/);
+  assert.ok(outputs.validate.warnings.some((w) => /^NEEDS REVIEW/.test(w)));
+  // No Reel is prepared (no single-picture fallback); the draft says so.
+  assert.equal(world.calls.prepare.length, 0);
+  assert.match(world.calls.draft.notes, /^NEEDS REVIEW/);
+  assert.equal(outputs.draft.status, "draft");
+});
+
+test("a failed slide review is retried, then the draft is flagged for review (no single-picture Reel)", async () => {
+  const review = {
+    slides: [
+      { relevant: true, readable: true, accurate: true, problems: [] },
+      {
+        relevant: true,
+        readable: true,
+        accurate: false,
+        problems: ["claims a figure the blog doesn't state"],
+      },
+    ],
+    summary: "Slide 2 is not accurate",
+  };
+  // Attempts left: the brand stage asks for another try (no new picture).
+  await assert.rejects(
+    runSquare(await fakeWorld({ review }), settingsFor()),
+    (error) => error.code === "SLIDES_NOT_READY" && error.retryable !== false,
   );
-  assert.equal(world.calls.prepare[0].campaign.slides, undefined);
+  // Last attempt: flagged.
+  const world = await fakeWorld({ review });
+  const outputs = await runSquare(world, settingsFor(), { attempts: 2 });
+  assert.equal(outputs.brand.slides.kept, false);
+  assert.match(outputs.validate.needsReview, /Slide review/);
+  assert.equal(world.calls.prepare.length, 0);
   assert.equal(outputs.draft.status, "draft");
 });
 

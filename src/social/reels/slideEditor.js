@@ -91,8 +91,12 @@ export const createSlideEditor = ({
   return {
     // Unsaved slides as the finished pictures (half size) with their checks.
     async preview({ postId, slides, transition }) {
-      await loadPost(postId);
-      const set = normalizeSlides({ slides, transition });
+      const post = await loadPost(postId);
+      const set = normalizeSlides({
+        slides,
+        transition,
+        layout: post.reel?.config?.layout,
+      });
       const logo = await logoOf();
       const arts = await Promise.all(set.slides.map((s) => artOf(s.art)));
       const composed = await composeSlides({
@@ -101,6 +105,7 @@ export const createSlideEditor = ({
         logo: logo.buffer,
         widthPercent: logo.widthPercent,
         clearSpaceRatio: logo.clearSpaceRatio,
+        layout: set.layout,
       });
       const rows = slideCheckRows(composed);
       const previews = [];

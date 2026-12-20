@@ -18,6 +18,23 @@ tests, or docs:
 - Limitations/follow-up: ... (or None).
 ```
 
+## 2026-12-20
+
+### Premium cinematic social creatives V3 (topic subjects, cinematic layout, animated slide Reels)
+
+- Request/problem: user's "Premium Cinematic Social Creatives V3" spec: topic-specific pictures (cats → softener + cat + bowl, resin → resin beads, tank scaling → tank + deposits…), text on at most 15 % of the canvas, the brand palette, a magazine-style photo card, slide 1 with headline left / aquakart.co.in centre / real logo right, slide 2 with its own photo, answer and 2–3 points, a 10 % logo watermark behind the text, FFmpeg animation with the logo, watermark and domain stationary, and no silent fall back to a single-picture Reel.
+- Changes/result:
+  - `src/content/creative/topics.js` (new): `requiredSubjects` from title, keyword, summary, category and excerpt (up to 4; animals only when the title or keyword names them). Added to the direction prompt, kept on `direction.required`, written into the art prompt ("MUST CLEARLY SHOW…", "No animals or pets.") and checked by the visual check (`required[]`; missing subjects fail the picture).
+  - `src/content/creative/cinematic.js` (new, layout v4): blurred back from the same photo, rounded photo card with shadow and subject-aware cover crop (zoom ≤ 1.35×), local scrim behind the text only, bottom row (eyebrow + headline left, domain centred, real logo right), body (answer + points) above it, logo watermark at alpha × 0.10. Checks: text share ≤ 15 %, picture ≥ 85 %, watermark opacity, domain present and inside the safe area, rounded corners, plus logo integrity, contrast against plate + watermark and safe margins. Text that doesn't fit throws `TEXT_OVERFLOW` (never shrunk).
+  - Setting `social.creative.layout` (`cinematic` default, `editorial` keeps v3). Feed/square/Reel pictures and slides use it; validate adds the new rows.
+  - Slides: `layout` on slide sets (in the config hash only when cinematic), transitions `mask_reveal` (new default) and `wipe_up`, cinematic slide content, `cinematicSetProblems` (≥ 2 slides, slide 2 must not repeat slide 1). Cinematic slide 2 tries its own photo, then the close-up; a reuse crop is flagged.
+  - `buildCinematicSlideshowArgs` / `renderCinematicSlides`: separate layers animated with eased zoom/drift, a settle-in on the card, staggered text reveals, xfade transitions; watermark per slide at the same place, domain + logo overlaid once over the whole Reel.
+  - No silent fallback: a failed slide review retries the brand stage (`SLIDES_NOT_READY`, stored pictures reused); otherwise the draft is flagged `NEEDS REVIEW:` (warning, `needsReview`, notes) with no Reel prepared. `prepareReel` no longer swaps a refused slide Reel for a single picture.
+  - `npm run creative:cinematic` (`src/scripts/cinematic-samples.js`, stand-in scenes in `src/scripts/lib/cinematicStandIns.js`): six test topics in all frames plus real FFmpeg slide Reels with `--video`; no paid call.
+- Files: `src/content/creative/{topics,cinematic,slides,direction,artPrompt,visualCheck}.js`, `src/content/channels/instagram/{stages,slides,prompts}.js`, `src/content/settings.js`, `src/social/index.js`, `src/social/reels/{ffmpeg,renderer,reels,settings,slideEditor}.js`, `src/scripts/cinematic-samples.js`, `src/scripts/lib/cinematicStandIns.js`, `package.json`, `swagger-output.json`, `test/{creativeCinematic,contentCreativeV2,contentSlides}.test.js`, `test/media/reelsFfmpeg.media.test.js`, `docs/{SOCIAL_CREATIVE,SOCIAL_SLIDES,PROJECT_MAP}.md`.
+- Validation: `node --test` (whole suite) 976 tests, 957 pass, 0 fail, 19 cancelled (the existing network-dependent OpenAI tests). `npm run creative:cinematic -- --video` with the real white logo file rendered all six topics with no failed check (slide text 3–10 %) and six silent 1080×1920 slide Reels. `npm run swagger` (only defaults changed). No paid API call, nothing stored or published.
+- Limitations/follow-up: samples use illustrated stand-in art (photo hosts aren't reachable here); not run against live GPT Image, Claude or Cloudinary. Single-picture Reels (slides off) still zoom one band of the flat picture, so the watermark moves with it there. `fade_navy` dims the watermark briefly during the transition. Existing posts are unchanged.
+
 ## 2026-12-19
 
 ### Aureon Music API: licensed music mixed into silent Reels, with silent fallback

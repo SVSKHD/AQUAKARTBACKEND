@@ -54,6 +54,10 @@ export const artworkCheckSchema = z.object({
       }),
     )
     .max(8),
+  // Cinematic v3: each required subject of the topic, present or not.
+  required: z
+    .array(z.object({ name: z.string().trim().max(80), present: z.boolean() }))
+    .max(4),
   summary: z.string().trim().min(5).max(300),
 });
 
@@ -94,6 +98,7 @@ Return:
 - productBox: the hero product's bounding box as fractions of the picture (x, y, width, height between 0 and 1), or null if not visible.
 - detailBox: ${direction.detail ? `a box (fractions) around "${direction.detail.subject}" for a close-up inset, roughly square and at least 0.12 wide, or null if it isn't clearly visible.` : "null."}
 - subjects: boxes (fractions) of what must stay clearly visible: every face (human or animal) as "face", each whole person as "person", each pet as "pet", the hero product and its key parts as "product", any other key subject as "other". Most important first, at most 8; empty when there is nothing.
+- required: ${direction.required?.length ? `for each of these, whether it is clearly visible and recognisable: ${direction.required.map((r) => `"${r.name}"`).join(", ")} (same names, same order).` : "an empty list."}
 - summary: one sentence on what the picture shows.`;
 };
 
@@ -118,6 +123,14 @@ export const judgeArtwork = (verdict, direction) => {
   if (verdict.defects) fail.push("visible defects or AI artefacts");
   if (!verdict.brandFit)
     warn.push("doesn't fully fit the premium Aquakart look");
+  // The topic's required subjects (older verdicts have no list).
+  if (Array.isArray(verdict.required))
+    for (const r of direction.required || []) {
+      const found = verdict.required.find(
+        (v) => v.name.toLowerCase() === r.name.toLowerCase(),
+      );
+      if (!found?.present) fail.push(`the picture doesn't show ${r.name}`);
+    }
   if (verdict.score < MIN_SCORE)
     fail.push(`overall score ${verdict.score}/10 is below ${MIN_SCORE}`);
   return {
@@ -130,6 +143,7 @@ export const judgeArtwork = (verdict, direction) => {
     productBox: verdict.productBox || null,
     detailBox: verdict.detailBox || null,
     subjects: (verdict.subjects || []).filter(validSubject).slice(0, 8),
+    required: Array.isArray(verdict.required) ? verdict.required : null,
   };
 };
 

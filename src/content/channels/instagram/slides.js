@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { buildArtPrompt } from "../../creative/artPrompt.js";
+import { layoutOf } from "../../creative/cinematic.js";
 import {
   DEFAULT_CTA,
   SLIDE_FRAME,
+  cinematicSetProblems,
   composeSlides,
   normalizeSlides,
   safeCta,
@@ -22,8 +24,11 @@ import { checkArtwork, reviewSlides } from "../../creative/visualCheck.js";
 //   brand: the finished slides with their checks and Claude's review
 //   draft: the Reel is saved in slide mode (the app renders it)
 //
-// Nothing here can lose the post: when slides can't be made or don't pass,
-// the post keeps the single-picture Reel and the reason is a warning.
+// Nothing here can lose the post, and nothing silently turns it into a
+// single-picture Reel: when slides can't be made or don't pass, the brand
+// stage retries what may pass another time (Claude's review; no new paid
+// picture), then the draft is flagged "needs review" with the reason and no
+// Reel is prepared, so staff decide in the CRM.
 
 const sha256 = (buffer) => createHash("sha256").update(buffer).digest("hex");
 
@@ -31,7 +36,7 @@ const SLIDE_DEFAULTS = Object.freeze({
   enabled: true,
   count: 2,
   slideSec: null,
-  transition: "crossfade",
+  transition: "mask_reveal",
   transitionSec: 0.8,
   extraPictures: true,
 });
@@ -154,6 +159,7 @@ export const slideArtOutputs = async ({
   log = console,
 }) => {
   const options = slideSettings(settings);
+  const cinematic = layoutOf(settings) === "cinematic";
   const slides = outputs.write.slides;
   const { direction } = outputs.write;
   const heroBuffer = await deps.download(hero.url);
@@ -185,15 +191,16 @@ export const slideArtOutputs = async ({
     const visual = slide.visual || {};
     const detailBox = validBox(hero.detailBox) ? hero.detailBox : null;
     let art = null;
+    const closeUp = async () => ({
+      ...(await storeArt(deps, await portraitCrop(heroBuffer, detailBox))),
+      source: "detail",
+      subject: visual.subject || direction.detail?.subject || null,
+    });
     // 1. A close-up of slide 1's photo (free) when Claude asked for it and
-    //    the check located the detail.
-    if (visual.source === "detail" && detailBox) {
-      art = {
-        ...(await storeArt(deps, await portraitCrop(heroBuffer, detailBox))),
-        source: "detail",
-        subject: visual.subject || direction.detail?.subject || null,
-      };
-    }
+    //    the check located the detail. Cinematic Reels want a distinct
+    //    photo for slide 2 first; the close-up is their fallback.
+    if (!cinematic && visual.source === "detail" && detailBox)
+      art = await closeUp();
     // 2. Its own photo, when allowed: one paid picture, checked once.
     if (!art && options?.extraPictures && visual.scene) {
       const slideDirection = {
@@ -253,7 +260,9 @@ export const slideArtOutputs = async ({
         );
       }
     }
-    // 3. A different crop of slide 1's photo (free).
+    if (!art && cinematic && detailBox) art = await closeUp();
+    // 3. A different crop of slide 1's photo (free). Cinematic Reels flag
+    //    this for review (cinematicSetProblems): it repeats slide 1.
     if (!art) {
       const box = validBox(hero.productBox)
         ? hero.productBox
@@ -298,6 +307,7 @@ export const reelSlidesFrom = ({ write, image, settings }) => {
       type: options.transition || "crossfade",
       durationSec: options.transitionSec ?? 0.8,
     },
+    layout: layoutOf(settings),
   };
 };
 
@@ -324,6 +334,10 @@ export const slideBrandOutput = async ({
   } catch (error) {
     return { kept: false, reason: `Slides invalid: ${error.message}` };
   }
+  if (set.layout === "cinematic") {
+    const problems = cinematicSetProblems(set.slides);
+    if (problems.length) return { kept: false, reason: problems.join("; ") };
+  }
   const [logo, ...arts] = await Promise.all([
     deps.loadLogo(logoSettings.whiteUrl),
     ...set.slides.map((s) => deps.download(s.art.url)),
@@ -336,6 +350,7 @@ export const slideBrandOutput = async ({
       logo,
       widthPercent: logoSettings.widthPercent,
       clearSpaceRatio: logoSettings.clearSpaceRatio,
+      layout: set.layout,
     });
   } catch (error) {
     return { kept: false, reason: error.message };
@@ -378,6 +393,7 @@ export const slideBrandOutput = async ({
     if (signal?.aborted) throw error;
     return {
       kept: false,
+      retry: true,
       reason: `The slide review couldn't run: ${String(error?.message || error).slice(0, 160)}`,
       items,
       rows,
@@ -392,6 +408,7 @@ export const slideBrandOutput = async ({
   if (!review.passed)
     return {
       kept: false,
+      retry: true,
       reason: `Slide review: ${review.failures.join("; ")}`,
       items,
       rows,
