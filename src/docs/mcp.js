@@ -101,12 +101,83 @@ export const applyMcpDocs = (doc) => {
       },
     },
   };
+  doc.paths["/v1/mcp/reel-uploads/{token}"] = {
+    head: {
+      tags: [TAG],
+      summary: "Resume point of a Reel video upload",
+      description:
+        "How many bytes of the MP4 the server holds. Headers: Upload-Offset (bytes received), Upload-Length (declared size), Upload-Status (pending | receiving | received | processing | ready | failed). The token in the path is the credential (no Authorization header) and is never logged. 300 requests / 15 min per IP.",
+      parameters: [
+        { name: "token", in: "path", type: "string", required: true },
+      ],
+      responses: {
+        200: {
+          description: "Upload-Offset / Upload-Length / Upload-Status headers",
+        },
+        404: { description: "Unknown URL (UPLOAD_NOT_FOUND)" },
+        410: {
+          description:
+            "URL expired (UPLOAD_EXPIRED); aquakart_create_reel_upload with the same idempotencyKey gives a new URL, bytes kept",
+        },
+      },
+    },
+    put: {
+      tags: [TAG],
+      summary: "Finished Reel video upload (resumable)",
+      description:
+        "Created by the aquakart_create_reel_upload tool. PUT the raw MP4 bytes, whole (`curl --fail -sS -X PUT -H 'Content-Type: video/mp4' --data-binary @reel.mp4 <uploadUrl>`) or one byte range with `Content-Range: bytes <start>-<end>/<total>` where start is the HEAD Upload-Offset (start 0 restarts). Streamed to a temp file, never held in memory. Max MCP_REEL_MAX_BYTES (default and maximum 100 MB); the total must equal the size declared to the tool, and the SHA-256 when one was declared (else 422, bytes discarded). After the last byte the server checks the video (MP4/H.264, vertical 9:16, 3-90 s), adds the official Aquakart logo and aquakart.co.in, encodes it for Reels and stores it; poll aquakart_get_reel_upload. The token is never logged. 300 requests / 15 min per IP.",
+      consumes: ["video/mp4", "application/octet-stream"],
+      parameters: [
+        { name: "token", in: "path", type: "string", required: true },
+        {
+          name: "Content-Range",
+          in: "header",
+          type: "string",
+          required: false,
+        },
+        {
+          name: "body",
+          in: "body",
+          required: true,
+          schema: { type: "string", format: "binary" },
+        },
+      ],
+      responses: {
+        200: {
+          description:
+            "Range stored: { ok, uploadId, status: receiving, receivedBytes, expectedBytes, complete: false } and Upload-Offset",
+        },
+        201: {
+          description:
+            "Whole file in: { ok, uploadId, status: received, complete: true } (also when it was already complete: alreadyComplete)",
+        },
+        400: {
+          description:
+            "Bad Content-Range / Content-Length (VALIDATION_FAILED) or the transfer stopped (UPLOAD_INTERRUPTED; HEAD and resume)",
+        },
+        404: { description: "Unknown URL (UPLOAD_NOT_FOUND)" },
+        409: {
+          description:
+            "Wrong start (OFFSET_MISMATCH, Upload-Offset has the right one), another writer (UPLOAD_IN_PROGRESS) or a refused upload (REEL_UPLOAD_FAILED)",
+        },
+        410: { description: "URL expired (UPLOAD_EXPIRED)" },
+        413: { description: "More bytes than declared (RANGE_TOO_LONG)" },
+        415: { description: "Not video/mp4 or application/octet-stream" },
+        422: {
+          description:
+            "SHA-256 differs from the declared one (CHECKSUM_MISMATCH)",
+        },
+        429: { description: "Rate limited" },
+        500: { description: "Storing failed (UPLOAD_FAILED); HEAD and resume" },
+      },
+    },
+  };
   doc.paths["/v1/mcp/oauth/consent"] = {
     post: {
       tags: [TAG],
       summary: "Staff sign-in and consent form submit",
       description:
-        "Posted by the HTML page from /authorize. Staff sign in with CRM email/password; each granted scope needs its CRM permission (blogs.manage, instagram.publish, products.read/products.manage (also categories), coupons.read/coupons.manage, seo.read/seo.manage, invoices.audit for invoices:audit, invoices.audit.execute for invoices:actions). Redirects to the client's registered redirect_uri with code+state, or error=access_denied. 10 requests / 15 min per IP.",
+        "Posted by the HTML page from /authorize. Staff sign in with CRM email/password; each granted scope needs its CRM permission (blogs.manage, instagram.publish, products.read/products.manage (also categories), coupons.read/coupons.manage, seo.read/seo.manage, social.read/social.manage (social:read, social:write, social:upload), invoices.audit for invoices:audit, invoices.audit.execute for invoices:actions). Redirects to the client's registered redirect_uri with code+state, or error=access_denied. 10 requests / 15 min per IP.",
       consumes: ["application/x-www-form-urlencoded"],
       parameters: [
         { name: "request_id", in: "formData", type: "string", required: true },

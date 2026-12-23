@@ -132,7 +132,7 @@ export const ACTIONS = {
   "social.reel_render": {
     label: "Instagram Reels: render videos",
     description:
-      "Renders queued Instagram Reels (post picture + Audio Library clip) one at a time with FFmpeg, checks each with FFprobe and stores the MP4. Never publishes.",
+      "Renders queued Instagram Reels (post picture + Audio Library clip) one at a time with FFmpeg, checks each with FFprobe and stores the MP4; then finishes finished Reel videos uploaded through MCP that wait for a retry or were cut short by a restart (check, logo overlay, store). Never publishes.",
     systemOnly: true,
     params: [],
     run: async ({ signal }) =>

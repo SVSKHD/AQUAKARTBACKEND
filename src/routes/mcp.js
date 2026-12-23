@@ -34,6 +34,7 @@ export const createMcpRouters = ({
   invoiceAuditTools,
   invoiceActionTools,
   socialTools,
+  reelUploadTools = null,
 }) => {
   const router = express.Router();
   const oauthRouter = express.Router();
@@ -258,6 +259,118 @@ export const createMcpRouters = ({
     },
   );
 
+  // Finished Reel videos (aquakart_create_reel_upload). Same credential
+  // model as image uploads: the token in the path, never logged. The body
+  // is streamed to a temp file, never held in memory or parsed. A PUT may
+  // carry one byte range (Content-Range: bytes start-end/total, start =
+  // Upload-Offset); HEAD says how many bytes arrived so a cut-off transfer
+  // resumes there. The server answers 201 once the whole file is in.
+  const REEL_UPLOAD_STATUS = {
+    UPLOAD_NOT_FOUND: 404,
+    UPLOAD_EXPIRED: 410,
+    UPLOAD_IN_PROGRESS: 409,
+    OFFSET_MISMATCH: 409,
+    REEL_UPLOAD_FAILED: 409,
+    VALIDATION_FAILED: 400,
+    RANGE_TOO_LONG: 413,
+    CHECKSUM_MISMATCH: 422,
+    UPLOAD_INTERRUPTED: 400,
+  };
+  const reelUploadLimit = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 300,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+  });
+  const offsetHeaders = (res, state) =>
+    res.set({
+      "Upload-Offset": String(state.receivedBytes),
+      "Upload-Length": String(state.expectedBytes),
+    });
+  const reelUploadError = (req, res, error, extra = {}) => {
+    const status = REEL_UPLOAD_STATUS[error?.code] || 500;
+    console.log(
+      JSON.stringify({
+        event: "mcp.reel_upload.http_failed",
+        method: req.method,
+        status,
+        code: error?.code || "UPLOAD_FAILED",
+        correlationId: req.correlationId,
+        ...extra,
+      }),
+    );
+    if (status === 500)
+      console.error("MCP Reel upload failed:", error?.message || error);
+    const receivedBytes = error?.details?.receivedBytes;
+    if (Number.isInteger(receivedBytes))
+      res.set("Upload-Offset", String(receivedBytes));
+    if (req.method === "HEAD") return res.status(status).end();
+    return res.status(status).json({
+      ok: false,
+      error: {
+        code: status === 500 ? "UPLOAD_FAILED" : error.code,
+        message:
+          status === 500
+            ? "Storing the video failed; HEAD the URL for the offset and resume"
+            : error.message,
+        ...(error?.details !== undefined && status !== 500
+          ? { details: error.details }
+          : {}),
+      },
+      correlationId: req.correlationId,
+    });
+  };
+  if (reelUploadTools) {
+    router.head("/reel-uploads/:token", reelUploadLimit, async (req, res) => {
+      try {
+        const state = await reelUploadTools.uploadState(req.params.token);
+        offsetHeaders(res, state);
+        res.set("Upload-Status", state.status);
+        return res.status(200).end();
+      } catch (error) {
+        return reelUploadError(req, res, error);
+      }
+    });
+    router.put("/reel-uploads/:token", reelUploadLimit, async (req, res) => {
+      const type = String(req.get("content-type") || "").toLowerCase();
+      if (
+        type &&
+        !/^(video\/mp4|application\/octet-stream|application\/x-www-form-urlencoded)\b/.test(
+          type,
+        )
+      ) {
+        req.resume();
+        return res.status(415).json({
+          ok: false,
+          error: {
+            code: "UNSUPPORTED_MEDIA_TYPE",
+            message: "Send the MP4 as video/mp4 or application/octet-stream",
+          },
+          correlationId: req.correlationId,
+        });
+      }
+      try {
+        const length = req.get("content-length");
+        const result = await reelUploadTools.receive(req.params.token, req, {
+          contentRange: req.get("content-range"),
+          contentLength: length === undefined ? null : Number(length),
+        });
+        offsetHeaders(res, result);
+        return res.status(result.complete ? 201 : 200).json({
+          ok: true,
+          ...result,
+          next: result.complete
+            ? "The file is in. Poll aquakart_get_reel_upload until status is ready."
+            : "Partial range stored; PUT the next range from Upload-Offset.",
+          correlationId: req.correlationId,
+        });
+      } catch (error) {
+        if (!req.complete) req.resume();
+        return reelUploadError(req, res, error);
+      }
+    });
+  }
+
   router.post("/", bearer, perGrantLimit, body, async (req, res) => {
     const auth = {
       clientId: req.auth.clientId,
@@ -273,6 +386,7 @@ export const createMcpRouters = ({
       invoiceAuditTools,
       invoiceActionTools,
       socialTools,
+      reelUploadTools,
       auth,
       correlationId: req.correlationId,
       resourceMetadataUrl,

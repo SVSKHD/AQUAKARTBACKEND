@@ -131,6 +131,13 @@ export const createReelService = ({
       );
   };
   const assertEditable = (post) => {
+    // A video imported through MCP is final: no settings, no re-render;
+    // a new file replaces it (aquakart_update_social_draft reelUploadId).
+    if (post.reel?.external?.sourceSha256)
+      throw new BlogToolError(
+        "REEL_EXTERNAL",
+        "This Reel's video was made outside Aquakart; its settings can't be changed here. Replace the video with a new upload instead.",
+      );
     if (!EDITABLE.includes(post.status))
       throw new BlogToolError(
         "SOCIAL_POST_NOT_EDITABLE",

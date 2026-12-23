@@ -53,6 +53,12 @@ export const createSlideEditor = ({
   const loadPost = async (postId) => {
     const post = await store.findSocialPost(postId);
     if (!post) throw notFound();
+    // Imported videos (MCP) have no slides and are never rendered here.
+    if (post.reel?.external?.sourceSha256)
+      throw new BlogToolError(
+        "REEL_EXTERNAL",
+        "This Reel's video was made outside Aquakart; it has no slides to edit",
+      );
     return post;
   };
   const logoOf = async () => {

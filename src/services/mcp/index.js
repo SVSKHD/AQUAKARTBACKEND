@@ -13,7 +13,11 @@ import { mongoInvoiceStore } from "./invoiceStore.js";
 import { createOAuthProvider } from "./oauthProvider.js";
 import { createGoogleDrive } from "./googleDrive.js";
 import { createSocialTools } from "./socialTools.js";
+import { createReelUploadTools } from "./reelUploadTools.js";
+import { downloadTrustedFile } from "./imageInput.js";
 import { cloudinaryUploader, mongoStore } from "./store.js";
+import { cloudinaryReelStorage } from "../../social/reels/storage.js";
+import { createExternalReelProcessor } from "../../social/reels/externalReel.js";
 
 // Builds the production MCP services from the environment.
 
@@ -35,6 +39,39 @@ const audit = ({
     after,
     metadata,
   });
+
+// The official logo for imported Reels: the file Blog Automation → Settings
+// → images.logo uses (white version, as on slide Reels), else the default
+// official file. Always downloaded from Aquakart's Cloudinary, never made.
+const logoCache = new Map();
+export const loadBrandLogo = async (config) => {
+  const { contentSettings } = await import("../../content/settings.js");
+  const logo =
+    (await contentSettings.getContentSettings().catch(() => ({})))?.images
+      ?.logo || {};
+  const url = logo.whiteUrl || config.brand.logoWhiteUrl;
+  const cached = logoCache.get(url);
+  if (cached && cached.expires > Date.now())
+    return { ...cached.value, widthPercent: logo.widthPercent || 16 };
+  let buffer;
+  try {
+    buffer = await downloadTrustedFile(url, {
+      trustedHosts: ["res.cloudinary.com"],
+      maxBytes: 5 * 1024 * 1024,
+      timeoutMs: 30000,
+    });
+  } catch (error) {
+    throw Object.assign(
+      new Error(
+        `The Aquakart logo could not be downloaded: ${error?.message || error}`,
+      ),
+      { code: "BRANDING_UNAVAILABLE" },
+    );
+  }
+  const value = { buffer, url, variant: "white" };
+  logoCache.set(url, { value, expires: Date.now() + 3600 * 1000 });
+  return { ...value, widthPercent: logo.widthPercent || 16 };
+};
 
 export const buildMcpServices = (env = process.env) => {
   const config = loadMcpConfig(env);
@@ -59,11 +96,43 @@ export const buildMcpServices = (env = process.env) => {
     config,
     audit,
   });
+  // Finished Reel videos from MCP clients (docs/MCP_REEL_IMPORT.md).
+  const reelUploadTools = createReelUploadTools({
+    store: mongoStore,
+    config,
+    storage: cloudinaryReelStorage,
+    processor: createExternalReelProcessor(),
+    loadBrandLogo: () => loadBrandLogo(config),
+    storePoster: async ({ buffer, sha256, upload }) => {
+      const { media } = await blogTools.storeImage(
+        {
+          buffer,
+          sha256,
+          type: { format: "jpg", mime: "image/jpeg" },
+          source: "upload-url",
+        },
+        { clientId: upload.clientId, adminUserId: upload.adminUser },
+        { operationId: `reel-upload:${upload._id}`, correlationId: null },
+      );
+      return {
+        mediaId: media.mediaId,
+        publicId: media.publicId,
+        imageUrl: media.secure_url,
+        width: media.width,
+        height: media.height,
+        format: media.format || "jpg",
+        bytes: media.bytes || buffer.length,
+        sha256,
+      };
+    },
+    audit,
+  });
   return {
     config,
     provider: config.enabled ? createOAuthProvider({ config }) : null,
     blogTools,
     instagramTools,
+    reelUploadTools,
     socialTools: createSocialTools({
       store: mongoStore,
       blogTools,
@@ -72,6 +141,7 @@ export const buildMcpServices = (env = process.env) => {
       runOperation,
       config,
       audit,
+      reelUploads: reelUploadTools,
     }),
     catalogTools: createCatalogTools({
       store: mongoStore,

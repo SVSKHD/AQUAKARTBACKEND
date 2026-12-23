@@ -10,6 +10,7 @@ import { buildSeoReadiness } from "../seoReadiness.js";
 import McpOperation from "../../models/mcp/mcpOperation.js";
 import McpMedia from "../../models/mcp/mcpMedia.js";
 import McpUpload from "../../models/mcp/mcpUpload.js";
+import McpReelUpload from "../../models/mcp/mcpReelUpload.js";
 import InstagramAsset from "../../models/mcp/instagramAsset.js";
 import SocialPost from "../../models/socialPost.js";
 import { PUBLISHED_FILTER, validateTaxonomy } from "../../controllers/blog.js";
@@ -212,6 +213,11 @@ export const mongoStore = {
       : null,
   findSocialPostByContentKey: (contentKey) =>
     SocialPost.findOne({ contentKey }).lean(),
+  // The Reel imported from this video file, if any.
+  findSocialPostByExternalSha: (sha256) =>
+    sha256
+      ? SocialPost.findOne({ "reel.external.sourceSha256": sha256 }).lean()
+      : null,
   listSocialPosts: async ({ status, platform, query, skip, limit }) => {
     const filter = {};
     if (status) filter.status = status;
@@ -642,6 +648,70 @@ export const mongoStore = {
     ).lean(),
   finishUpload: (id, set) =>
     McpUpload.findByIdAndUpdate(id, { $set: set }, after).lean(),
+
+  // Finished Reel videos (reelUploadTools.js). Updates are conditional
+  // (`condition` on status/leases) so two requests never both win.
+  createReelUpload: async (doc) => (await McpReelUpload.create(doc)).toObject(),
+  findReelUploadById: (id) =>
+    valid(id) ? McpReelUpload.findById(id).lean() : null,
+  findReelUploadByTokenHash: (tokenHash) =>
+    McpReelUpload.findOne({ tokenHash }).lean(),
+  findReelUploadByKey: ({ adminUser, clientId, idempotencyKey }) =>
+    McpReelUpload.findOne({ adminUser, clientId, idempotencyKey }).lean(),
+  updateReelUpload: (id, condition, update) =>
+    valid(id)
+      ? McpReelUpload.findOneAndUpdate(
+          { _id: id, ...condition },
+          update,
+          after,
+        ).lean()
+      : null,
+  // The next received upload whose file is on this host: received, or
+  // processing with an expired lease (a restart mid-way), due now.
+  claimReelUploadProcessing: ({ host, now, lockMs, maxAttempts }) =>
+    McpReelUpload.findOneAndUpdate(
+      {
+        host,
+        "processing.attempts": { $lt: maxAttempts },
+        $or: [
+          {
+            status: "received",
+            $or: [
+              { "processing.nextAttemptAt": null },
+              { "processing.nextAttemptAt": { $lte: now } },
+            ],
+          },
+          { status: "processing", "processing.lockedUntil": { $lte: now } },
+        ],
+      },
+      {
+        $set: {
+          status: "processing",
+          "processing.lockedUntil": new Date(now.getTime() + lockMs),
+          "processing.startedAt": now,
+        },
+        $inc: { "processing.attempts": 1 },
+      },
+      { ...after, sort: { receivedAt: 1 } },
+    ).lean(),
+  // Processing that used every attempt while a restart cut it short.
+  failExhaustedReelUploads: ({ host, now, maxAttempts, error }) =>
+    McpReelUpload.updateMany(
+      {
+        host,
+        status: "processing",
+        "processing.lockedUntil": { $lte: now },
+        "processing.attempts": { $gte: maxAttempts },
+      },
+      {
+        $set: {
+          status: "failed",
+          error,
+          "processing.lockedUntil": null,
+          "processing.finishedAt": now,
+        },
+      },
+    ),
 
   // Idempotency ledger
   createOperation: async (doc) => (await McpOperation.create(doc)).toObject(),

@@ -10,6 +10,13 @@ CRM → Social Posts. A social post (see [Social drafts](SOCIAL_DRAFTS.md)) can 
 
 Picture posts work as before and can be scheduled too.
 
+A finished video made outside Aquakart (for example by Claude Code) can also
+be sent in through MCP: it is checked, branded with the real logo and
+`aquakart.co.in`, and arrives as a Reel draft with its video ready. It is
+never rendered again here; Reel settings, Generate video and the slide
+editor are refused for it (`REEL_EXTERNAL`). See
+[External reel import](MCP_REEL_IMPORT.md).
+
 The workflow is:
 
 1. Upload audio.

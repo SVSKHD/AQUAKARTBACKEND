@@ -71,6 +71,10 @@ is never deleted when a blog banner that shares it is replaced.
 
 ## MCP tools
 
+Finished Reel videos made outside Aquakart (e.g. by Claude Code) have their
+own upload and draft tools (`social:upload`): see
+[External reel import](MCP_REEL_IMPORT.md).
+
 | Tool                           | Scopes                          | Notes                                                                                                                                                                                                                                                                               |
 | ------------------------------ | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `aquakart_create_social_draft` | `social:write` + `media:upload` | `mediaId` **or** `source { type: "google_drive", imageFileId, captionFileId?, metadataFileId?, folderId? }`; `platforms` (default `["instagram"]`), `title`, `caption`, `altText`, `notes`, `scheduledFor`, `idempotencyKey?`. Returns `post`, `alreadyExists`, `deduplicatedImage` |

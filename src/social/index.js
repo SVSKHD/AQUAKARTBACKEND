@@ -535,6 +535,22 @@ export const runReelRenderJob = async ({ signal } = {}) => {
     else if (result.stale) summary.stale += 1;
     else break;
   }
+  // Finished Reel videos sent through MCP whose processing a restart cut
+  // short or that wait for a retry (each is normally processed as soon as
+  // its last byte arrives). Only uploads whose file is on this host.
+  const { mcpServices } = await import("../routes/mcp.js");
+  const imports = mcpServices.reelUploadTools;
+  if (imports) {
+    summary.imported = 0;
+    summary.importFailed = 0;
+    while (!signal?.aborted && Date.now() - started < 13 * 60 * 1000) {
+      const result = await imports.processNext();
+      if (result.processed) summary.imported += 1;
+      else if (result.failed) summary.importFailed += 1;
+      else if (!result.retry) break;
+    }
+    summary.importTempRemoved = (await imports.sweepTempFiles()).removed;
+  }
   return summary;
 };
 
