@@ -1,7 +1,12 @@
 import { BlogToolError } from "../services/mcp/errors.js";
 import { revisionOf } from "../services/mcp/socialTools.js";
 import { errorRecord } from "../services/mcp/metaErrors.js";
-import { publishBlockers, reelVideoReady, scheduleView } from "./views.js";
+import {
+  instagramWanted,
+  publishBlockers,
+  reelVideoReady,
+  scheduleView,
+} from "./views.js";
 
 export { publishBlockers, scheduleView };
 
@@ -49,6 +54,9 @@ export const createPublishScheduler = ({
   // After the Reel/picture is published: queue the Story, snapshot the
   // campaign history, start cleanup tracking (src/social/index.js).
   afterPublished = async () => {},
+  // Publishing starts (the Instagram step is next): YouTube is queued here
+  // so it runs whatever happens on Instagram.
+  onPublishStart = async () => {},
   clock = () => new Date(),
   audit = async () => {},
   log = console,
@@ -318,6 +326,45 @@ export const createPublishScheduler = ({
             );
             summary.held = (summary.held || 0) + 1;
             await notify({ type: "failed", post, error }).catch(() => {});
+            continue;
+          }
+        }
+        if (!(post.format === "reel" && !reelVideoReady(post)))
+          await onPublishStart(postId).catch((error) =>
+            log.error?.("onPublishStart failed:", error?.message),
+          );
+        // Threads / YouTube only: no Instagram publish. The post counts as
+        // published (its destinations run on their own states).
+        if (!instagramWanted(post) && post.format === "reel") {
+          const done = await store
+            .updateSocialPost(
+              postId,
+              { status: "approved", "publishSchedule.state": "publishing" },
+              {
+                $set: {
+                  status: "published",
+                  publishedAt: clock(),
+                  "publishing.instagram.status": "skipped",
+                  "publishSchedule.state": "published",
+                  "publishSchedule.finishedAt": clock(),
+                  "publishSchedule.lockedUntil": null,
+                  "publishSchedule.lastError": null,
+                },
+                $push: pushHistory(
+                  event(
+                    "published",
+                    null,
+                    "published to Threads / YouTube only (no Instagram)",
+                  ),
+                ),
+              },
+            )
+            .catch(() => null);
+          if (done) {
+            summary.published += 1;
+            await afterPublished(postId, null).catch((error) =>
+              log.error?.("afterPublished failed:", error?.message),
+            );
             continue;
           }
         }

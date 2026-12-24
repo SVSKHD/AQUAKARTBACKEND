@@ -31,6 +31,9 @@ import socialAudioStreamRoutes from "./src/routes/socialAudioStream.js";
 import socialMetaOAuthRoutes, {
   metaOAuthCallbackRoutes,
 } from "./src/routes/socialMetaOAuth.js";
+import socialYoutubeRoutes, {
+  youtubeCallbackRoutes,
+} from "./src/routes/socialYoutube.js";
 import invoiceRoutes from "./src/routes/crm/invoice.js";
 import publicInvoiceRoutes from "./src/routes/publicInvoice.js";
 import paymentLinkRoutes from "./src/routes/crm/paymentLink.js";
@@ -124,6 +127,9 @@ app.use("/v1/social/meta/webhook", socialMetaWebhookRoutes);
 // Meta OAuth callback (Connect Instagram): public, before the request logger
 // because ?code&state are in the query string. Only /callback is handled.
 app.use("/v1/social/meta", metaOAuthCallbackRoutes);
+// Google OAuth callback (Connect YouTube): public, before the request logger
+// for the same reason. Only /callback is handled.
+app.use("/v1/social/youtube", youtubeCallbackRoutes);
 // Audio Library playback: public with a short-lived signed link (signature in
 // the query string), so it is mounted before the request logger too.
 app.use("/v1/social/audio", socialAudioStreamRoutes);
@@ -168,6 +174,8 @@ app.post("/v1", (req, res) => {
 app.use("/v1/whatsapp/webhook/meta", metaWhatsAppWebhookRoutes);
 // Meta OAuth for staff: /authorize, /status, /test (settings.* permissions).
 app.use("/v1/social/meta", socialMetaOAuthRoutes);
+// Connect YouTube for staff: /authorize, /status, /test, /disconnect.
+app.use("/v1/social/youtube", socialYoutubeRoutes);
 
 app.use("/v1", googleAuthRoutes);
 app.use("/v1", userRoutes);

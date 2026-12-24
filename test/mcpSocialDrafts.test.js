@@ -705,6 +705,7 @@ test("MCP tools: scopes enforced, no approve tool, schema-valid results", async 
   const names = tools.map((t) => t.name).filter((n) => n.includes("social"));
   assert.deepEqual(names.sort(), [
     "aquakart_create_social_draft",
+    "aquakart_get_social_connections",
     "aquakart_get_social_draft",
     "aquakart_list_social_drafts",
     "aquakart_publish_social_post",

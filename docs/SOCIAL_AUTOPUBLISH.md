@@ -99,3 +99,7 @@ No recurring schedule is created by this feature. Nothing publishes until a clie
 - `src/services/mcp/config.js`: the `social:autopublish` scope.
 
 Tests: `test/mcpReelImport.test.js` (the "autopublish:" cases).
+
+## YouTube
+
+Automatic publishing covers YouTube Shorts with the same scope, permission and master switch: add `youtube` to `platforms` (and `youtube` metadata) on `aquakart_create_reel_draft` / `aquakart_update_social_draft`. YouTube is queued when the publish run starts and fails on its own; a YouTube-only Reel skips Instagram. See [YouTube Shorts](SOCIAL_YOUTUBE.md).

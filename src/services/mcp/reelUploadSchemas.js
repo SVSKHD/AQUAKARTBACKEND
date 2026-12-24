@@ -1,7 +1,11 @@
 import * as z from "zod";
 import { MCP_SCOPES } from "./config.js";
 import { IDEMPOTENCY_KEY, OBJECT_ID } from "../../validators/mcp/blog.js";
-import { socialPostShape } from "./socialSchemas.js";
+import {
+  PLATFORM_ENUM,
+  socialPostShape,
+  youtubeMetaInput,
+} from "./socialSchemas.js";
 
 // MCP tools for finished Reel videos made outside Aquakart
 // (reelUploadTools.js, socialTools.createReelDraft). The MP4 never travels
@@ -178,7 +182,7 @@ export const registerReelUploadTools = (
     {
       title: "Create Reel draft from uploaded video",
       description:
-        "Create a Reel post from a ready upload (aquakart_get_reel_upload status ready). The video is used as it is (never re-rendered) with its cover frame. publishMode: manual (default) puts it in the CRM approval queue unpublished: staff review, edit the caption, approve and publish or schedule it. auto_now / auto_scheduled (with publishAt) publish it WITHOUT manual approval through the normal Instagram (plus Threads when chosen) publishing: needs the social:autopublish scope and automatic publishing switched on in the CRM, checked before anything is created (AUTO_PUBLISH_DISABLED / INSUFFICIENT_SCOPE). If the post itself can't be published automatically, the draft is still created for review and publishMode.applied is false with the reason. Safe to retry: the same idempotencyKey, the same upload or the same video file returns the existing post (alreadyExists: true), never a second post. Read it back with aquakart_get_social_draft (publishSchedule, publishing and log show progress).",
+        "Create a Reel post from a ready upload (aquakart_get_reel_upload status ready). The video is used as it is (never re-rendered) with its cover frame. platforms chooses Instagram, Threads and/or YouTube Shorts (the same MP4 for all; youtube gives its YouTube metadata; each destination publishes and fails on its own). publishMode: manual (default) puts it in the CRM approval queue unpublished: staff review, edit the caption, approve and publish or schedule it. auto_now / auto_scheduled (with publishAt) publish it WITHOUT manual approval through the normal Instagram (plus Threads when chosen) publishing: needs the social:autopublish scope and automatic publishing switched on in the CRM, checked before anything is created (AUTO_PUBLISH_DISABLED / INSUFFICIENT_SCOPE). If the post itself can't be published automatically, the draft is still created for review and publishMode.applied is false with the reason. Safe to retry: the same idempotencyKey, the same upload or the same video file returns the existing post (alreadyExists: true), never a second post. Read it back with aquakart_get_social_draft (publishSchedule, publishing and log show progress).",
       scopes: [MCP_SCOPES.socialWrite, MCP_SCOPES.socialUpload],
       input: z.strictObject({
         idempotencyKey: idempotencyKey.describe(
@@ -243,11 +247,18 @@ export const registerReelUploadTools = (
           .optional()
           .describe("Note for reviewers; never posted"),
         platforms: z
-          .array(z.enum(["instagram", "facebook"]))
+          .array(PLATFORM_ENUM)
           .min(1)
-          .max(2)
+          .max(4)
           .optional()
-          .describe('Default ["instagram"]'),
+          .describe(
+            'Default ["instagram"] (["instagram","youtube"] when youtube is given). Any combination of instagram, threads, youtube: the same MP4 goes to each; leaving instagram out skips it. Check aquakart_get_social_connections first.',
+          ),
+        youtube: youtubeMetaInput
+          .optional()
+          .describe(
+            "YouTube Shorts metadata: title (≤100), description, tags, categoryId, language/audioLanguage (te), privacy (default private), madeForKids, containsSyntheticMedia",
+          ),
       }),
       output: envelope({
         post: socialPostShape,

@@ -47,6 +47,9 @@ export const destinationsDone = (post) => {
   // state (never sent there).
   const threads = post.threads?.state;
   if (threads && !["published", "skipped"].includes(threads)) return false;
+  // YouTube uploads the same Reel video: keep it until YouTube is done.
+  const youtube = post.youtube?.state;
+  if (youtube && !["published", "skipped"].includes(youtube)) return false;
   const story = post.story?.state;
   // Picture posts without a Story are done once published; Reels and any
   // post with a Story wait for the Story to be verified (or skipped).
@@ -340,7 +343,7 @@ export const createSocialCleanup = ({
           { "cleanup.state": "not_eligible" },
         ],
       })
-        .select("_id status format story threads")
+        .select("_id status format story threads youtube")
         .limit(200)
         .lean();
       report.eligibleNow = unmarked.filter(destinationsDone).length;
@@ -420,7 +423,7 @@ export const createSocialCleanup = ({
       if (video) {
         const owner = await Post.findById(video[1])
           .select(
-            "status reel.render.video.publicId reel.external.variants cleanup story threads",
+            "status reel.render.video.publicId reel.external.variants cleanup story threads youtube",
           )
           .lean();
         if (!owner) return null; // post deleted: orphan
@@ -446,7 +449,7 @@ export const createSocialCleanup = ({
           { "reelArtwork.sha256": { $regex: `^${hash}` } },
         ],
       })
-        .select("status format story threads cleanup")
+        .select("status format story threads youtube cleanup")
         .lean();
       if (!users.length) return null;
       const active = users.find((p) => !destinationsDone(p));

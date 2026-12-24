@@ -42,12 +42,68 @@ const WRITE = {
   idempotentHint: true,
 };
 
+export const PLATFORM_ENUM = z.enum([
+  "instagram",
+  "facebook",
+  "threads",
+  "youtube",
+]);
 const platforms = z
-  .array(z.enum(["instagram", "facebook"]))
+  .array(PLATFORM_ENUM)
   .min(1)
-  .max(2)
+  .max(4)
   .describe(
-    "Target platforms. Facebook is stored as a target, but only Instagram can be published for now.",
+    "Where it goes when published: instagram, threads, youtube (Reels only; YouTube Shorts), any combination. Leaving instagram out skips Instagram (Reels only). Facebook is stored as a target but not published.",
+  );
+
+// YouTube Shorts metadata (docs/SOCIAL_YOUTUBE.md). Unset fields use the
+// defaults: title = post title, description = caption, tags = the caption's
+// hashtags, category 26, language = the Reel's language (else te), privacy
+// private, not made for kids, synthetic media disclosed for imported Reels.
+export const youtubeMetaInput = z
+  .strictObject({
+    title: z.string().min(1).max(100).optional(),
+    description: z.string().max(5000).optional(),
+    tags: z.array(z.string().max(100)).max(60).optional(),
+    categoryId: z
+      .string()
+      .regex(/^\d{1,3}$/)
+      .optional()
+      .describe(
+        "YouTube category number, e.g. 26 Howto & Style, 28 Science & Technology",
+      ),
+    language: z
+      .string()
+      .max(20)
+      .nullable()
+      .optional()
+      .describe("Video language (snippet.defaultLanguage), e.g. te"),
+    audioLanguage: z
+      .string()
+      .max(20)
+      .nullable()
+      .optional()
+      .describe("Spoken language (snippet.defaultAudioLanguage), e.g. te"),
+    privacy: z
+      .enum(["public", "unlisted", "private"])
+      .optional()
+      .describe("Default private"),
+    madeForKids: z
+      .boolean()
+      .optional()
+      .describe(
+        "Audience: made for kids (status.selfDeclaredMadeForKids). Default false",
+      ),
+    containsSyntheticMedia: z
+      .boolean()
+      .optional()
+      .describe(
+        "Discloses realistic altered or synthetic content (AI voice, generated visuals). Default true for imported Reels",
+      ),
+    notifySubscribers: z.boolean().optional(),
+  })
+  .describe(
+    "YouTube title, description, tags, category, language, privacy and disclosures",
   );
 const fields = {
   title: z
@@ -181,6 +237,14 @@ export const socialPostShape = z.object({
   storyOnPublish: z.boolean().nullable().optional(),
   threads: z.looseObject({ state: z.string() }).nullable().optional(),
   threadsOnPublish: z.boolean().nullable().optional(),
+  // YouTube Shorts: state pending|publishing|processing|published|failed|
+  // uncertain|skipped, videoId, url, privacy, lastError.
+  youtube: z
+    .looseObject({ state: z.string(), url: z.string().nullable().optional() })
+    .nullable()
+    .optional(),
+  youtubeOnPublish: z.boolean().nullable().optional(),
+  youtubeMeta: z.looseObject({}).nullable().optional(),
   reelArtwork: z
     .object({
       imageUrl: z.string(),
@@ -256,7 +320,7 @@ export const registerSocialTools = (register, socialTools) => {
     {
       title: "Update social post draft",
       description:
-        "Edit a draft or rejected social post (caption, title, alt text, notes, platforms, preferred time, or a new poster mediaId). A rejected post returns to draft for another review. Approved and published posts cannot be edited through MCP. For a Reel imported with aquakart_create_reel_draft, reelUploadId (a ready upload created with replacesPostId) replaces its video; that also works on an approved post and sends it back to draft for a new approval. publishMode: auto_now / auto_scheduled (+ publishAt) publishes a draft without manual approval (needs social:autopublish and the CRM master switch; the post must pass every publishing check; calling it again reschedules a pending automatic publish); manual cancels a pending automatic publish and returns the post to the CRM approval queue.",
+        "Edit a draft or rejected social post (caption, title, alt text, notes, platforms, preferred time, or a new poster mediaId). A rejected post returns to draft for another review. Approved and published posts cannot be edited through MCP. For a Reel imported with aquakart_create_reel_draft, reelUploadId (a ready upload created with replacesPostId) replaces its video; that also works on an approved post and sends it back to draft for a new approval. publishMode: auto_now / auto_scheduled (+ publishAt) publishes a draft without manual approval (needs social:autopublish and the CRM master switch; the post must pass every publishing check; calling it again reschedules a pending automatic publish); manual cancels a pending automatic publish and returns the post to the CRM approval queue. platforms picks Instagram / Threads / YouTube for a Reel; youtube sets its YouTube title, description, tags, category, language, privacy and disclosures (before it is uploaded).",
       scopes: [MCP_SCOPES.socialWrite],
       input: z.strictObject({
         idempotencyKey,
@@ -269,6 +333,11 @@ export const registerSocialTools = (register, socialTools) => {
             "Imported Reels only: a ready upload made with replacesPostId = this post",
           ),
         platforms: platforms.optional(),
+        youtube: youtubeMetaInput
+          .optional()
+          .describe(
+            "Reels only: YouTube metadata (merged into what is stored); add youtube to platforms to upload it",
+          ),
         title: fields.title.optional(),
         caption: fields.caption.optional(),
         altText: fields.altText.nullable().optional(),
@@ -351,5 +420,40 @@ export const registerSocialTools = (register, socialTools) => {
       annotations: { ...WRITE, openWorldHint: true },
     },
     (args, ctx) => socialTools.publishSocialPost(args, ctx),
+  );
+
+  register(
+    "aquakart_get_social_connections",
+    {
+      title: "Social connections",
+      description:
+        "Which destinations can publish now: Instagram (configured), Threads (connected account) and YouTube (connected channel, health: connected, unchecked, needs_reconnect, error, not_connected, not_configured). No tokens. Check it before choosing platforms; YouTube is connected by staff in the CRM (Social → Connect YouTube).",
+      scopes: [MCP_SCOPES.socialRead],
+      input: z.strictObject({}),
+      output: envelope({
+        instagram: z.looseObject({}),
+        threads: z.looseObject({}),
+        youtube: z.looseObject({
+          connected: z.boolean(),
+          health: z.string(),
+        }),
+      }),
+      annotations: READ,
+    },
+    () => socialTools.getSocialConnections(),
+  );
+
+  register(
+    "aquakart_retry_youtube",
+    {
+      title: "Retry the YouTube upload",
+      description:
+        "Send a post's failed or uncertain YouTube upload again (or a skipped one). Instagram and Threads are never published again. An upload YouTube already has is only checked, never uploaded twice; a video YouTube rejected is uploaded as a new one.",
+      scopes: [MCP_SCOPES.igPublish],
+      input: z.strictObject({ postId: objectId }),
+      output: envelope({ post: socialPostShape }),
+      annotations: { ...WRITE, openWorldHint: true },
+    },
+    (args) => socialTools.retryYoutube(args),
   );
 };

@@ -13,7 +13,10 @@ import mongoose from "mongoose";
 // until approval and after; Instagram gets its own temporary copy at publish
 // time, which the Instagram cleanup worker removes.
 
-export const SOCIAL_PLATFORMS = ["instagram", "facebook"];
+// Destinations a post can go to. instagram: the post itself; threads and
+// youtube: their own publishers (post.threads / post.youtube), queued when
+// publishing starts. A post without instagram skips the Instagram publish.
+export const SOCIAL_PLATFORMS = ["instagram", "facebook", "threads", "youtube"];
 export const SOCIAL_STATUSES = [
   "draft",
   "approved",
@@ -48,7 +51,8 @@ const PlatformPublishSchema = new mongoose.Schema(
   {
     status: {
       type: String,
-      enum: ["pending", "published", "failed", "unsupported"],
+      // skipped: the post goes to Threads / YouTube only.
+      enum: ["pending", "published", "failed", "unsupported", "skipped"],
     },
     assetId: String, // AquaInstagramAsset.assetId
     externalId: String, // Instagram media id
@@ -389,6 +393,66 @@ const ThreadsSchema = new mongoose.Schema(
   { _id: false },
 );
 
+// The Reel's video uploaded to YouTube as a Short, tracked on its own
+// (src/social/youtube/publisher.js): a YouTube failure never touches
+// Instagram or Threads. sessionUrl is the resumable upload session (saved
+// before any byte is sent; never shown or logged).
+const YoutubeSchema = new mongoose.Schema(
+  {
+    state: {
+      type: String,
+      enum: [
+        "pending",
+        "publishing",
+        "processing",
+        "published",
+        "failed",
+        "uncertain",
+        "skipped",
+      ],
+    },
+    skippedReason: String,
+    attempts: { type: Number, default: 0 },
+    nextAttemptAt: Date,
+    lockedUntil: Date,
+    sessionUrl: String,
+    sessionStartedAt: Date,
+    bytes: Number,
+    // The metadata sent with the upload (snapshot).
+    meta: { type: mongoose.Schema.Types.Mixed, default: undefined },
+    channelId: String,
+    videoId: String,
+    url: String,
+    uploadStatus: String,
+    processingStatus: String,
+    privacy: String,
+    uploadedAt: Date,
+    publishedAt: Date,
+    verifiedAt: Date,
+    lastError: { type: ErrorSchema, default: undefined },
+  },
+  { _id: false },
+);
+
+// YouTube title, description, tags, category, language, privacy and the
+// audience / synthetic-content disclosures (src/social/youtube/metadata.js).
+// Unset fields use the defaults there.
+const YoutubeMetaSchema = new mongoose.Schema(
+  {
+    title: { type: String, maxlength: 100 },
+    description: { type: String, maxlength: 5000 },
+    tags: { type: [String], default: undefined },
+    categoryId: String,
+    language: String,
+    audioLanguage: String,
+    privacy: { type: String, enum: ["public", "unlisted", "private"] },
+    madeForKids: Boolean,
+    containsSyntheticMedia: Boolean,
+    notifySubscribers: Boolean,
+  },
+  { _id: false },
+);
+
 // Social SEO research for the caption and hashtags (src/social/seo).
 const SeoSchema = new mongoose.Schema(
   {
@@ -571,6 +635,11 @@ const SocialPostSchema = new mongoose.Schema(
     // "Also post it to Threads" tick: true/false set in the CRM, null =
     // follow Blog Automation → Settings (social.threads.crossPost).
     threadsOnPublish: { type: Boolean, default: null },
+    youtube: { type: YoutubeSchema, default: undefined },
+    youtubeMeta: { type: YoutubeMetaSchema, default: undefined },
+    // "Also upload it to YouTube" tick: true/false, null = the post's
+    // platforms list (youtube in it).
+    youtubeOnPublish: { type: Boolean, default: null },
     seo: { type: SeoSchema, default: undefined },
     cleanup: { type: CleanupSchema, default: undefined },
     // Campaign: the post id is the campaign id; these link it to the blog,
@@ -602,6 +671,8 @@ const SocialPostSchema = new mongoose.Schema(
       storyMediaId: String,
       threadsMediaId: String,
       threadsPermalink: String,
+      youtubeVideoId: String,
+      youtubeUrl: String,
       audio: {
         audioId: String,
         // "aureon" for Aureon Music tracks (trackId), else the Audio Library.
@@ -648,6 +719,7 @@ SocialPostSchema.index({
 SocialPostSchema.index({ "story.state": 1, "story.nextAttemptAt": 1 });
 SocialPostSchema.index({ "cleanup.state": 1, "cleanup.nextAttemptAt": 1 });
 SocialPostSchema.index({ "threads.state": 1, "threads.nextAttemptAt": 1 });
+SocialPostSchema.index({ "youtube.state": 1, "youtube.nextAttemptAt": 1 });
 // One draft per imported video file (MCP external Reels).
 SocialPostSchema.index(
   { "reel.external.sourceSha256": 1 },

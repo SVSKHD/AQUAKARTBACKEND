@@ -254,6 +254,46 @@ export const threadsView = (post) => {
   };
 };
 
+// Should this post also go to YouTube? The post's tick wins; without one,
+// its platforms list (youtube in it). Only Reels (videos).
+export const youtubeWanted = (post) =>
+  post?.format === "reel" &&
+  (typeof post?.youtubeOnPublish === "boolean"
+    ? post.youtubeOnPublish
+    : (post?.platforms || []).includes("youtube"));
+
+// Does the Instagram publish apply? Posts listing only Threads / YouTube
+// skip it (older posts, Facebook-only ones included, still publish there).
+export const instagramWanted = (post) => {
+  const platforms = post?.platforms || ["instagram"];
+  if (platforms.includes("instagram")) return true;
+  return !platforms.some((p) => p === "threads" || p === "youtube");
+};
+
+export const youtubeView = (post) => {
+  const y = post?.youtube;
+  if (!y?.state) return null;
+  // Never the upload session URL.
+  return {
+    state: y.state,
+    skippedReason: y.skippedReason || null,
+    attempts: y.attempts || 0,
+    nextAttemptAt: ["pending", "processing"].includes(y.state)
+      ? iso(y.nextAttemptAt)
+      : null,
+    videoId: y.videoId || null,
+    url: y.url || null,
+    channelId: y.channelId || null,
+    privacy: y.privacy || y.meta?.privacy || null,
+    uploadStatus: y.uploadStatus || null,
+    processingStatus: y.processingStatus || null,
+    uploadedAt: iso(y.uploadedAt),
+    publishedAt: iso(y.publishedAt),
+    verifiedAt: iso(y.verifiedAt),
+    lastError: errorView(y.lastError),
+  };
+};
+
 export const seoView = (post) => {
   const s = post?.seo;
   if (!s?.status) return null;
@@ -367,12 +407,19 @@ export const publishBlockers = (
       code: "SOCIAL_POST_NOT_APPROVED",
       message: "Approve the post first",
     });
-  if (!view.platforms?.includes("instagram"))
+  // A Reel for Threads / YouTube only skips Instagram.
+  const toInstagram = instagramWanted(view);
+  if (toInstagram && !view.platforms?.includes("instagram"))
     blockers.push({
       code: "PLATFORM_NOT_SUPPORTED",
       message: "Only Instagram can be published",
     });
-  if (!instagramConfigured)
+  if (!toInstagram && view.format !== "reel")
+    blockers.push({
+      code: "PLATFORM_NOT_SUPPORTED",
+      message: "Only a Reel can go to Threads / YouTube without Instagram",
+    });
+  if (toInstagram && !instagramConfigured)
     blockers.push({
       code: "INSTAGRAM_NOT_CONFIGURED",
       message: "Instagram publishing is not set up on the server",

@@ -18,7 +18,17 @@ import { createAureonMusic } from "./audio/aureonMusic.js";
 import { createSlideEditor } from "./reels/slideEditor.js";
 import { makeFeedPicture } from "./feedPicture.js";
 import { createPublishScheduler } from "./publishSchedule.js";
-import { publishBlockers, storyWanted, threadsWanted } from "./views.js";
+import {
+  instagramWanted,
+  publishBlockers,
+  storyWanted,
+  threadsWanted,
+  youtubeWanted,
+} from "./views.js";
+import { revisionOf } from "../services/mcp/socialTools.js";
+import { createYoutubePublisher } from "./youtube/publisher.js";
+import { youtubeServices } from "./youtube/services.js";
+import { parseYoutubeMeta } from "./youtube/metadata.js";
 import { createInstagramGraph } from "../services/mcp/instagramGraph.js";
 import { createStoryPublisher } from "./storyPublisher.js";
 import { createThreadsPublisher } from "./threadsPublisher.js";
@@ -72,19 +82,30 @@ const threadsMessage = ({ type, post, error, permalink }) => {
   };
 };
 
+// YouTube uploads: their own messages too.
+const youtubeMessage = ({ type, post, error, url }) => {
+  const ok = type === "youtube_published";
+  return {
+    ok,
+    title: ok ? "YouTube Short published" : "YouTube upload failed",
+    message: ok
+      ? `"${post.title}" is on YouTube${url ? `: ${url}` : ""}.`
+      : `"${post.title}" was not uploaded to YouTube (Instagram and Threads are not affected): ${error?.code || ""} ${error?.message || ""}`.trim(),
+  };
+};
+
 // CRM bell + Discord (the content automation webhook, when set).
-const notify = async ({ type, post, error, permalink }) => {
-  if (type.startsWith("threads_")) {
-    const { ok, title, message } = threadsMessage({
-      type,
-      post,
-      error,
-      permalink,
-    });
+const notify = async ({ type, post, error, permalink, url }) => {
+  if (type.startsWith("threads_") || type.startsWith("youtube_")) {
+    const platform = type.startsWith("youtube_") ? "youtube" : "threads";
+    const { ok, title, message } =
+      platform === "youtube"
+        ? youtubeMessage({ type, post, error, url })
+        : threadsMessage({ type, post, error, permalink });
     await publishCrmNotificationSafely({
       type: ok ? "social.published" : "social.publish_failed",
       entityType: "system",
-      metadata: { postId: String(post._id), platform: "threads" },
+      metadata: { postId: String(post._id), platform },
       title,
       message,
       severity: ok ? "success" : "critical",
@@ -254,6 +275,26 @@ export const socialServices = async () => {
     // holding the post's temporary media.
     onDone: (postId) => cleanup.markEligible(postId),
   });
+  const youtubeSvc = await youtubeServices();
+  const youtube = createYoutubePublisher({
+    store: mongoStore,
+    api: youtubeSvc.api,
+    auth: youtubeSvc.auth,
+    notify,
+    onDone: (postId) => cleanup.markEligible(postId),
+  });
+  const queueYoutube = async (post) => {
+    if (!post || post.youtube?.state) return;
+    await youtube.queue(String(post._id), {
+      enabled: youtubeWanted(post),
+      reason:
+        post.format !== "reel"
+          ? "not_a_video"
+          : post.youtubeOnPublish === false
+            ? "post_tick_off"
+            : "not_selected",
+    });
+  };
   const seo = createSocialSeo({
     graph,
     instagramConfigured: () =>
@@ -313,8 +354,17 @@ export const socialServices = async () => {
         },
       },
     );
-    await stories.queue(postId, { enabled: storyWanted(post, settings) });
-    const toThreads = threadsWanted(post, settings);
+    // The Story is an Instagram Story: none for Threads / YouTube-only posts.
+    await stories.queue(postId, {
+      enabled: instagramWanted(post) && storyWanted(post, settings),
+    });
+    // Normally queued when publishing started; a post published another way
+    // (Publish to Instagram, recovery) gets it now. Never twice.
+    await queueYoutube(post).catch(() => {});
+    // Without Instagram, Threads goes only when the post lists it.
+    const toThreads = instagramWanted(post)
+      ? threadsWanted(post, settings)
+      : (post.platforms || []).includes("threads");
     await threads.queue(postId, {
       enabled: toThreads,
       reason:
@@ -383,6 +433,62 @@ export const socialServices = async () => {
     return updated;
   };
 
+  // CRM: the YouTube tick and metadata (title, description, tags, category,
+  // language, privacy, audience, synthetic content). Only Reels, only before
+  // publishing (the upload snapshots them). Not content: approval stays.
+  const setYoutubeOptions = async (
+    postId,
+    { enabled, meta, expectedRevision },
+  ) => {
+    const post = await mongoStore.findSocialPost(postId);
+    if (!post) throw new BlogToolError("SOCIAL_POST_NOT_FOUND", "No such post");
+    if (post.format !== "reel")
+      throw new BlogToolError(
+        "VALIDATION_FAILED",
+        "Only a Reel (video) can go to YouTube",
+      );
+    if (expectedRevision && revisionOf(post) !== String(expectedRevision))
+      throw new BlogToolError(
+        "REVISION_CONFLICT",
+        "The post changed; reload it",
+      );
+    if (post.youtube?.state && post.youtube.state !== "skipped")
+      throw new BlogToolError(
+        "ALREADY_PUBLISHED",
+        "The YouTube upload already started; retry it instead",
+      );
+    if (
+      enabled !== undefined &&
+      enabled !== true &&
+      enabled !== false &&
+      enabled !== null
+    )
+      throw new BlogToolError(
+        "VALIDATION_FAILED",
+        "enabled must be true, false or null",
+        {
+          field: "enabled",
+        },
+      );
+    const patch = parseYoutubeMeta(meta);
+    const set = {};
+    if (enabled !== undefined) set.youtubeOnPublish = enabled;
+    if (patch) set.youtubeMeta = { ...(post.youtubeMeta || {}), ...patch };
+    if (!Object.keys(set).length)
+      throw new BlogToolError("VALIDATION_FAILED", "Nothing to change");
+    const updated = await mongoStore.updateSocialPost(
+      postId,
+      { status: post.status },
+      { $set: set },
+    );
+    if (!updated)
+      throw new BlogToolError(
+        "REVISION_CONFLICT",
+        "The post changed; reload it",
+      );
+    return updated;
+  };
+
   const scheduler = createPublishScheduler({
     store: mongoStore,
     socialTools: mcpServices.socialTools,
@@ -390,8 +496,22 @@ export const socialServices = async () => {
     kickPublish: kick(SCHEDULED_PUBLISH_JOB),
     notify,
     afterPublished,
+    onPublishStart: async (postId) =>
+      queueYoutube(await mongoStore.findSocialPost(postId)),
     audit,
     getSettings,
+  });
+  mcpServices.socialTools.setYoutube?.({
+    auth: youtubeSvc.auth,
+    publisher: youtube,
+    threadsStatus: async () => {
+      const s = await threadsSvc.auth.status();
+      return {
+        configured: Boolean(s?.ready ?? s?.configured),
+        connected: Boolean(s?.connection?.lastCheckOk),
+        username: s?.connection?.username || null,
+      };
+    },
   });
   // Automatic "publish now" (MCP social:autopublish) starts the job at once.
   mcpServices.socialTools.setPublishKick?.(kick(SCHEDULED_PUBLISH_JOB));
@@ -517,6 +637,9 @@ export const socialServices = async () => {
     afterPublished,
     setStoryOnPublish,
     setThreadsOnPublish,
+    setYoutubeOptions,
+    youtube,
+    youtubeAuth: youtubeSvc.auth,
     socialTools: mcpServices.socialTools,
     decorate,
   };
@@ -564,6 +687,7 @@ export const runScheduledPublishJob = async () => {
     stories,
     threads,
     threadsAuth,
+    youtube,
     cleanup,
     socialTools,
     afterPublished,
@@ -614,12 +738,17 @@ export const runScheduledPublishJob = async () => {
   // before anything is posted; then due cross-posts.
   await threadsAuth.verifyIfNeeded().catch(() => {});
   const threadsSummary = await threads.publishDue({ max: 3 });
+  // YouTube: its own queue (independent of Instagram and Threads).
+  const youtubeSummary = await youtube
+    .publishDue({ max: 2 })
+    .catch((error) => ({ error: error?.code || "youtube_failed" }));
   const cleanups = await cleanup.runDue({ max: 5 });
   return {
     ...posts,
     recovered,
     stories: storySummary,
     threads: threadsSummary,
+    youtube: youtubeSummary,
     cleanup: cleanups,
   };
 };

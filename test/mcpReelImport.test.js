@@ -21,6 +21,8 @@ import { MCP_SCOPES, SCOPE_PERMISSIONS } from "../src/services/mcp/config.js";
 import { createReelService } from "../src/social/reels/reels.js";
 import { publishBlockers } from "../src/social/views.js";
 import { createPublishScheduler } from "../src/social/publishSchedule.js";
+import { createYoutubePublisher } from "../src/social/youtube/publisher.js";
+import { youtubeWanted } from "../src/social/views.js";
 import { PERMISSIONS } from "../src/constants/permissions.js";
 import { GraphError } from "../src/services/mcp/instagramGraph.js";
 import {
@@ -1901,3 +1903,222 @@ test(
     }
   },
 );
+
+// ---- YouTube Shorts through MCP ------------------------------------------
+
+const youtubeFor = (t, { connected = true, failUpload = false } = {}) => {
+  const calls = { start: 0, bytes: 0 };
+  const auth = {
+    async publishReadiness() {
+      return connected
+        ? { ok: true, channelId: "UC_aquakart" }
+        : {
+            ok: false,
+            code: "YOUTUBE_NOT_CONNECTED",
+            message: "YouTube isn't connected; connect it in the CRM",
+          };
+    },
+    async accessToken() {
+      return "ya29.test";
+    },
+    async status() {
+      return {
+        ready: true,
+        health: connected ? "connected" : "not_connected",
+        connection: connected
+          ? { channelId: "UC_aquakart", title: "Aquakart" }
+          : null,
+      };
+    },
+  };
+  const api = {
+    async startUpload(_t, args) {
+      calls.start += 1;
+      calls.meta = args.metadata;
+      if (failUpload)
+        throw Object.assign(new Error("bad"), {
+          code: "YOUTUBE_REQUEST_FAILED",
+        });
+      return "https://upload.example/session";
+    },
+    async uploadBytes(_t, _u, buffer) {
+      calls.bytes += 1;
+      calls.sent = buffer;
+      return {
+        done: true,
+        video: { id: "yt-1", status: { uploadStatus: "uploaded" } },
+      };
+    },
+    async uploadStatus() {
+      return { done: false, next: 0 };
+    },
+    async getVideo(_t, id) {
+      return {
+        id,
+        status: { uploadStatus: "processed", privacyStatus: "public" },
+      };
+    },
+  };
+  const publisher = createYoutubePublisher({
+    store: t.store,
+    api,
+    auth,
+    download: async () => Buffer.from("THE-UPLOADED-MP4"),
+    clock: t.clock.now,
+    log: { log: () => {}, error: () => {} },
+  });
+  t.social.setYoutube({ auth, publisher });
+  const scheduler = createPublishScheduler({
+    store: t.store,
+    socialTools: t.social,
+    config: t.config,
+    getSettings: async () => t.settings,
+    clock: t.clock.now,
+    onPublishStart: async (postId) => {
+      const post = await t.store.findSocialPost(postId);
+      await publisher.queue(postId, { enabled: youtubeWanted(post) });
+    },
+    log: { log: () => {}, error: () => {} },
+  });
+  return { auth, api, calls, publisher, scheduler };
+};
+
+test("YouTube via MCP: connections, all three platforms with a pre-branded upload and auto_now publish once each, without approval", async () => {
+  const t = await setup();
+  try {
+    t.settings.social.autoPublish.enabled = true;
+    t.social.setPublishKick(async () => {});
+    const offline = youtubeFor(t, { connected: false });
+    const before = await t.social.getSocialConnections();
+    assert.equal(before.youtube.connected, false);
+    const sent = await t.ready("VIDEO-ASIS-yt1", { preBranded: true });
+    const args = draftArgs(sent.created.upload.uploadId, {
+      language: "te",
+      platforms: ["instagram", "threads", "youtube"],
+      publishMode: "auto_now",
+      youtube: {
+        title: "Hard water vs soft water",
+        tags: ["water softener", "Hyderabad"],
+        privacy: "private",
+        containsSyntheticMedia: true,
+      },
+    });
+    // Not connected: refused before anything is created.
+    await rejects(
+      t.social.createReelDraft(args, AUTO),
+      "YOUTUBE_NOT_CONNECTED",
+    );
+    assert.equal(t.store.socialPosts.length, 0);
+    assert.ok(offline);
+
+    const yt = youtubeFor(t);
+    assert.equal(
+      (await t.social.getSocialConnections()).youtube.connected,
+      true,
+    );
+    const created = await t.social.createReelDraft(args, AUTO);
+    assert.deepEqual(created.publishMode, { applied: true });
+    let post = created.post;
+    assert.equal(post.status, "approved");
+    assert.equal(post.youtubeOnPublish, true);
+    assert.equal(post.threadsOnPublish, true);
+    assert.equal(post.youtubeMeta.title, "Hard water vs soft water");
+    assert.equal(post.youtubeMeta.language, "te");
+    assert.equal(post.reel.external.preBranded, true);
+    assert.equal(post.reel.external.overlay.enabled, false, "no CRM overlay");
+
+    await yt.scheduler.publishDue();
+    assert.equal(t.graph.calls.publishContainer, 1, "Instagram once");
+    assert.equal((await yt.publisher.publishDue()).published, 1);
+    post = t.social.view(t.store.socialPosts[0]);
+    assert.equal(post.status, "published");
+    assert.equal(post.youtube.state, "published");
+    assert.equal(post.youtube.url, "https://www.youtube.com/shorts/yt-1");
+    assert.equal(yt.calls.meta.snippet.title, "Hard water vs soft water");
+    assert.equal(yt.calls.meta.status.privacyStatus, "private");
+    // The same stored MP4 as Instagram (the file as uploaded, not re-encoded).
+    assert.equal(
+      t.store.socialPosts[0].reel.render.video.publicId,
+      t.store.socialPosts[0].reel.external.variants.original.publicId,
+    );
+    // Again: nothing more is uploaded or posted.
+    await yt.scheduler.publishDue();
+    await yt.publisher.publishDue();
+    assert.equal(yt.calls.start, 1);
+    assert.equal(t.graph.calls.publishContainer, 1);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test("YouTube via MCP: a YouTube failure leaves Instagram published; retrying YouTube never republishes Instagram; YouTube-only skips Instagram", async () => {
+  const t = await setup();
+  try {
+    t.settings.social.autoPublish.enabled = true;
+    t.social.setPublishKick(async () => {});
+    const yt = youtubeFor(t, { failUpload: true });
+    const sent = await t.ready("VIDEO-ASIS-yt2", { preBranded: true });
+    const created = await t.social.createReelDraft(
+      draftArgs(sent.created.upload.uploadId, {
+        platforms: ["instagram", "youtube"],
+        publishMode: "auto_now",
+        threads: false,
+      }),
+      AUTO,
+    );
+    await yt.scheduler.publishDue();
+    await yt.publisher.publishDue();
+    let post = t.social.view(t.store.socialPosts[0]);
+    assert.equal(post.status, "published", "Instagram is fine");
+    assert.equal(post.youtube.state, "failed");
+    assert.equal(post.youtube.lastError.code, "YOUTUBE_REQUEST_FAILED");
+    assert.equal(t.graph.calls.publishContainer, 1);
+
+    yt.api.startUpload = async () => "https://upload.example/session-2";
+    const retried = await t.social.retryYoutube({
+      postId: created.post.postId,
+    });
+    assert.equal(retried.post.youtube.state, "pending");
+    await yt.publisher.publishDue();
+    await yt.scheduler.publishDue();
+    post = t.social.view(t.store.socialPosts[0]);
+    assert.equal(post.youtube.state, "published");
+    assert.equal(
+      t.graph.calls.publishContainer,
+      1,
+      "Instagram not posted again",
+    );
+
+    // YouTube only: no Instagram publish at all.
+    const sent3 = await t.ready("VIDEO-ASIS-yt3", { preBranded: true });
+    await t.social.createReelDraft(
+      draftArgs(sent3.created.upload.uploadId, {
+        platforms: ["youtube"],
+        publishMode: "auto_now",
+      }),
+      AUTO,
+    );
+    await yt.scheduler.publishDue();
+    await yt.publisher.publishDue();
+    const only = t.social.view(t.store.socialPosts[1]);
+    assert.equal(only.status, "published");
+    assert.equal(only.youtube.state, "published");
+    assert.equal(t.graph.calls.publishContainer, 1, "still one Instagram post");
+
+    // A published post's YouTube settings can't change through MCP.
+    await rejects(
+      t.social.updateSocialDraft(
+        {
+          idempotencyKey: "yt-pic",
+          postId: only.postId,
+          expectedRevision: only.revision,
+          youtube: { privacy: "public" },
+        },
+        AUTO,
+      ),
+      "SOCIAL_POST_NOT_EDITABLE",
+    );
+  } finally {
+    await t.cleanup();
+  }
+});
