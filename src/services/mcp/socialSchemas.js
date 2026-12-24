@@ -234,13 +234,18 @@ export const registerSocialTools = (register, socialTools) => {
     {
       title: "Update social post draft",
       description:
-        "Edit a draft or rejected social post (caption, title, alt text, notes, platforms, preferred time, or a new poster mediaId). A rejected post returns to draft for another review. Approved and published posts cannot be edited through MCP.",
+        "Edit a draft or rejected social post (caption, title, alt text, notes, platforms, preferred time, or a new poster mediaId). A rejected post returns to draft for another review. Approved and published posts cannot be edited through MCP. For a Reel imported with aquakart_create_reel_draft, reelUploadId (a ready upload created with replacesPostId) replaces its video; that also works on an approved post and sends it back to draft for a new approval.",
       scopes: [MCP_SCOPES.socialWrite],
       input: z.strictObject({
         idempotencyKey,
         postId: objectId,
         expectedRevision,
         mediaId: objectId.optional(),
+        reelUploadId: objectId
+          .optional()
+          .describe(
+            "Imported Reels only: a ready upload made with replacesPostId = this post",
+          ),
         platforms: platforms.optional(),
         title: fields.title.optional(),
         caption: fields.caption.optional(),
@@ -259,7 +264,7 @@ export const registerSocialTools = (register, socialTools) => {
     {
       title: "Get social post",
       description:
-        "One social post with its poster URL, caption, status (draft, approved, rejected, publishing, published), review decision, publishing result and checks (readyForReview, problems, warnings). Use it to verify a draft after creating it.",
+        "One social post with its poster URL, caption, status (draft, approved, rejected, publishing, published), review decision, publishing result and checks (readyForReview, problems, warnings). Reels include reel.video (the video URL to preview) and, for imported videos, reel.external (upload, category, language, audio, branding and the source video's details). Use it to verify a draft after creating it.",
       scopes: [MCP_SCOPES.socialRead],
       input: z.strictObject({ postId: objectId }),
       output: envelope({ post: socialPostShape }),

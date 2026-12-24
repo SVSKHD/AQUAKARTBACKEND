@@ -25,6 +25,7 @@ export const MCP_SCOPES = {
   invoicesActions: "invoices:actions",
   socialRead: "social:read",
   socialWrite: "social:write",
+  socialUpload: "social:upload",
 };
 export const MCP_SCOPE_LIST = Object.values(MCP_SCOPES);
 export const MCP_SCOPE_LABELS = {
@@ -56,6 +57,8 @@ export const MCP_SCOPE_LABELS = {
   "social:read": "Read Instagram/Facebook post drafts and their review status",
   "social:write":
     "Create and edit Instagram/Facebook post drafts (never approves or publishes them)",
+  "social:upload":
+    "Upload finished Reel videos to Aquakart for social drafts (the server adds the Aquakart logo; never approves or publishes)",
 };
 // The CRM permission a staff member needs before they can grant a scope.
 // Scopes cover blogs, Instagram, the product catalogue, categories, coupons,
@@ -89,6 +92,8 @@ export const SCOPE_PERMISSIONS = {
   // the CRM and is never available to an MCP client.
   "social:read": "social.read",
   "social:write": "social.manage",
+  // Finished Reel videos for drafts (aquakart_create_reel_upload).
+  "social:upload": "social.manage",
 };
 // OAuth callbacks of supported MCP clients: ChatGPT (stable RFC 9207 URI and
 // per-connector callback ids) and Claude. Claude Code and other native
@@ -194,6 +199,22 @@ export const loadMcpConfig = (env = process.env) => {
     uploadUrlTtlSeconds: Math.trunc(
       positive(env.MCP_UPLOAD_URL_TTL_SECONDS, 600, 3600),
     ),
+    // Finished Reel videos (aquakart_create_reel_upload, docs/MCP_REEL_IMPORT.md).
+    // The upload folder must survive restarts (a mounted volume in Docker)
+    // for interrupted uploads to resume after one; with several API
+    // instances, ranges of one upload must reach the same instance.
+    reel: {
+      maxBytes: Math.trunc(
+        positive(env.MCP_REEL_MAX_BYTES, 100 * 1024 * 1024, 100 * 1024 * 1024),
+      ),
+      maxSeconds: Math.trunc(positive(env.MCP_REEL_MAX_SECONDS, 90, 120)),
+      urlTtlSeconds: Math.trunc(
+        Math.max(600, positive(env.MCP_REEL_UPLOAD_TTL_SECONDS, 7200, 86400)),
+      ),
+      // Ready, unused uploads (and their stored video) are kept this long.
+      retentionDays: Math.trunc(positive(env.MCP_REEL_RETENTION_DAYS, 5, 6)),
+      uploadDir: String(env.MCP_REEL_UPLOAD_DIR || "").trim() || null,
+    },
     // Optional CRM link for a blog, e.g. https://admin.aquakart.co.in/blogs/{id}.
     // Unset (or not https / no {id}) → adminUrl is null; never guessed.
     adminBlogUrl: (() => {

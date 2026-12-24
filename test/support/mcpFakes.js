@@ -109,6 +109,7 @@ export const createMemoryStore = (clock) => {
   const operations = [];
   const assets = [];
   const socialPosts = [];
+  const reelUploads = [];
   const categories = new Map();
   const products = new Set();
   const calls = { createBlog: 0, failNextAssetUpdate: null };
@@ -218,6 +219,15 @@ export const createMemoryStore = (clock) => {
     // Social posts
     createSocialPost: async (doc) => {
       if (socialPosts.some((p) => p.contentKey === doc.contentKey))
+        throw duplicateKey();
+      // Unique _id and one post per imported video file, as in MongoDB.
+      if (doc._id && socialPosts.some((p) => p._id === String(doc._id)))
+        throw duplicateKey();
+      const sha = doc.reel?.external?.sourceSha256;
+      if (
+        sha &&
+        socialPosts.some((p) => p.reel?.external?.sourceSha256 === sha)
+      )
         throw duplicateKey();
       const at = tickUpdatedAt();
       const saved = {
@@ -596,6 +606,98 @@ export const createMemoryStore = (clock) => {
           )
           .slice(0, limit),
       ),
+
+    // Finished Reel videos (reelUploadTools.js)
+    reelUploads,
+    createReelUpload: async (doc) => {
+      if (
+        doc.idempotencyKey &&
+        reelUploads.some(
+          (u) =>
+            u.idempotencyKey === doc.idempotencyKey &&
+            u.clientId === doc.clientId &&
+            String(u.adminUser) === String(doc.adminUser),
+        )
+      )
+        throw duplicateKey();
+      const at = tickUpdatedAt();
+      const saved = {
+        _id: objectId(),
+        processing: { attempts: 0 },
+        createdAt: at,
+        updatedAt: at,
+        ...clone(doc),
+      };
+      reelUploads.push(saved);
+      return clone(saved);
+    },
+    findReelUploadById: async (id) =>
+      clone(reelUploads.find((u) => u._id === String(id))) || null,
+    findReelUploadByTokenHash: async (tokenHash) =>
+      clone(reelUploads.find((u) => u.tokenHash === tokenHash)) || null,
+    findReelUploadByKey: async ({ adminUser, clientId, idempotencyKey }) =>
+      clone(
+        reelUploads.find(
+          (u) =>
+            u.idempotencyKey === idempotencyKey &&
+            u.clientId === clientId &&
+            String(u.adminUser) === String(adminUser),
+        ),
+      ) || null,
+    updateReelUpload: async (id, condition, change) => {
+      const doc = reelUploads.find((u) => u._id === String(id));
+      if (!doc || !matches(doc, condition)) return null;
+      applyUpdate(doc, change);
+      doc.updatedAt = tickUpdatedAt();
+      return clone(doc);
+    },
+    claimReelUploadProcessing: async ({ host, now, lockMs, maxAttempts }) => {
+      const doc = reelUploads
+        .filter((u) =>
+          matches(u, {
+            host,
+            "processing.attempts": { $lt: maxAttempts },
+            $or: [
+              {
+                status: "received",
+                $or: [
+                  { "processing.nextAttemptAt": null },
+                  { "processing.nextAttemptAt": { $lte: now } },
+                ],
+              },
+              { status: "processing", "processing.lockedUntil": { $lte: now } },
+            ],
+          }),
+        )
+        .sort((a, b) => (a.receivedAt || 0) - (b.receivedAt || 0))[0];
+      if (!doc) return null;
+      applyUpdate(doc, {
+        $set: {
+          status: "processing",
+          "processing.lockedUntil": new Date(now.getTime() + lockMs),
+          "processing.startedAt": now,
+        },
+        $inc: { "processing.attempts": 1 },
+      });
+      return clone(doc);
+    },
+    failExhaustedReelUploads: async ({ host, now, maxAttempts, error }) => {
+      for (const doc of reelUploads)
+        if (
+          matches(doc, {
+            host,
+            status: "processing",
+            "processing.lockedUntil": { $lte: now },
+            "processing.attempts": { $gte: maxAttempts },
+          })
+        )
+          applyUpdate(doc, {
+            $set: { status: "failed", error, "processing.lockedUntil": null },
+          });
+    },
+    findSocialPostByExternalSha: async (sha) =>
+      clone(socialPosts.find((p) => p.reel?.external?.sourceSha256 === sha)) ||
+      null,
   };
   return store;
 };

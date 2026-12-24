@@ -18,6 +18,30 @@ tests, or docs:
 - Limitations/follow-up: ... (or None).
 ```
 
+## 2026-12-24
+
+### MCP external reel import (finished videos from Claude Code into the CRM approval queue)
+
+- Request/problem: let an MCP client (Claude Code) render a finished vertical Reel (animation, ElevenLabs voice-over, subtitles, music) outside the server and send it through the existing Aquakart MCP into the CRM approval queue, without replacing the creative engine, Instagram/Threads publishing, OAuth or the approval workflow; never lose or duplicate a rendered Reel; no live publishing in tests; daily scheduling stays off.
+- Changes/result:
+  - New scope `social:upload` (needs `social.manage`); tools `aquakart_create_reel_upload`, `aquakart_get_reel_upload`, `aquakart_create_reel_draft`; `aquakart_update_social_draft` accepts `reelUploadId` (replaces the video, removes approval, cancels a planned publish); `aquakart_get_social_draft` shows `reel.video` and `reel.external`.
+  - Upload URL `PUT`/`HEAD /v1/mcp/reel-uploads/{token}`: one-time token (only its hash stored, never logged), streamed to disk, resumable with `Content-Range`, SHA-256 check, size and type limits, rate limited, owner checks on every read.
+  - `src/social/reels/externalReel.js`: FFprobe checks (MP4/H.264, 9:16, 720×1280–2160×3840, 23–60 fps, 3 s–90 s, ≤ 100 MB, no rotation), the real logo from content settings plus `aquakart.co.in` on a plate inside the Reels safe area (fails `BRANDING_UNAVAILABLE`, never a generated logo), encode to 1080×1920 30 fps with the Reels profile, AAC copied when it meets the spec and transcoded otherwise, silent allowed, re-checked with `checkReelProbe`, cover frame.
+  - `AquaMcpReelUpload` model (status, leases, attempts, TTL purge); in-process processing after the last byte plus recovery by the `social-reel-render` job (3 attempts, 1 min / 5 min backoff, temp sweep).
+  - Social posts: `reel.external` and a unique index on its `sourceSha256`; video stored under the reserved post id so the cleanup sees its owner; drafts never re-rendered (`REEL_EXTERNAL` on Reel settings, Render again, slide editor); an imported Reel with its own audio isn't blocked by the silent-Reel setting.
+  - Swagger for the upload URL; new guide `docs/MCP_REEL_IMPORT.md` (flow, schemas, curl resume, Claude Code permission allowlist, AUTH_REQUIRED handling, env vars, deploy/rollback).
+- Files: `src/models/mcp/mcpReelUpload.js`, `src/models/socialPost.js`, `src/social/reels/{externalReel,ffmpeg,reels,slideEditor}.js`, `src/social/{index,views}.js`, `src/services/mcp/{reelUploadTools,reelUploadSchemas,socialTools,socialSchemas,store,server,config,index}.js`, `src/services/scheduler/actions.js`, `src/routes/mcp.js`, `src/docs/mcp.js`, `swagger-output.json`, `test/mcpReelImport.test.js`, `test/support/mcpFakes.js`, `docs/{MCP_REEL_IMPORT,SOCIAL_DRAFTS,SOCIAL_REELS,MCP_WALKTHROUGH,PROJECT_MAP}.md`.
+- Validation: `node --test test/mcpReelImport.test.js` 18/18 pass with FFmpeg on PATH (branded narrated, copied-audio 720p60 and silent samples; landscape and garbage refused). Local HTTP end-to-end with the real router and curl: whole upload, cut-off + `HEAD` + documented resume, checksum, 415/404, no token in logs: 9/9. Full `npm test`: 985 pass, 1 fail, 9 skipped; the failure (`contentOpenAIImages.test.js` "OpenAI images default to off") also fails on a clean checkout of `main`. `npm run swagger` OK. Instagram/Threads mocked; nothing published, no live database or Cloudinary used.
+- Limitations/follow-up: not yet run against the live server; partial uploads don't survive a redeploy unless `MCP_REEL_UPLOAD_DIR` is on a mounted volume; single instance assumed for resumable ranges. Daily scheduling of imported Reels stays off until the end-to-end acceptance passes.
+
+### CRM Environment: show the values the server uses
+
+- Request/problem: in the new CRM's Settings → Environment, see the current value of each key the server uses.
+- Changes/result: `/v1/crm/env/reveal` returns the values the running server uses for the listed keys to admins, audited, never cached; secrets stay masked until revealed.
+- Files: `src/controllers/crm/aquaEnv.js`, `src/routes/crm/aquaEnv.js`, `src/services/aquaEnv.js`, `src/docs/aquaEnv.js`, `test/aquaEnv.test.js`, `swagger-output.json`.
+- Validation: aquaEnv tests 8/8; `npm run swagger` OK.
+- Limitations/follow-up: None.
+
 ## 2026-12-20
 
 ### Premium cinematic social creatives V3 (topic subjects, cinematic layout, animated slide Reels)

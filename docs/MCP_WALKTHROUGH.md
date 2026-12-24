@@ -226,6 +226,18 @@ What happens:
 - The temporary file is deleted automatically about 30 minutes after a
   verified post.
 
+### 5.7 A finished Reel video (Claude Code)
+
+> "Upload reel.mp4 as an Aquakart Reel draft titled … with this caption."
+
+- Needs the `social:upload` scope (plus `social:read` / `social:write`).
+- Claude creates an upload, sends the file with curl (resumable), waits until
+  the server has checked it and added the real logo and `aquakart.co.in`, then
+  creates an unpublished Reel draft.
+- Staff review, approve and publish it in the CRM as usual.
+- Details, permissions and the allowlist for Claude Code:
+  [External reel import](MCP_REEL_IMPORT.md).
+
 ---
 
 ## 6. Safety rules

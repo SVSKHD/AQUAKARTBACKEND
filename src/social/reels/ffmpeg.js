@@ -127,12 +127,22 @@ export const expectsAudio = (config) =>
 
 // Encoder settings shared by single-picture and slide Reels (Meta's spec:
 // H.264 closed GOP, 4:2:0, BT.709, AAC-LC 48 kHz stereo, fast start).
-const outputArgs = ({ profile, withAudio, d, comment }) => {
+// audioMap: the audio to take (a filter label, or an input stream such as
+// "0:a:0" for an imported video); copyAudio keeps it as it is (already
+// AAC-LC 48 kHz, 1-2 channels, ≤128 kb/s) instead of encoding it again.
+export const outputArgs = ({
+  profile,
+  withAudio,
+  d,
+  comment,
+  audioMap = "[a]",
+  copyAudio = false,
+}) => {
   const gop = String(profile.fps * GOP_SECONDS);
   return [
     "-map",
     "[v]",
-    ...(withAudio ? ["-map", "[a]"] : []),
+    ...(withAudio ? ["-map", audioMap] : []),
     "-c:v",
     "libx264",
     "-preset",
@@ -167,20 +177,22 @@ const outputArgs = ({ profile, withAudio, d, comment }) => {
     "bt709",
     "-color_range",
     "tv",
-    ...(withAudio
-      ? [
-          "-c:a",
-          "aac",
-          "-profile:a",
-          "aac_low",
-          "-b:a",
-          `${AUDIO_BITRATE_KBPS}k`,
-          "-ar",
-          String(AUDIO_SAMPLE_RATE),
-          "-ac",
-          "2",
-        ]
-      : ["-an"]),
+    ...(withAudio && copyAudio
+      ? ["-c:a", "copy"]
+      : withAudio
+        ? [
+            "-c:a",
+            "aac",
+            "-profile:a",
+            "aac_low",
+            "-b:a",
+            `${AUDIO_BITRATE_KBPS}k`,
+            "-ar",
+            String(AUDIO_SAMPLE_RATE),
+            "-ac",
+            "2",
+          ]
+        : ["-an"]),
     "-t",
     d,
     "-threads",

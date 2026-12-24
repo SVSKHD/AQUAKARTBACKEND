@@ -36,6 +36,85 @@ const RESERVED_KEYS = new Set([
 ]);
 const RESERVED_PREFIXES = ["NODE_", "NPM_", "PM2_", "DOPPLER_", "LD_", "DYLD_"];
 
+// Operating-system and container variables that are not app configuration;
+// left out of the CRM's "server environment" list.
+const SYSTEM_KEYS = new Set([
+  "PATH",
+  "HOME",
+  "PWD",
+  "OLDPWD",
+  "SHELL",
+  "SHLVL",
+  "USER",
+  "LOGNAME",
+  "HOSTNAME",
+  "TERM",
+  "LANG",
+  "TZ",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "MAIL",
+  "EDITOR",
+  "PAGER",
+  "COLORTERM",
+  "INIT_CWD",
+  "YARN_VERSION",
+  "NODE_VERSION",
+  "NODE_OPTIONS",
+  "NODE_PATH",
+  "COMPUTERNAME",
+  "OS",
+  "NUMBER_OF_PROCESSORS",
+  "USERNAME",
+  "USERDOMAIN",
+  "USERDOMAIN_ROAMINGPROFILE",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "PATHEXT",
+  "ALLUSERSPROFILE",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "LOGONSERVER",
+  "PROGRAMDATA",
+  "PUBLIC",
+  "SESSIONNAME",
+  "WINDIR",
+  "COMSPEC",
+  "SYSTEMROOT",
+  "SYSTEMDRIVE",
+  "PSMODULEPATH",
+  "DRIVERDATA",
+  "ONEDRIVE",
+  "CHROME_CRASHPAD_PIPE_NAME",
+]);
+const SYSTEM_PREFIXES = [
+  "NPM_",
+  "PM2_",
+  "DOPPLER_",
+  "LD_",
+  "DYLD_",
+  "PROCESSOR_",
+  "PROGRAMFILES",
+  "COMMONPROGRAMFILES",
+  "VSCODE_",
+  "TERM_",
+  "XDG_",
+  "SSH_",
+  "LC_",
+  "GIT_",
+  "WSL",
+  "JENKINS_",
+  "KUBERNETES_",
+];
+
+/** App configuration from the server's own environment (not OS noise). */
+export const isServerConfigKey = (name) =>
+  KEY_PATTERN.test(name) &&
+  !SYSTEM_KEYS.has(name) &&
+  !SYSTEM_PREFIXES.some((prefix) => name.startsWith(prefix));
+
 export const RESTART_NOTE =
   "Applied to process.env on the instance that handled this request. Settings read only at startup (for example Cloudinary, WhatsApp, MCP, the scheduler) take effect after a restart; other instances pick up changes when they restart.";
 
@@ -257,6 +336,70 @@ export const createAquaEnvStore = ({ model, env = process.env } = {}) => {
       if (!doc)
         throw new AquaEnvError("NOT_FOUND", `${name} is not stored.`, 404);
       return view(doc, safeKey());
+    },
+
+    // Variables the running server has from its own environment (.env,
+    // Docker --env-file, Doppler) that are not stored here, masked. The
+    // encryption key is listed but never shown, not even by reveal.
+    serverOnly(storedKeys = []) {
+      const stored = new Set(storedKeys);
+      return Object.keys(env)
+        .filter(
+          (name) =>
+            !stored.has(name) &&
+            typeof env[name] === "string" &&
+            isServerConfigKey(name),
+        )
+        .sort()
+        .map((name) => ({
+          key: name,
+          source: "server",
+          secret: true,
+          value: name === ENCRYPTION_KEY_NAME ? "••••" : maskValue(env[name]),
+          readable: true,
+          inEffect: true,
+          withheld: name === ENCRYPTION_KEY_NAME,
+          reserved: isReservedKey(name),
+          description: "",
+          updatedBy: null,
+          createdAt: null,
+          updatedAt: null,
+        }));
+    },
+
+    // Every stored variable with its plain value, then the server-only ones
+    // with the value in effect, for the CRM's password-confirmed "Show
+    // values". Only the controller's reveal calls this.
+    async reveal() {
+      const key = requireKey();
+      const docs = await model.find({}).sort({ key: 1 }).lean();
+      const stored = docs.map((doc) => {
+        try {
+          return {
+            key: doc.key,
+            value: decryptValue(doc.key, doc.value, key),
+            readable: true,
+            source: "stored",
+          };
+        } catch {
+          return {
+            key: doc.key,
+            value: null,
+            readable: false,
+            source: "stored",
+          };
+        }
+      });
+      const server = this.serverOnly(docs.map((doc) => doc.key)).map(
+        (item) => ({
+          key: item.key,
+          value: item.withheld ? null : env[item.key],
+          readable: !item.withheld,
+          source: "server",
+          ...(item.withheld && { withheld: true }),
+        }),
+      );
+      return [...stored, ...server];
     },
 
     // Create or update. value is required on create; on update omitted

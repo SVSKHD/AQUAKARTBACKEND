@@ -173,6 +173,29 @@ const ReelSchema = new mongoose.Schema(
     },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "AquaAdminUser" },
     configuredAt: Date,
+    // A finished video made outside Aquakart and imported through MCP
+    // (aquakart_create_reel_upload / aquakart_create_reel_draft). The server
+    // never renders it again: render is set "ready" with the branded MP4,
+    // and the Reel settings (picture, motion, audio) don't apply.
+    external: {
+      type: new mongoose.Schema(
+        {
+          uploadId: { type: mongoose.Schema.Types.ObjectId },
+          // SHA-256 of the file as the client sent it (one draft per video).
+          sourceSha256: String,
+          category: String,
+          language: String,
+          client: String,
+          importedAt: Date,
+          audio: String,
+          branding: mongoose.Schema.Types.Mixed,
+          source: mongoose.Schema.Types.Mixed,
+          replacedAt: Date,
+        },
+        { _id: false },
+      ),
+      default: undefined,
+    },
     render: {
       status: {
         type: String,
@@ -587,6 +610,16 @@ SocialPostSchema.index({
 SocialPostSchema.index({ "story.state": 1, "story.nextAttemptAt": 1 });
 SocialPostSchema.index({ "cleanup.state": 1, "cleanup.nextAttemptAt": 1 });
 SocialPostSchema.index({ "threads.state": 1, "threads.nextAttemptAt": 1 });
+// One draft per imported video file (MCP external Reels).
+SocialPostSchema.index(
+  { "reel.external.sourceSha256": 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      "reel.external.sourceSha256": { $type: "string" },
+    },
+  },
+);
 // Content Calendar range queries.
 SocialPostSchema.index({ "publishSchedule.at": 1 });
 SocialPostSchema.index({ publishedAt: 1 });

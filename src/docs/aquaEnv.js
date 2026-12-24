@@ -110,6 +110,51 @@ export const applyAquaEnvDocs = (doc) => {
       },
     },
   };
+  doc.paths["/v1/crm/env/reveal"] = {
+    post: {
+      tags: [TAG],
+      summary: "Show every stored value in full (password required)",
+      description:
+        "Permission settings.manage plus the staff member's password in the body. Returns every stored variable with its plain value (null when it cannot be decrypted). Five wrong passwords in 15 minutes lock it for that staff member (429). Audited as settings.env.reveal / settings.env.reveal_denied with key names only. Cache-Control: no-store.",
+      parameters: [
+        auth,
+        {
+          in: "body",
+          name: "body",
+          required: true,
+          schema: {
+            type: "object",
+            required: ["password"],
+            properties: { password: { type: "string" } },
+          },
+        },
+      ],
+      responses: {
+        200: {
+          description: "Plain values",
+          schema: ok({
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                key: { type: "string" },
+                value: { type: "string" },
+                readable: { type: "boolean" },
+              },
+            },
+          }),
+        },
+        400: error("No password", ["PASSWORD_REQUIRED"]),
+        429: error("Too many wrong passwords", ["TOO_MANY_ATTEMPTS"]),
+        503: error("Encryption key missing", ["ENCRYPTION_KEY_MISSING"]),
+        ...common,
+        403: error("Wrong password or missing permission", [
+          "WRONG_PASSWORD",
+          "FORBIDDEN",
+        ]),
+      },
+    },
+  };
   doc.paths["/v1/crm/env/{key}"] = {
     get: {
       tags: [TAG],

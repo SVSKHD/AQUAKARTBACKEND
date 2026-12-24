@@ -111,6 +111,24 @@ export const reelView = (post, audio = null) => {
           renderedAt: iso(video.renderedAt),
         }
       : null,
+    // A finished video imported through MCP (never rendered here).
+    external: post.reel.external?.sourceSha256
+      ? {
+          uploadId: post.reel.external.uploadId
+            ? String(post.reel.external.uploadId)
+            : null,
+          sourceSha256: post.reel.external.sourceSha256,
+          category: post.reel.external.category || null,
+          language: post.reel.external.language || null,
+          client: post.reel.external.client || null,
+          importedAt: iso(post.reel.external.importedAt),
+          replacedAt: iso(post.reel.external.replacedAt),
+          // copy | transcode | none (silent)
+          audio: post.reel.external.audio || null,
+          branding: post.reel.external.branding || null,
+          source: post.reel.external.source || null,
+        }
+      : null,
     ready: reelVideoReady(post),
   };
 };
@@ -304,9 +322,12 @@ export const publishBlockers = (
     });
   // Slide Reels never wait for audio: they publish with or without it.
   const slides = view.reel?.config?.mode === "slides";
+  // An imported video carries its own soundtrack (or is meant silent).
+  const external = Boolean(view.reel?.external);
   if (
     view.format === "reel" &&
     !slides &&
+    !(external && view.reel?.video?.hasAudio) &&
     !view.reel?.config?.audio?.audioId &&
     !allowSilentPublish
   )

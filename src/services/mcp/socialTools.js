@@ -45,6 +45,7 @@ export const isReelArtwork = (media) =>
 const MAX_HISTORY = 40;
 const CREATE_TOOL = "aquakart_create_social_draft";
 const UPDATE_TOOL = "aquakart_update_social_draft";
+const REEL_DRAFT_TOOL = "aquakart_create_reel_draft";
 
 export const revisionOf = (post) => {
   const stamp = post?.updatedAt || post?.createdAt;
@@ -237,6 +238,8 @@ export const createSocialTools = ({
   drive = null,
   runOperation,
   config,
+  // Imported Reel videos (reelUploadTools.js); null without them.
+  reelUploads = null,
   now = () => new Date(),
   audit = async () => {},
   log = console,
@@ -560,6 +563,153 @@ export const createSocialTools = ({
     return updated;
   };
 
+  // ---- Imported Reel videos (aquakart_create_reel_draft) ----------------
+  const assertUploadReady = (upload) => {
+    if (upload.status === "failed")
+      throw new BlogToolError(
+        "REEL_UPLOAD_FAILED",
+        upload.error?.message || "The video was refused",
+        { problems: upload.error?.problems || [] },
+      );
+    if (upload.status !== "ready" || !upload.video?.url || !upload.poster)
+      throw Object.assign(
+        new BlogToolError(
+          "REEL_UPLOAD_NOT_READY",
+          `The video isn't ready yet (status ${upload.status}); poll aquakart_get_reel_upload`,
+          { status: upload.status },
+        ),
+        { retryable: true },
+      );
+  };
+  const externalOf = (upload, args, ctx) => ({
+    hash: `external:${upload.video.sha256.slice(0, 40)}`,
+    record: {
+      uploadId: upload._id,
+      sourceSha256: upload.sourceSha256,
+      ...(args.category
+        ? { category: String(args.category).slice(0, 60) }
+        : {}),
+      ...(args.language
+        ? { language: String(args.language).slice(0, 20) }
+        : {}),
+      client: ctx.auth.clientName || ctx.auth.clientId,
+      importedAt: now(),
+      audio: upload.validation?.audio || null,
+      branding: upload.branding || null,
+      source: upload.validation?.source || null,
+    },
+  });
+  const readyRender = (upload, hash) => ({
+    status: "ready",
+    configHash: hash,
+    attempts: 0,
+    profile: upload.video.profile || "standard",
+    finishedAt: upload.readyAt || now(),
+    validation: {
+      profile: upload.video.profile || "standard",
+      ok: true,
+      problems: [],
+      checkedAt: upload.validation?.checkedAt || now(),
+      summary: upload.validation?.summary || null,
+    },
+    video: upload.video,
+  });
+
+  // A new imported video for an existing imported Reel (MCP update with
+  // reelUploadId). The upload must have been made for this post. The post
+  // goes back to draft (approval dropped) and a planned publish is
+  // cancelled; the caption and the rest stay.
+  const replaceReelVideo = async (post, uploadId, ctx, operationId) => {
+    if (post.format !== "reel" || !post.reel?.external?.sourceSha256)
+      throw new BlogToolError(
+        "SOCIAL_POST_NOT_EDITABLE",
+        "Only a Reel imported through aquakart_create_reel_draft can get a new video file",
+      );
+    if (!["draft", "rejected", "approved"].includes(post.status))
+      throw new BlogToolError(
+        "SOCIAL_POST_NOT_EDITABLE",
+        `A ${post.status} post's video can't be replaced`,
+        { status: post.status },
+      );
+    if (post.publishSchedule?.state === "publishing")
+      throw Object.assign(
+        new BlogToolError(
+          "PUBLISH_IN_PROGRESS",
+          "This post is being published right now",
+        ),
+        { retryable: true },
+      );
+    const upload = await reelUploads.loadOwnedUpload(uploadId, ctx);
+    if (
+      String(upload.reservedPostId) !== String(post._id) ||
+      !upload.replacesPost
+    )
+      throw new BlogToolError(
+        "VALIDATION_FAILED",
+        "This upload wasn't made for this post; create it with aquakart_create_reel_upload { replacesPostId }",
+      );
+    if (upload.postId && String(upload.postId) === String(post._id))
+      return post;
+    assertUploadReady(upload);
+    if (upload.sourceSha256 === post.reel.external.sourceSha256) {
+      await reelUploads.markUsed(upload, post._id).catch(() => {});
+      return post;
+    }
+    const external = externalOf(
+      upload,
+      {
+        category: post.reel.external.category,
+        language: post.reel.external.language,
+      },
+      ctx,
+    );
+    external.record.importedAt = post.reel.external.importedAt || now();
+    external.record.replacedAt = now();
+    const updated = await store.updateSocialPost(
+      String(post._id),
+      { status: post.status, updatedAt: post.updatedAt ?? null },
+      {
+        $set: {
+          status: "draft",
+          media: upload.poster,
+          contentKey: contentKeyOf(
+            upload.poster.sha256,
+            post.caption,
+            post.platforms,
+          ),
+          "reel.configHash": external.hash,
+          "reel.configuredAt": now(),
+          "reel.updatedBy": ctx.auth.adminUserId,
+          "reel.external": external.record,
+          "reel.render": readyRender(upload, external.hash),
+          ...cancelScheduleFields(
+            post,
+            "Cancelled because the video was replaced",
+          ),
+          ...(operationId
+            ? { "integration.lastUpdatedByOperation": operationId }
+            : {}),
+        },
+        $push: pushHistory(
+          event(
+            "draft",
+            ctx.auth.adminUserId,
+            post.status === "approved"
+              ? "video replaced; approval removed"
+              : "video replaced",
+          ),
+        ),
+      },
+    );
+    if (!updated)
+      throw new BlogToolError(
+        "REVISION_CONFLICT",
+        "The post changed while updating; get it again and retry",
+      );
+    await reelUploads.markUsed(upload, post._id);
+    return updated;
+  };
+
   // Drive inputs for a draft: poster metadata (no download yet), caption
   // text and the metadata JSON. Explicit arguments win over file values.
   const readDriveSource = async (source) => {
@@ -789,12 +939,24 @@ export const createSocialTools = ({
           correlationId: ctx.correlationId,
         },
         async (operation) => {
-          const post = await loadPost(postId);
+          let post = await loadPost(postId);
           checkRevision(post, expectedRevision);
-          const updated = await applyEdit(post, fields, ctx, {
-            allowApproved: false,
-            operationId: operation.operationId,
-          });
+          const { reelUploadId, ...edits } = fields;
+          // A new video file first (it may drop the approval), then any
+          // other edits on the result.
+          if (reelUploadId)
+            post = await replaceReelVideo(
+              post,
+              reelUploadId,
+              ctx,
+              operation.operationId,
+            );
+          const updated = Object.values(edits).some((v) => v !== undefined)
+            ? await applyEdit(post, edits, ctx, {
+                allowApproved: false,
+                operationId: operation.operationId,
+              })
+            : post;
           await audited("mcp.social.update", ctx, postId, {
             operationId: operation.operationId,
             fields: Object.keys(fields),
@@ -802,6 +964,142 @@ export const createSocialTools = ({
           return { result: { post: view(updated) } };
         },
       );
+      return {
+        ...outcome.result,
+        operationId: outcome.operationId,
+        replayed: outcome.replayed,
+      };
+    },
+
+    // aquakart_create_reel_draft: the CRM draft for a finished video that
+    // aquakart_create_reel_upload received and the server checked and
+    // branded (status "ready"). The video is used as it is: it is never
+    // rendered again, and the Reel settings don't apply. One draft per video
+    // file (reel.external.sourceSha256) and per upload; a retry (same key,
+    // or the same upload) returns the same post. Never approves or publishes.
+    async createReelDraft(args, ctx) {
+      if (!reelUploads)
+        throw new BlogToolError(
+          "NOT_CONFIGURED",
+          "Reel uploads are not available on this server",
+        );
+      const started = Date.now();
+      const fields = normalizeFields(
+        {
+          title: args.title,
+          platforms: args.platforms,
+          caption: args.caption,
+          notes: args.notes,
+          scheduledFor: args.scheduledFor,
+        },
+        { partial: false },
+      );
+      const caption = checkCaption(fields.caption, fields.platforms);
+      if (!fields.platforms.includes("instagram"))
+        throw new BlogToolError(
+          "VALIDATION_FAILED",
+          "A Reel needs instagram among the platforms",
+        );
+      const outcome = await runOperation(
+        {
+          clientId: ctx.auth.clientId,
+          adminUserId: ctx.auth.adminUserId,
+          tool: REEL_DRAFT_TOOL,
+          idempotencyKey: args.idempotencyKey,
+          args,
+          correlationId: ctx.correlationId,
+        },
+        async (operation) => {
+          const upload = await reelUploads.loadOwnedUpload(args.uploadId, ctx);
+          if (upload.postId) {
+            const existing = await store.findSocialPost(String(upload.postId));
+            if (existing)
+              return {
+                result: { post: view(existing), alreadyExists: true },
+              };
+          }
+          if (upload.replacesPost)
+            throw new BlogToolError(
+              "VALIDATION_FAILED",
+              "This upload replaces the video of an existing post; pass it as reelUploadId to aquakart_update_social_draft",
+              { postId: String(upload.reservedPostId) },
+            );
+          assertUploadReady(upload);
+          const same = await store.findSocialPostByExternalSha?.(
+            upload.sourceSha256,
+          );
+          if (same) {
+            await reelUploads.markUsed(upload, same._id).catch(() => {});
+            return { result: { post: view(same), alreadyExists: true } };
+          }
+          const external = externalOf(upload, args, ctx);
+          let created;
+          try {
+            created = await store.createSocialPost({
+              _id: upload.reservedPostId,
+              ...fields,
+              caption,
+              format: "reel",
+              status: "draft",
+              media: upload.poster,
+              source: { type: "media" },
+              contentKey: contentKeyOf(
+                upload.poster.sha256,
+                caption,
+                fields.platforms,
+              ),
+              reel: {
+                configHash: external.hash,
+                shareToFeed: args.shareToFeed !== false,
+                configuredAt: now(),
+                updatedBy: ctx.auth.adminUserId,
+                external: external.record,
+                render: readyRender(upload, external.hash),
+              },
+              ...(typeof args.threads === "boolean"
+                ? { threadsOnPublish: args.threads }
+                : {}),
+              integration: {
+                source: "mcp",
+                clientId: ctx.auth.clientId,
+                clientName: ctx.auth.clientName,
+                createdBy: ctx.auth.adminUserId,
+                createdByOperation: operation.operationId,
+              },
+              history: [
+                event("draft", ctx.auth.adminUserId, "imported Reel video"),
+              ],
+            });
+          } catch (error) {
+            if (error?.code !== 11000) throw error;
+            const raced =
+              (await store.findSocialPost(String(upload.reservedPostId))) ||
+              (await store.findSocialPostByExternalSha?.(upload.sourceSha256));
+            if (!raced)
+              throw new BlogToolError(
+                "DUPLICATE_SOCIAL_POST",
+                "Another post already has this poster, caption and platforms",
+              );
+            return { result: { post: view(raced), alreadyExists: true } };
+          }
+          await reelUploads.markUsed(upload, created._id);
+          await audited("mcp.social.reel_import", ctx, created._id, {
+            operationId: operation.operationId,
+            uploadId: String(upload._id),
+            sourceSha256: upload.sourceSha256,
+          });
+          return { result: { post: view(created), alreadyExists: false } };
+        },
+      );
+      logEvent({
+        event: "mcp.social.reel_draft",
+        correlationId: ctx.correlationId,
+        clientId: ctx.auth.clientId,
+        postId: outcome.result.post.postId,
+        alreadyExists: outcome.result.alreadyExists,
+        replayed: outcome.replayed,
+        durationMs: Date.now() - started,
+      });
       return {
         ...outcome.result,
         operationId: outcome.operationId,

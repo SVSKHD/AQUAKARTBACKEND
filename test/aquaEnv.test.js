@@ -283,6 +283,133 @@ test("CRM controller: masked responses, status codes, audit without values", asy
   assert.equal(env.PHONEPE_KEY, undefined);
 });
 
+test("CRM controller: reveal needs the password, audits names only, locks after 5 misses", async () => {
+  const env = {
+    [ENCRYPTION_KEY_NAME]: HEX_KEY,
+    SERVER_ONLY_TOKEN: "server-token-abcdef",
+    PATH: "/usr/bin",
+    NPM_CONFIG_LOGLEVEL: "warn",
+    lower_case: "x",
+  };
+  const store = createAquaEnvStore({
+    model: fakeModel([
+      stored("PHONEPE_KEY", "phonepe-salt-123456"),
+      stored("SMTP_HOST", "smtp.example", { secret: false }),
+      { key: "BROKEN_KEY", value: "not-encrypted", secret: true },
+    ]),
+    env,
+  });
+  const audits = [];
+  let clock = 0;
+  const controller = createAquaEnvController({
+    store,
+    audit: async (entry) => audits.push(entry),
+    verifyPassword: async (_user, password) => password === "right-pass",
+    now: () => clock,
+  });
+  const user = { _id: "staff-1" };
+  const headers = {};
+  const reveal = async (body, who = user) => {
+    const res = response();
+    res.set = (name, value) => {
+      headers[name] = value;
+      return res;
+    };
+    await controller.reveal({ body, user: who }, res);
+    return res;
+  };
+
+  let res = await reveal({});
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.body.code, "PASSWORD_REQUIRED");
+  assert.equal(headers["Cache-Control"], "no-store");
+
+  res = await reveal({ password: "right-pass" }, null);
+  assert.equal(res.statusCode, 401);
+
+  res = await reveal({ password: "right-pass" });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.data, [
+    { key: "BROKEN_KEY", value: null, readable: false, source: "stored" },
+    {
+      key: "PHONEPE_KEY",
+      value: "phonepe-salt-123456",
+      readable: true,
+      source: "stored",
+    },
+    {
+      key: "SMTP_HOST",
+      value: "smtp.example",
+      readable: true,
+      source: "stored",
+    },
+    {
+      key: ENCRYPTION_KEY_NAME,
+      value: null,
+      readable: false,
+      source: "server",
+      withheld: true,
+    },
+    {
+      key: "SERVER_ONLY_TOKEN",
+      value: "server-token-abcdef",
+      readable: true,
+      source: "server",
+    },
+  ]);
+  assert.equal(audits.at(-1).action, "settings.env.reveal");
+  assert.deepEqual(audits.at(-1).metadata.keys, [
+    "BROKEN_KEY",
+    "PHONEPE_KEY",
+    "SMTP_HOST",
+    ENCRYPTION_KEY_NAME,
+    "SERVER_ONLY_TOKEN",
+  ]);
+  assert.ok(
+    !JSON.stringify(res.body).includes(HEX_KEY),
+    "the encryption key is never shown",
+  );
+
+  // The list names the server-only variables, masked, without OS noise.
+  const listed = response();
+  await controller.list({}, listed);
+  assert.deepEqual(
+    listed.body.server.map((v) => [v.key, v.value, v.source, v.reserved]),
+    [
+      [ENCRYPTION_KEY_NAME, "••••", "server", true],
+      ["SERVER_ONLY_TOKEN", "••••cdef", "server", false],
+    ],
+  );
+  assert.ok(!JSON.stringify(listed.body).includes("server-token"));
+  assert.ok(
+    !JSON.stringify(audits.map(({ req, ...entry }) => entry)).includes(
+      "phonepe-salt",
+    ),
+    "audit has no values",
+  );
+
+  for (let i = 0; i < 5; i += 1) {
+    res = await reveal({ password: "wrong" });
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.body.code, "WRONG_PASSWORD");
+  }
+  assert.equal(audits.at(-1).action, "settings.env.reveal_denied");
+  res = await reveal({ password: "right-pass" });
+  assert.equal(res.statusCode, 429, "locked after five wrong passwords");
+  // Someone else is not locked out.
+  res = await reveal({ password: "right-pass" }, { _id: "staff-2" });
+  assert.equal(res.statusCode, 200);
+
+  clock += 15 * 60 * 1000 + 1;
+  res = await reveal({ password: "right-pass" });
+  assert.equal(res.statusCode, 200, "lock ends after 15 minutes");
+
+  // No encryption key on the server: nothing can be shown.
+  delete env[ENCRYPTION_KEY_NAME];
+  res = await reveal({ password: "right-pass" });
+  assert.equal(res.statusCode, 503);
+});
+
 test("settings permissions exist for role assignment", () => {
   assert.ok(PERMISSIONS.includes("settings.read"));
   assert.ok(PERMISSIONS.includes("settings.manage"));
