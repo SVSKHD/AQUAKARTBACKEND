@@ -139,6 +139,8 @@ export const socialPostShape = z.object({
       by: z.string().nullable(),
       at: z.string().nullable(),
       note: z.string(),
+      // Approved by automatic publishing, not by a person.
+      auto: z.boolean().optional(),
     })
     .nullable(),
   publishing: z.object({ instagram: publishState, facebook: publishState }),
@@ -155,6 +157,26 @@ export const socialPostShape = z.object({
   publishSchedule: z
     .looseObject({ state: z.string(), at: z.string().nullable() })
     .nullable(),
+  publishMode: z
+    .object({
+      mode: z.enum(["manual", "auto_now", "auto_scheduled"]),
+      at: z.string().nullable(),
+      client: z.string().nullable(),
+      setAt: z.string().nullable(),
+      note: z.string().nullable(),
+    })
+    .optional(),
+  // History, newest last (at most 40 entries).
+  log: z
+    .array(
+      z.object({
+        status: z.string(),
+        at: z.string().nullable(),
+        by: z.string().nullable(),
+        note: z.string().nullable(),
+      }),
+    )
+    .optional(),
   story: z.looseObject({ state: z.string() }).nullable().optional(),
   storyOnPublish: z.boolean().nullable().optional(),
   threads: z.looseObject({ state: z.string() }).nullable().optional(),
@@ -234,7 +256,7 @@ export const registerSocialTools = (register, socialTools) => {
     {
       title: "Update social post draft",
       description:
-        "Edit a draft or rejected social post (caption, title, alt text, notes, platforms, preferred time, or a new poster mediaId). A rejected post returns to draft for another review. Approved and published posts cannot be edited through MCP. For a Reel imported with aquakart_create_reel_draft, reelUploadId (a ready upload created with replacesPostId) replaces its video; that also works on an approved post and sends it back to draft for a new approval.",
+        "Edit a draft or rejected social post (caption, title, alt text, notes, platforms, preferred time, or a new poster mediaId). A rejected post returns to draft for another review. Approved and published posts cannot be edited through MCP. For a Reel imported with aquakart_create_reel_draft, reelUploadId (a ready upload created with replacesPostId) replaces its video; that also works on an approved post and sends it back to draft for a new approval. publishMode: auto_now / auto_scheduled (+ publishAt) publishes a draft without manual approval (needs social:autopublish and the CRM master switch; the post must pass every publishing check; calling it again reschedules a pending automatic publish); manual cancels a pending automatic publish and returns the post to the CRM approval queue.",
       scopes: [MCP_SCOPES.socialWrite],
       input: z.strictObject({
         idempotencyKey,
@@ -252,9 +274,23 @@ export const registerSocialTools = (register, socialTools) => {
         altText: fields.altText.nullable().optional(),
         notes: fields.notes.nullable().optional(),
         scheduledFor: fields.scheduledFor.nullable().optional(),
+        publishMode: z
+          .enum(["manual", "auto_now", "auto_scheduled"])
+          .optional()
+          .describe(
+            "manual: CRM approval (cancels a pending automatic publish). auto_now / auto_scheduled: publish without approval (social:autopublish + CRM master switch)",
+          ),
+        publishAt: z
+          .string()
+          .datetime({ offset: true })
+          .optional()
+          .describe(
+            "For auto_scheduled: when to publish (1 minute to 60 days ahead)",
+          ),
       }),
       output: envelope({ post: socialPostShape }, true),
-      annotations: WRITE,
+      // With publishMode auto_* it posts to Instagram/Threads.
+      annotations: { ...WRITE, openWorldHint: true },
     },
     (args, ctx) => socialTools.updateSocialDraft(args, ctx),
   );
@@ -264,7 +300,7 @@ export const registerSocialTools = (register, socialTools) => {
     {
       title: "Get social post",
       description:
-        "One social post with its poster URL, caption, status (draft, approved, rejected, publishing, published), review decision, publishing result and checks (readyForReview, problems, warnings). Reels include reel.video (the video URL to preview) and, for imported videos, reel.external (upload, category, language, audio, branding and the source video's details). Use it to verify a draft after creating it.",
+        "One social post with its poster URL, caption, status (draft, approved, rejected, publishing, published), review decision, publishing result and checks (readyForReview, problems, warnings). Reels include reel.video (the video URL to preview; it is the one published) and, for imported videos, reel.external (upload, category, language, audio, branding, preBranded, overlay on/off and the stored versions). publishMode, publishSchedule (auto: true for automatic publishing), publishing, threads and log show how and when it publishes and what happened. Use it to verify a draft after creating it.",
       scopes: [MCP_SCOPES.socialRead],
       input: z.strictObject({ postId: objectId }),
       output: envelope({ post: socialPostShape }),

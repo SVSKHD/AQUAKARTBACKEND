@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, open, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Transform } from "node:stream";
@@ -119,6 +119,33 @@ export const createReelUploadTools = ({
   const purgeAfterExpiry = (expiresAt) =>
     new Date(new Date(expiresAt).getTime() + DAY);
 
+  // The stored video fields (same as a rendered Reel's render.video).
+  const videoRecord = (stored, result, summary = result.summary) => ({
+    publicId: stored.publicId,
+    url: stored.url,
+    bytes: stored.bytes || result.buffer.length,
+    durationSec: summary.durationSec ?? null,
+    width: summary.width ?? null,
+    height: summary.height ?? null,
+    fps: summary.fps ?? null,
+    videoCodec: summary.videoCodec ?? null,
+    audioCodec: summary.audioCodec ?? null,
+    audioSampleRate: summary.audioSampleRate ?? null,
+    audioMaxDb: summary.audioMaxDb ?? null,
+    audioMeanDb: summary.audioMeanDb ?? null,
+    profile: summary.profile ?? null,
+    videoProfile: summary.videoProfile ?? null,
+    videoLevel: summary.videoLevel ?? null,
+    videoBitRate: summary.videoBitRate ?? null,
+    maxKeyframeGapSec: summary.maxKeyframeGapSec ?? null,
+    audioProfile: summary.audioProfile ?? null,
+    audioChannels: summary.audioChannels ?? null,
+    audioBitRate: summary.audioBitRate ?? null,
+    hasAudio: Boolean(summary.hasAudio),
+    sha256: result.sha256,
+    renderedAt: now(),
+  });
+
   const view = (upload) => {
     const expired =
       ACTIVE.includes(upload.status) && new Date(upload.expiresAt) <= now();
@@ -126,8 +153,8 @@ export const createReelUploadTools = ({
       pending: "PUT the MP4 to the upload URL",
       receiving:
         "Resume: HEAD the upload URL for Upload-Offset, then PUT the rest with Content-Range",
-      received: "Wait: the server is checking and branding the video",
-      processing: "Wait: the server is checking and branding the video",
+      received: "Wait: the server is checking the video",
+      processing: "Wait: the server is checking the video",
       ready: upload.postId
         ? "Done: the draft exists (postId)"
         : "Create the draft with aquakart_create_reel_draft",
@@ -163,6 +190,31 @@ export const createReelUploadTools = ({
             appliedAt: iso(upload.branding.appliedAt),
           }
         : null,
+      preBranded: Boolean(upload.preBranded),
+      // The CRM overlay (official logo + aquakart.co.in): on for this
+      // video unless the upload was declared pre-branded. available: both
+      // versions exist, so staff can switch it in the CRM.
+      overlay:
+        upload.status === "ready"
+          ? {
+              enabled: !upload.preBranded,
+              available: Boolean(
+                upload.variants?.plain && upload.variants?.branded,
+              ),
+              keptAsUploaded: Boolean(
+                upload.variants?.original?.publicId &&
+                upload.variants.original.publicId ===
+                  upload.variants?.plain?.publicId,
+              ),
+              error: upload.overlayError?.code
+                ? {
+                    variant: upload.overlayError.variant,
+                    code: upload.overlayError.code,
+                    message: upload.overlayError.message,
+                  }
+                : null,
+            }
+          : null,
       preview:
         upload.status === "ready" && upload.video?.url
           ? {
@@ -220,6 +272,7 @@ export const createReelUploadTools = ({
         sha256: declared,
         fileName,
         replacesPostId,
+        preBranded = false,
       } = args;
       if (!Number.isInteger(bytes) || bytes < 1)
         throw fail("VALIDATION_FAILED", "bytes must be the file size");
@@ -244,6 +297,7 @@ export const createReelUploadTools = ({
         if (
           existing.expectedBytes !== bytes ||
           Boolean(existing.replacesPost) !== Boolean(replacesPostId) ||
+          Boolean(existing.preBranded) !== Boolean(preBranded) ||
           (replacesPostId &&
             String(existing.reservedPostId) !== String(replacesPostId)) ||
           (declaredSha256 &&
@@ -320,6 +374,7 @@ export const createReelUploadTools = ({
           clientName: ctx.auth.clientName,
           reservedPostId: replacesPostId || newObjectId(),
           ...(replacesPostId ? { replacesPost: true } : {}),
+          ...(preBranded ? { preBranded: true } : {}),
           status: "pending",
           expectedBytes: bytes,
           receivedBytes: 0,
@@ -680,22 +735,90 @@ export const createReelUploadTools = ({
               },
             },
           );
-        const logo = await loadBrandLogo();
-        const branded = await processor.brand(file, {
+        // Versions (docs/MCP_REEL_IMPORT.md "Branding overlay"):
+        //   plain   - publishable without the CRM overlay: the file itself
+        //             when it already passes the Reels checks, else a clean
+        //             encode (no logo added)
+        //   branded - with the official logo + aquakart.co.in
+        //   original - the file exactly as uploaded
+        // A pre-branded upload needs plain (the overlay starts off); any
+        // other needs branded. The other version is made when possible so
+        // the CRM toggle can switch; its failure only disables the toggle.
+        const preBranded = Boolean(upload.preBranded);
+        const common = {
           plan: inspected.plan,
-          logo: logo.buffer,
-          widthPercent: logo.widthPercent,
           comment: `aquakart-reel-import:${upload._id}`,
           maxBytes: limits.maxBytes,
-        });
-        const publicId = `${REEL_FOLDER}/reel_${upload.reservedPostId}_${branded.sha256.slice(0, 16)}`;
-        const stored = await storage.uploadVideo(branded.buffer, { publicId });
+        };
+        const source = await readFile(file);
+        const sourceSha256 = sha256(source);
+        const makePlain = async () => {
+          const asIs = await processor.asIs(file, common);
+          if (asIs.ok) return { ...asIs, asIs: true };
+          return {
+            ...(await processor.brand(file, { ...common, logo: null })),
+            asIs: false,
+          };
+        };
+        let logo = null;
+        const makeBranded = async () => {
+          logo = logo || (await loadBrandLogo());
+          return processor.brand(file, {
+            ...common,
+            logo: logo.buffer,
+            widthPercent: logo.widthPercent,
+          });
+        };
+        let overlayError = null;
+        const optional = async (variant, make) => {
+          try {
+            return await make();
+          } catch (error) {
+            overlayError = {
+              variant,
+              code: error?.code || "PROCESSING_FAILED",
+              message: String(error?.message || error).slice(0, 300),
+              at: now(),
+            };
+            return null;
+          }
+        };
+        const plainResult = preBranded
+          ? await makePlain()
+          : await optional("plain", makePlain);
+        const brandedResult = preBranded
+          ? await optional("branded", makeBranded)
+          : await makeBranded();
+        const active = preBranded ? plainResult : brandedResult;
+        const storeVariant = async (result, summary = result.summary) => {
+          const publicId = `${REEL_FOLDER}/reel_${upload.reservedPostId}_${result.sha256.slice(0, 16)}`;
+          const stored = await storage.uploadVideo(result.buffer, {
+            publicId,
+          });
+          return videoRecord(stored, result, summary);
+        };
+        const variants = {};
+        if (plainResult) variants.plain = await storeVariant(plainResult);
+        if (brandedResult) variants.branded = await storeVariant(brandedResult);
+        // The file as uploaded: the plain version itself when it was kept
+        // unchanged, else stored on its own.
+        variants.original = plainResult?.asIs
+          ? { ...variants.plain, asUploaded: true }
+          : {
+              ...(await storeVariant(
+                { buffer: source, sha256: sourceSha256 },
+                inspected.summary,
+              )),
+              asUploaded: true,
+              publishable: false,
+            };
+        const video = preBranded ? variants.plain : variants.branded;
         const poster = await storePoster({
-          buffer: branded.poster,
-          sha256: branded.posterSha256,
+          buffer: active.poster,
+          sha256: active.posterSha256,
           upload,
         });
-        const summary = branded.summary;
+        const summary = active.summary;
         const done = await finish({
           status: "ready",
           error: null,
@@ -706,51 +829,36 @@ export const createReelUploadTools = ({
             problems: [],
             source: inspected.summary,
             summary,
-            audio: branded.audio,
+            audio: active.audio,
             checkedAt: now(),
           },
-          branding: {
-            logoUrl: logo.url,
-            logoSha256: sha256(logo.buffer),
-            variant: logo.variant,
-            domain: "aquakart.co.in",
-            placement: branded.placement,
-            appliedAt: now(),
-          },
-          video: {
-            publicId: stored.publicId,
-            url: stored.url,
-            bytes: stored.bytes || branded.buffer.length,
-            durationSec: summary.durationSec,
-            width: summary.width,
-            height: summary.height,
-            fps: summary.fps,
-            videoCodec: summary.videoCodec,
-            audioCodec: summary.audioCodec,
-            audioSampleRate: summary.audioSampleRate,
-            audioMaxDb: summary.audioMaxDb ?? null,
-            audioMeanDb: summary.audioMeanDb ?? null,
-            profile: summary.profile,
-            videoProfile: summary.videoProfile,
-            videoLevel: summary.videoLevel,
-            videoBitRate: summary.videoBitRate,
-            maxKeyframeGapSec: summary.maxKeyframeGapSec,
-            audioProfile: summary.audioProfile,
-            audioChannels: summary.audioChannels,
-            audioBitRate: summary.audioBitRate,
-            hasAudio: summary.hasAudio,
-            sha256: branded.sha256,
-            renderedAt: now(),
-          },
+          branding:
+            brandedResult && logo
+              ? {
+                  logoUrl: logo.url,
+                  logoSha256: sha256(logo.buffer),
+                  variant: logo.variant,
+                  domain: "aquakart.co.in",
+                  placement: brandedResult.placement,
+                  appliedAt: now(),
+                }
+              : null,
+          variants,
+          overlayError,
+          video,
           poster,
         });
         await rm(file, { force: true }).catch(() => {});
         logEvent({
           event: "mcp.reel_upload.ready",
           uploadId: String(upload._id),
-          bytes: branded.buffer.length,
+          bytes: active.buffer.length,
           durationSec: summary.durationSec,
-          audio: branded.audio,
+          audio: active.audio,
+          preBranded,
+          keptAsUploaded: Boolean(plainResult?.asIs),
+          variants: Object.keys(variants),
+          overlayError: overlayError?.code || null,
           durationMs: Date.now() - started,
         });
         return { processed: true, upload: done };

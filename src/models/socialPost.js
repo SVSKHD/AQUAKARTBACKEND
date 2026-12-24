@@ -191,6 +191,19 @@ const ReelSchema = new mongoose.Schema(
           branding: mongoose.Schema.Types.Mixed,
           source: mongoose.Schema.Types.Mixed,
           replacedAt: Date,
+          // The client said its video already carries the Aquakart logo, so
+          // the CRM overlay starts off.
+          preBranded: Boolean,
+          // The stored versions (same fields as render.video):
+          //   original: the file exactly as uploaded (kept unchanged)
+          //   plain:    publishable without the CRM overlay (the original
+          //             itself when it already meets the Reels checks)
+          //   branded:  with the CRM logo + aquakart.co.in overlay
+          // render.video is the one in use; the overlay toggle switches it.
+          variants: mongoose.Schema.Types.Mixed,
+          // enabled: the CRM overlay is on the video in use. error: why a
+          // version couldn't be made (the toggle is then unavailable).
+          overlay: mongoose.Schema.Types.Mixed,
         },
         { _id: false },
       ),
@@ -283,6 +296,28 @@ const PublishScheduleSchema = new mongoose.Schema(
     lockedUntil: Date,
     finishedAt: Date,
     lastError: { type: ErrorSchema, default: undefined },
+    note: String,
+    // Set by automatic publishing (social:autopublish), not by a person.
+    auto: Boolean,
+    client: String,
+  },
+  { _id: false },
+);
+
+// How the post gets published: manual (a person approves in the CRM),
+// auto_now or auto_scheduled (an MCP client with social:autopublish, while
+// Settings → social.autoPublish.enabled is on). docs/SOCIAL_AUTOPUBLISH.md
+const PublishModeSchema = new mongoose.Schema(
+  {
+    mode: {
+      type: String,
+      enum: ["manual", "auto_now", "auto_scheduled"],
+      default: "manual",
+    },
+    at: Date,
+    by: { type: mongoose.Schema.Types.ObjectId, ref: "AquaAdminUser" },
+    client: String,
+    setAt: Date,
     note: String,
   },
   { _id: false },
@@ -501,6 +536,8 @@ const SocialPostSchema = new mongoose.Schema(
       by: { type: mongoose.Schema.Types.ObjectId, ref: "AquaAdminUser" },
       at: Date,
       note: String,
+      // Approved by automatic publishing (no person reviewed it).
+      auto: Boolean,
     },
     publishing: {
       instagram: { type: PlatformPublishSchema, default: undefined },
@@ -525,6 +562,7 @@ const SocialPostSchema = new mongoose.Schema(
     // published by the scheduler; scheduledFor above stays informational,
     // so older records are never published automatically. Times are UTC.
     publishSchedule: { type: PublishScheduleSchema, default: undefined },
+    publishMode: { type: PublishModeSchema, default: undefined },
     story: { type: StorySchema, default: undefined },
     // "Also post it to the Story" tick: true/false set in the CRM, null =
     // follow Blog Automation → Settings (social.reels.publishStory).

@@ -232,9 +232,13 @@ What happens:
 
 - Needs the `social:upload` scope (plus `social:read` / `social:write`).
 - Claude creates an upload, sends the file with curl (resumable), waits until
-  the server has checked it and added the real logo and `aquakart.co.in`, then
-  creates an unpublished Reel draft.
-- Staff review, approve and publish it in the CRM as usual.
+  the server has checked it and added the real logo and `aquakart.co.in`
+  (skipped for `preBranded: true` videos that already carry the real logo),
+  then creates an unpublished Reel draft.
+- Staff review it (the branding overlay can be switched on or off), approve
+  and publish it in the CRM as usual. Publishing without approval needs
+  `social:autopublish` and the CRM master switch:
+  [Automatic publishing](SOCIAL_AUTOPUBLISH.md).
 - Details, permissions and the allowlist for Claude Code:
   [External reel import](MCP_REEL_IMPORT.md).
 

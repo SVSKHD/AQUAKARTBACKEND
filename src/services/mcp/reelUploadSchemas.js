@@ -7,7 +7,8 @@ import { socialPostShape } from "./socialSchemas.js";
 // (reelUploadTools.js, socialTools.createReelDraft). The MP4 never travels
 // in tool arguments: aquakart_create_reel_upload returns a URL the client
 // PUTs the file to (resumable). Least privilege: social:upload for the
-// file, social:write for the draft. Nothing here approves or publishes.
+// file, social:write for the draft. Publishing without approval needs
+// publishMode auto_* plus social:autopublish and the CRM master switch.
 
 const objectId = z.string().regex(OBJECT_ID, "must be a 24-character id");
 const idempotencyKey = z
@@ -64,6 +65,21 @@ export const reelUploadShape = z.object({
       appliedAt: z.string().nullable(),
     })
     .nullable(),
+  preBranded: z.boolean(),
+  overlay: z
+    .object({
+      enabled: z.boolean(),
+      available: z.boolean(),
+      keptAsUploaded: z.boolean(),
+      error: z
+        .object({
+          variant: z.string().nullable().optional(),
+          code: z.string(),
+          message: z.string().nullable().optional(),
+        })
+        .nullable(),
+    })
+    .nullable(),
   preview: z
     .object({
       videoUrl: z.string(),
@@ -97,7 +113,7 @@ export const registerReelUploadTools = (
     {
       title: "Create Reel video upload",
       description:
-        "Start sending a FINISHED vertical Reel video (MP4, H.264, 9:16, ideally 1080x1920; animation, voice-over, subtitles, music and sound effects are kept as they are; AAC audio or silent). Returns a short-lived uploadUrl: PUT the raw MP4 bytes to it outside MCP (curl; no base64, no Authorization header, never log the URL). Interrupted? HEAD the URL for Upload-Offset and PUT the rest with a Content-Range header (the returned instructions have the exact commands). Calling again with the same idempotencyKey gives a fresh URL for the same upload (bytes kept) or its status when it is already in. After the last byte the server checks the video, adds the official Aquakart logo and aquakart.co.in (never send a video with an AI-drawn logo), encodes it for Reels and stores it: poll aquakart_get_reel_upload until ready, then call aquakart_create_reel_draft. To replace the video of an imported Reel, pass replacesPostId and then aquakart_update_social_draft { reelUploadId }.",
+        "Start sending a FINISHED vertical Reel video (MP4, H.264, 9:16, ideally 1080x1920 30 fps with AAC 48 kHz audio or silent; animation, voice-over, subtitles, music and sound effects are kept as they are). Returns a short-lived uploadUrl: PUT the raw MP4 bytes to it outside MCP (curl; no base64, no Authorization header, never log the URL). Interrupted? HEAD the URL for Upload-Offset and PUT the rest with a Content-Range header (the returned instructions have the exact commands). Calling again with the same idempotencyKey gives a fresh URL for the same upload (bytes kept) or its status when it is already in. After the last byte the server checks the video and stores it. Branding: if the video already carries the official Aquakart logo (made from the real logo file from aquakart_get_brand_assets, never AI-drawn), pass preBranded: true and it is kept exactly as uploaded when it already meets the Reels checks (else re-encoded without adding anything); otherwise the server adds the official logo and aquakart.co.in. Staff can switch that overlay on or off in the CRM. Poll aquakart_get_reel_upload until ready, then call aquakart_create_reel_draft. To replace the video of an imported Reel, pass replacesPostId and then aquakart_update_social_draft { reelUploadId }.",
       scopes: [MCP_SCOPES.socialUpload],
       input: z.strictObject({
         idempotencyKey: idempotencyKey.describe(
@@ -116,6 +132,12 @@ export const registerReelUploadTools = (
             "SHA-256 of the file (hex). Recommended: the server discards a transfer that doesn't match.",
           ),
         fileName: z.string().max(200).optional(),
+        preBranded: z
+          .boolean()
+          .optional()
+          .describe(
+            "true when the video already shows the official Aquakart logo: no logo or website overlay is added (the CRM overlay starts off). Default false: the server adds the official logo + aquakart.co.in. Part of the upload's identity: changing it needs a new idempotencyKey.",
+          ),
         replacesPostId: objectId
           .optional()
           .describe(
@@ -142,7 +164,7 @@ export const registerReelUploadTools = (
     {
       title: "Get Reel video upload",
       description:
-        "Status of a Reel video upload: pending, receiving (receivedBytes of expectedBytes; resume from there), received / processing (the server is checking and branding it), ready (preview.videoUrl is the branded video to check, then call aquakart_create_reel_draft) or failed (error.problems says what to fix; make a new upload). Poll every 10-20 s while processing.",
+        "Status of a Reel video upload: pending, receiving (receivedBytes of expectedBytes; resume from there), received / processing (the server is checking it and making its versions), ready (preview.videoUrl is the video that will be published: check it, then call aquakart_create_reel_draft; overlay says whether the server's logo overlay is on it, whether the file was kept exactly as uploaded, and whether staff can switch the overlay) or failed (error.problems says what to fix; make a new upload). Poll every 10-20 s while processing.",
       scopes: [MCP_SCOPES.socialUpload],
       input: z.strictObject({ uploadId: objectId }),
       output: envelope({ upload: reelUploadShape }),
@@ -156,7 +178,7 @@ export const registerReelUploadTools = (
     {
       title: "Create Reel draft from uploaded video",
       description:
-        "Create an UNPUBLISHED Reel draft in the CRM approval queue from a ready upload (aquakart_get_reel_upload status ready). The branded video is used as it is (never re-rendered) with its cover frame. Staff review, edit the caption, approve and publish or schedule it in the CRM (Instagram, plus Threads when chosen). Safe to retry: the same idempotencyKey, the same upload or the same video file returns the existing post (alreadyExists: true). Never approves or publishes. Read it back with aquakart_get_social_draft.",
+        "Create a Reel post from a ready upload (aquakart_get_reel_upload status ready). The video is used as it is (never re-rendered) with its cover frame. publishMode: manual (default) puts it in the CRM approval queue unpublished: staff review, edit the caption, approve and publish or schedule it. auto_now / auto_scheduled (with publishAt) publish it WITHOUT manual approval through the normal Instagram (plus Threads when chosen) publishing: needs the social:autopublish scope and automatic publishing switched on in the CRM, checked before anything is created (AUTO_PUBLISH_DISABLED / INSUFFICIENT_SCOPE). If the post itself can't be published automatically, the draft is still created for review and publishMode.applied is false with the reason. Safe to retry: the same idempotencyKey, the same upload or the same video file returns the existing post (alreadyExists: true), never a second post. Read it back with aquakart_get_social_draft (publishSchedule, publishing and log show progress).",
       scopes: [MCP_SCOPES.socialWrite, MCP_SCOPES.socialUpload],
       input: z.strictObject({
         idempotencyKey: idempotencyKey.describe(
@@ -190,7 +212,20 @@ export const registerReelUploadTools = (
           .datetime({ offset: true })
           .optional()
           .describe(
-            "Preferred posting time (ISO). Informational: nothing posts until staff approve and schedule it.",
+            "Preferred posting time (ISO) shown to reviewers. Informational: it never publishes anything (use publishMode auto_scheduled + publishAt for that).",
+          ),
+        publishMode: z
+          .enum(["manual", "auto_now", "auto_scheduled"])
+          .optional()
+          .describe(
+            "manual (default): CRM approval. auto_now: publish now without approval. auto_scheduled: publish at publishAt without approval. auto_* need social:autopublish and the CRM master switch.",
+          ),
+        publishAt: z
+          .string()
+          .datetime({ offset: true })
+          .optional()
+          .describe(
+            "For auto_scheduled: when to publish (ISO with offset, 1 minute to 60 days ahead)",
           ),
         threads: z
           .boolean()
@@ -217,10 +252,22 @@ export const registerReelUploadTools = (
       output: envelope({
         post: socialPostShape,
         alreadyExists: z.boolean(),
+        // null for manual; applied false (with code/message) when the draft
+        // was created but couldn't be published automatically.
+        publishMode: z
+          .object({
+            applied: z.boolean(),
+            code: z.string().optional(),
+            message: z.string().optional(),
+            details: z.unknown().optional(),
+          })
+          .nullable()
+          .optional(),
         operationId: z.string(),
         replayed: z.boolean(),
       }),
-      annotations: WRITE,
+      // With publishMode auto_* it posts to Instagram/Threads.
+      annotations: { ...WRITE, openWorldHint: true },
     },
     (args, ctx) => socialTools.createReelDraft(args, ctx),
   );

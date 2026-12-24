@@ -127,6 +127,23 @@ export const reelView = (post, audio = null) => {
           audio: post.reel.external.audio || null,
           branding: post.reel.external.branding || null,
           source: post.reel.external.source || null,
+          preBranded: post.reel.external.preBranded === true,
+          // The CRM overlay (official logo + aquakart.co.in). enabled: on
+          // the video in use (which is the preview and what is published).
+          // available: both versions exist, so it can be switched.
+          overlay: overlayView(post.reel.external, post.reel.render?.video),
+          variants: post.reel.external.variants
+            ? {
+                original: variantView(post.reel.external.variants.original),
+                plain: variantView(post.reel.external.variants.plain),
+                branded: variantView(post.reel.external.variants.branded),
+                keptAsUploaded: Boolean(
+                  post.reel.external.variants.original?.publicId &&
+                  post.reel.external.variants.original.publicId ===
+                    post.reel.external.variants.plain?.publicId,
+                ),
+              }
+            : null,
         }
       : null,
     ready: reelVideoReady(post),
@@ -147,8 +164,48 @@ export const scheduleView = (post) => {
     finishedAt: iso(s.finishedAt),
     lastError: errorView(s.lastError),
     note: s.note || null,
+    // Planned by automatic publishing (not by a person in the CRM).
+    auto: s.auto === true,
+    client: s.client || null,
   };
 };
+
+// The overlay switch of an imported Reel. Imports from before the switch
+// have only the branded version: enabled, not available.
+const overlayView = (external, video) => {
+  const variants = external?.variants || {};
+  const usingBranded = variants.branded?.publicId
+    ? variants.branded.publicId === video?.publicId
+    : !variants.plain?.publicId;
+  return {
+    enabled: usingBranded,
+    available: Boolean(variants.plain?.url && variants.branded?.url),
+    error: external?.overlay?.error?.code
+      ? {
+          variant: external.overlay.error.variant || null,
+          code: external.overlay.error.code,
+          message: external.overlay.error.message || null,
+        }
+      : null,
+    changedAt: external?.overlay?.changedAt
+      ? new Date(external.overlay.changedAt).toISOString()
+      : null,
+  };
+};
+
+// The stored versions of an imported Reel, without storage ids.
+const variantView = (variant) =>
+  variant?.url
+    ? {
+        url: variant.url,
+        bytes: variant.bytes ?? null,
+        width: variant.width ?? null,
+        height: variant.height ?? null,
+        durationSec: variant.durationSec ?? null,
+        hasAudio: Boolean(variant.hasAudio),
+        publishable: variant.publishable !== false,
+      }
+    : null;
 
 // Should this post also go to the Story when it is published? The post's
 // tick wins; without one, Blog Automation → Settings (default on).
