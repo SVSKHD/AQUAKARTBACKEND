@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 
-// Connection status per platform (instagram, threads; Facebook later).
+// Connection status per platform (instagram, threads, youtube).
 // Never holds a token: the token lives encrypted in aqua-env
 // (INSTAGRAM_ACCESS_TOKEN, THREADS_ACCESS_TOKEN). tokenFingerprint is a short SHA-256 prefix so
 // staff can tell tokens apart without seeing them.
@@ -32,6 +32,12 @@ const SocialConnectionSchema = new mongoose.Schema(
     lastRefreshError: { type: String, maxlength: 500, default: null },
     refreshLockedUntil: { type: Date, default: null },
     deauthorizedAt: { type: Date, default: null },
+    // YouTube: the channel's handle and picture, and whether Google refused
+    // the stored refresh token (revoked / expired) so it must be connected
+    // again. The refresh token itself is in aqua-env (YOUTUBE_REFRESH_TOKEN).
+    displayName: { type: String, default: null },
+    pictureUrl: { type: String, default: null },
+    needsReconnect: { type: Boolean, default: false },
   },
   { timestamps: true, minimize: false },
 );

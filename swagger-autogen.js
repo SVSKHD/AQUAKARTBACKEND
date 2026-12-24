@@ -13,6 +13,7 @@ import { applyOfflinePaymentDocs } from "./src/docs/offlinePayments.js";
 import { applyContentAutomationDocs } from "./src/docs/contentAutomation.js";
 import { applySocialMetaWebhookDocs } from "./src/docs/socialMetaWebhook.js";
 import { applySocialMetaOAuthDocs } from "./src/docs/socialMetaOAuth.js";
+import { applySocialYoutubeDocs } from "./src/docs/socialYoutube.js";
 
 // Swagger configuration
 // const doc = {
@@ -46,16 +47,18 @@ const generateSwaggerDocs = async () => {
     const result = await swaggerAutogen()(outputFile, endpointsFiles);
     const document = JSON.parse(await fs.readFile(outputFile, "utf8"));
     await applyRouteGroups(
-      applySocialMetaOAuthDocs(
-        applySocialMetaWebhookDocs(
-          applyContentAutomationDocs(
-            applyOfflinePaymentDocs(
-              applyAquaEnvDocs(
-                applyMcpDocs(
-                  applyStorefrontDocs(
-                    applyGstinLookupDocs(
-                      applyCrmCustomerAiDocs(
-                        applyCrmAiDocs(applyCategoryDocs(document)),
+      applySocialYoutubeDocs(
+        applySocialMetaOAuthDocs(
+          applySocialMetaWebhookDocs(
+            applyContentAutomationDocs(
+              applyOfflinePaymentDocs(
+                applyAquaEnvDocs(
+                  applyMcpDocs(
+                    applyStorefrontDocs(
+                      applyGstinLookupDocs(
+                        applyCrmCustomerAiDocs(
+                          applyCrmAiDocs(applyCategoryDocs(document)),
+                        ),
                       ),
                     ),
                   ),

@@ -374,6 +374,37 @@ export const createMemoryStore = (clock) => {
       });
       return clone(doc);
     },
+    claimDueYoutube: async (now, lockUntil) => {
+      const doc = socialPosts
+        .filter((p) =>
+          matches(p, {
+            $or: [
+              {
+                "youtube.state": { $in: ["pending", "processing"] },
+                "youtube.nextAttemptAt": { $lte: now },
+              },
+              {
+                "youtube.state": "publishing",
+                "youtube.lockedUntil": { $lt: now },
+              },
+            ],
+          }),
+        )
+        .sort(
+          (a, b) =>
+            new Date(a.youtube.nextAttemptAt) -
+            new Date(b.youtube.nextAttemptAt),
+        )[0];
+      if (!doc) return null;
+      applyUpdate(doc, {
+        $set: {
+          "youtube.state": "publishing",
+          "youtube.lockedUntil": lockUntil,
+        },
+        $inc: { "youtube.attempts": 1 },
+      });
+      return clone(doc);
+    },
     claimDuePublish: async (now, lockUntil) => {
       const doc = socialPosts
         .filter((p) =>

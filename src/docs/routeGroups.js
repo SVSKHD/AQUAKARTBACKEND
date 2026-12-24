@@ -36,6 +36,7 @@ const labels = {
   socialPosts: "Social Posts",
   socialMetaWebhook: "Social / Meta webhook",
   socialMetaOAuth: "Social / Meta OAuth",
+  socialYoutube: "Social / YouTube",
   transit: "Transit",
 };
 const humanize = (name) =>

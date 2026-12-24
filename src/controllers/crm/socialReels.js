@@ -219,6 +219,24 @@ export const createSocialReelController = ({
       const post = await services.threads.skip(idParam(req));
       return postResult(services, post);
     }),
+    // YouTube Shorts: the tick and metadata (before the upload), then
+    // Try again / Skip (Instagram and Threads are never touched).
+    youtubeOptions: respond(async (req, services) => {
+      const post = await services.setYoutubeOptions(idParam(req), {
+        enabled: req.body?.enabled,
+        meta: req.body?.youtube,
+        expectedRevision: req.body?.expectedRevision,
+      });
+      return postResult(services, post);
+    }),
+    retryYoutube: respond(async (req, services) => {
+      const post = await services.youtube.retry(idParam(req));
+      return postResult(services, post);
+    }),
+    skipYoutube: respond(async (req, services) => {
+      const post = await services.youtube.skip(idParam(req));
+      return postResult(services, post);
+    }),
     schedule: respond(async (req, services) => {
       const { post } = await services.scheduler.schedule(
         {

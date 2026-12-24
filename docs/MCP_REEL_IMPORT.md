@@ -330,3 +330,7 @@ Roll back:
 1. Redeploy the previous image. The reel tools disappear and `/reel-uploads` answers 404.
 2. Existing imported drafts stay valid Reels with a ready video. On the old code their settings editor isn't guarded, so don't press Render again on them.
 3. `AquaMcpReelUpload` records expire by TTL, or drop the collection. Unused Cloudinary videos are removed by the weekly social media cleanup after the grace period (once it is out of dry run).
+
+## YouTube Shorts
+
+The same ready upload can go to Instagram, Threads and YouTube: `platforms` on `aquakart_create_reel_draft` takes any combination of `instagram`, `threads` and `youtube`, and `youtube` holds the YouTube title, description, tags, category, language (`te`), privacy and disclosures. The stored MP4 (for `preBranded: true` the file as sent) is uploaded unchanged. Check `aquakart_get_social_connections` first; statuses and the Shorts link are in `aquakart_get_social_draft` (`youtube`). See [YouTube Shorts](SOCIAL_YOUTUBE.md).

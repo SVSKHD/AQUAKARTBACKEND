@@ -230,6 +230,23 @@ export const createSocialPostRouter = (
     reels.skipThreads,
   );
 
+  // YouTube Shorts: tick + metadata (before the upload), Try again, Skip.
+  router.put(
+    "/:id/youtube",
+    ...requirePermission("social.manage"),
+    reels.youtubeOptions,
+  );
+  router.post(
+    "/:id/youtube/retry",
+    ...requirePermission("social.review", "instagram.publish"),
+    reels.retryYoutube,
+  );
+  router.post(
+    "/:id/youtube/skip",
+    ...requirePermission("social.review", "instagram.publish"),
+    reels.skipYoutube,
+  );
+
   // Publish now (at: null) / Schedule / Reschedule / Cancel.
   router.post(
     "/:id/schedule",

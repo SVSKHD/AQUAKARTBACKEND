@@ -17,7 +17,12 @@ import {
   seoView,
   storyView,
   threadsView,
+  youtubeView,
 } from "../../social/views.js";
+import {
+  parseYoutubeMeta,
+  youtubeMetaOf,
+} from "../../social/youtube/metadata.js";
 
 // Social media drafts (AquaSocialPost) for the daily content automation:
 // Claude creates drafts over MCP (from a poster it uploaded, or straight
@@ -34,7 +39,15 @@ import {
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const iso = (value) => (value ? new Date(value).toISOString() : null);
 const idOf = (value) => (value ? String(value._id || value) : null);
-const PLATFORMS = ["instagram", "facebook"];
+const PLATFORMS = ["instagram", "facebook", "threads", "youtube"];
+
+// Threads / YouTube in a platforms list are the post's "also post there"
+// ticks: youtube on or off; threads only switched on (leaving it out keeps
+// the CRM setting, as before).
+const destinationsOf = (platforms) => ({
+  youtubeOnPublish: platforms.includes("youtube"),
+  ...(platforms.includes("threads") ? { threadsOnPublish: true } : {}),
+});
 const MIN_RATIO = 4 / 5;
 const MAX_RATIO = 1.91;
 // Reel artwork (1080x1920) made by Blog Automation / Image Studio. Allowed
@@ -177,12 +190,15 @@ const normalizeFields = (input, { partial }) => {
     if (!platforms.length || platforms.some((p) => !PLATFORMS.includes(p)))
       throw new BlogToolError(
         "VALIDATION_FAILED",
-        "platforms must list instagram and/or facebook",
+        "platforms must list instagram, facebook, threads and/or youtube",
       );
     out.platforms = platforms;
+    Object.assign(out, destinationsOf(platforms));
   } else if (!partial) {
     out.platforms = ["instagram"];
   }
+  if (input.youtube !== undefined)
+    out.youtubeMeta = parseYoutubeMeta(input.youtube);
   if (input.title !== undefined) {
     const title = String(input.title || "").trim();
     if (title.length < 3 || title.length > 150)
@@ -418,6 +434,12 @@ export const createSocialTools = ({
     threads: threadsView(post),
     threadsOnPublish:
       typeof post.threadsOnPublish === "boolean" ? post.threadsOnPublish : null,
+    // YouTube Shorts (docs/SOCIAL_YOUTUBE.md): its own status and link, the
+    // "also upload to YouTube" tick and the metadata it is uploaded with.
+    youtube: youtubeView(post),
+    youtubeOnPublish:
+      typeof post.youtubeOnPublish === "boolean" ? post.youtubeOnPublish : null,
+    youtubeMeta: post.format === "reel" ? youtubeMetaOf(post) : null,
     // Set while a picture post uses the 4:5 version of 9:16 Reel artwork.
     reelArtwork: post.reelArtwork?.imageUrl
       ? {
@@ -535,6 +557,20 @@ export const createSocialTools = ({
       );
     const changes = normalizeFields(rest, { partial: true });
     const platforms = changes.platforms || post.platforms;
+    if (
+      (changes.youtubeOnPublish || changes.youtubeMeta) &&
+      post.format !== "reel"
+    )
+      throw new BlogToolError(
+        "VALIDATION_FAILED",
+        "Only a Reel (video) can go to YouTube",
+        { field: "platforms" },
+      );
+    if (changes.youtubeMeta)
+      changes.youtubeMeta = {
+        ...(post.youtubeMeta || {}),
+        ...changes.youtubeMeta,
+      };
     const caption = checkCaption(
       changes.caption !== undefined ? changes.caption : post.caption,
       platforms,
@@ -755,6 +791,16 @@ export const createSocialTools = ({
   const AUTO_MIN_LEAD_MS = 60 * 1000;
   const AUTO_MAX_AHEAD_MS = 60 * 24 * 60 * 60 * 1000;
   let kickPublish = async () => {};
+  // { auth, publisher } from social/index.js (YouTube Shorts), or null.
+  let youtube = null;
+  // Threads connection status for aquakart_get_social_connections.
+  let threadsStatus = null;
+  const destinationList = (post) => [
+    ...new Set([
+      ...(post.platforms || ["instagram"]),
+      ...(post.youtubeOnPublish === true ? ["youtube"] : []),
+    ]),
+  ];
   const settingsOf = () => getSettings().catch(() => ({}));
   const clientOf = (ctx) =>
     String(ctx.auth.clientName || ctx.auth.clientId || "MCP client").slice(
@@ -818,7 +864,10 @@ export const createSocialTools = ({
 
   // What automatic publishing needs before any post is touched: the scope,
   // the master switch, Instagram, a valid time. Returns null for manual.
-  const preflightPublishMode = async ({ publishMode, publishAt }, ctx) => {
+  const preflightPublishMode = async (
+    { publishMode, publishAt, platforms = ["instagram"] },
+    ctx,
+  ) => {
     if (!publishMode) return null;
     if (!PUBLISH_MODES.includes(publishMode))
       throw new BlogToolError(
@@ -839,11 +888,21 @@ export const createSocialTools = ({
         "AUTO_PUBLISH_DISABLED",
         "Automatic publishing is switched off in the CRM (Social → Settings → Automatic publishing); the post stays a draft for review. Use publishMode manual, or ask an administrator to switch it on",
       );
-    if (!config.instagram?.configured)
+    if (platforms.includes("instagram") && !config.instagram?.configured)
       throw new BlogToolError(
         "INSTAGRAM_NOT_CONFIGURED",
         "Instagram publishing is not configured on this server",
       );
+    if (platforms.includes("youtube")) {
+      const ready = youtube
+        ? await youtube.auth.publishReadiness().catch(() => null)
+        : null;
+      if (!ready?.ok)
+        throw new BlogToolError(
+          ready?.code || "YOUTUBE_NOT_CONNECTED",
+          `${ready?.message || "YouTube isn't connected"}. Connect it in the CRM, or leave youtube out of platforms`,
+        );
+    }
     const at = now();
     let when = at;
     if (publishMode === "auto_scheduled") {
@@ -885,7 +944,7 @@ export const createSocialTools = ({
         operationId,
       );
     const { settings, at, when } = await preflightPublishMode(
-      { publishMode, publishAt },
+      { publishMode, publishAt, platforms: destinationList(post) },
       ctx,
     );
     if (post.status === "published")
@@ -1090,6 +1149,12 @@ export const createSocialTools = ({
           },
           { partial: false },
         );
+        if (fields.platforms.includes("youtube"))
+          throw new BlogToolError(
+            "VALIDATION_FAILED",
+            "YouTube takes videos only; make the post a Reel (aquakart_create_reel_draft) to upload it there",
+            { field: "platforms" },
+          );
         const caption = checkCaption(fields.caption, fields.platforms);
 
         const identity = {
@@ -1267,7 +1332,14 @@ export const createSocialTools = ({
           let post = await loadPost(postId);
           checkRevision(post, expectedRevision);
           const { reelUploadId, publishMode, publishAt, ...edits } = fields;
-          await preflightPublishMode({ publishMode, publishAt }, ctx);
+          await preflightPublishMode(
+            {
+              publishMode,
+              publishAt,
+              platforms: edits.platforms || destinationList(post),
+            },
+            ctx,
+          );
           // A new video file first (it may drop the approval), then any
           // other edits on the result.
           if (reelUploadId)
@@ -1319,24 +1391,33 @@ export const createSocialTools = ({
           "Reel uploads are not available on this server",
         );
       const started = Date.now();
+      // youtube metadata without a platforms list: Instagram + YouTube.
+      const platformsArg =
+        args.platforms ??
+        (args.youtube !== undefined ? ["instagram", "youtube"] : undefined);
       const fields = normalizeFields(
         {
           title: args.title,
-          platforms: args.platforms,
+          platforms: platformsArg,
           caption: args.caption,
           notes: args.notes,
           scheduledFor: args.scheduledFor,
+          youtube: args.youtube,
         },
         { partial: false },
       );
       const caption = checkCaption(fields.caption, fields.platforms);
-      if (!fields.platforms.includes("instagram"))
+      if (
+        !["instagram", "threads", "youtube"].some((p) =>
+          fields.platforms.includes(p),
+        )
+      )
         throw new BlogToolError(
           "VALIDATION_FAILED",
-          "A Reel needs instagram among the platforms",
+          "A Reel needs instagram, threads or youtube among the platforms",
         );
       // Automatic publishing is checked before anything is created.
-      await preflightPublishMode(args, ctx);
+      await preflightPublishMode({ ...args, platforms: fields.platforms }, ctx);
       const outcome = await runOperation(
         {
           clientId: ctx.auth.clientId,
@@ -1479,6 +1560,57 @@ export const createSocialTools = ({
     // automatic "publish now" starts within seconds, not at the next minute.
     setPublishKick(fn) {
       kickPublish = typeof fn === "function" ? fn : async () => {};
+    },
+
+    // social/index.js hands in YouTube ({ auth, publisher }).
+    setYoutube(value) {
+      youtube = value?.auth
+        ? { auth: value.auth, publisher: value.publisher }
+        : null;
+      threadsStatus = value?.threadsStatus || null;
+    },
+
+    // aquakart_get_social_connections: which destinations can publish now
+    // (no tokens, ids of the accounts only).
+    async getSocialConnections() {
+      const yt = youtube ? await youtube.auth.status().catch(() => null) : null;
+      const threads = threadsStatus
+        ? await threadsStatus().catch(() => null)
+        : null;
+      return {
+        instagram: {
+          configured: Boolean(config.instagram?.configured),
+          connected: Boolean(config.instagram?.configured),
+        },
+        threads: threads || { connected: null },
+        youtube: yt
+          ? {
+              configured: yt.ready,
+              connected: yt.health === "connected" || yt.health === "unchecked",
+              health: yt.health,
+              channelId: yt.connection?.channelId || null,
+              channelTitle: yt.connection?.title || null,
+              lastCheckedAt: yt.connection?.lastCheckedAt
+                ? new Date(yt.connection.lastCheckedAt).toISOString()
+                : null,
+            }
+          : { configured: false, connected: false, health: "not_configured" },
+      };
+    },
+
+    // aquakart_retry_youtube / CRM: send a failed YouTube upload again
+    // (Instagram and Threads are never touched).
+    async retryYoutube({ postId }) {
+      if (!youtube)
+        throw new BlogToolError("NOT_CONFIGURED", "YouTube isn't available");
+      const updated = await youtube.publisher.retry(postId);
+      if (!updated)
+        throw new BlogToolError(
+          "REVISION_CONFLICT",
+          "The post changed; get it again",
+        );
+      await kickPublish().catch(() => {});
+      return { post: view(updated) };
     },
 
     // CRM: the branding overlay (official logo + aquakart.co.in added by the

@@ -384,6 +384,31 @@ export const mongoStore = {
       },
       { ...after, sort: { "threads.nextAttemptAt": 1 } },
     ).lean(),
+  // YouTube runs on its own state (queued when publishing starts, whatever
+  // Instagram does); processing re-checks are claimed the same way.
+  claimDueYoutube: (now, lockUntil) =>
+    SocialPost.findOneAndUpdate(
+      {
+        $or: [
+          {
+            "youtube.state": { $in: ["pending", "processing"] },
+            "youtube.nextAttemptAt": { $lte: now },
+          },
+          {
+            "youtube.state": "publishing",
+            "youtube.lockedUntil": { $lt: now },
+          },
+        ],
+      },
+      {
+        $set: {
+          "youtube.state": "publishing",
+          "youtube.lockedUntil": lockUntil,
+        },
+        $inc: { "youtube.attempts": 1 },
+      },
+      { ...after, sort: { "youtube.nextAttemptAt": 1 } },
+    ).lean(),
   socialPostsUsingMedia: (publicId, excludeId) =>
     SocialPost.exists({
       $or: [
