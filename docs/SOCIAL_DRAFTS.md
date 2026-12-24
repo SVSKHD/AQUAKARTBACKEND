@@ -84,7 +84,11 @@ own upload and draft tools (`social:upload`): see
 | `aquakart_publish_social_post` | `instagram:publish`             | Approved posts only                                                                                                                                                                                                                                                                 |
 
 There is **no MCP approve tool**: approval needs a person with
-`social.review` in the CRM.
+`social.review` in the CRM. The one exception is
+[automatic publishing](SOCIAL_AUTOPUBLISH.md): `publishMode` on
+`aquakart_update_social_draft` / `aquakart_create_reel_draft`, with the
+`social:autopublish` scope (CRM permission `social.autopublish`, no role by
+default) and only while Social → Settings → Automatic publishing is on.
 
 ### Drive inputs
 

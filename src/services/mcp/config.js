@@ -26,6 +26,7 @@ export const MCP_SCOPES = {
   socialRead: "social:read",
   socialWrite: "social:write",
   socialUpload: "social:upload",
+  socialAutopublish: "social:autopublish",
 };
 export const MCP_SCOPE_LIST = Object.values(MCP_SCOPES);
 export const MCP_SCOPE_LABELS = {
@@ -58,7 +59,9 @@ export const MCP_SCOPE_LABELS = {
   "social:write":
     "Create and edit Instagram/Facebook post drafts (never approves or publishes them)",
   "social:upload":
-    "Upload finished Reel videos to Aquakart for social drafts (the server adds the Aquakart logo; never approves or publishes)",
+    "Upload finished Reel videos to Aquakart for social drafts (the server adds the Aquakart logo only when asked; never approves or publishes)",
+  "social:autopublish":
+    "Publish social posts automatically without manual approval, now or at a set time (only while automatic publishing is switched on in the CRM)",
 };
 // The CRM permission a staff member needs before they can grant a scope.
 // Scopes cover blogs, Instagram, the product catalogue, categories, coupons,
@@ -94,6 +97,9 @@ export const SCOPE_PERMISSIONS = {
   "social:write": "social.manage",
   // Finished Reel videos for drafts (aquakart_create_reel_upload).
   "social:upload": "social.manage",
+  // Automatic publishing without a person approving each post: its own
+  // permission, assigned to no role by default.
+  "social:autopublish": "social.autopublish",
 };
 // OAuth callbacks of supported MCP clients: ChatGPT (stable RFC 9207 URI and
 // per-connector callback ids) and Claude. Claude Code and other native

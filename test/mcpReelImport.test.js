@@ -20,6 +20,9 @@ import { createAquakartMcpServer } from "../src/services/mcp/server.js";
 import { MCP_SCOPES, SCOPE_PERMISSIONS } from "../src/services/mcp/config.js";
 import { createReelService } from "../src/social/reels/reels.js";
 import { publishBlockers } from "../src/social/views.js";
+import { createPublishScheduler } from "../src/social/publishSchedule.js";
+import { PERMISSIONS } from "../src/constants/permissions.js";
+import { GraphError } from "../src/services/mcp/instagramGraph.js";
 import {
   SAFE_AREA,
   buildBrandArgs,
@@ -69,7 +72,9 @@ const rejects = async (promise, code) => {
 // A fake processor: the "video" is text; "BAD" in it is refused, "CRASH"
 // fails like an FFmpeg crash (retryable).
 const fakeProcessor = () => {
-  const calls = { inspect: 0, brand: 0 };
+  // brand: encodes with the logo; plain: encodes without (logo null);
+  // asIs: "ASIS" in the file means it already passes the Reels checks.
+  const calls = { inspect: 0, brand: 0, plain: 0, asIs: 0 };
   return {
     calls,
     async inspectSource(file) {
@@ -91,15 +96,48 @@ const fakeProcessor = () => {
         },
       };
     },
+    async asIs(file, { plan }) {
+      calls.asIs += 1;
+      const buffer = await readFile(file);
+      const text = buffer.toString();
+      if (!text.includes("ASIS"))
+        return { ok: false, problems: ["frame rate 25 fps, not 30"] };
+      return {
+        ok: true,
+        problems: [],
+        buffer,
+        sha256: sha(buffer),
+        summary: {
+          profile: "standard",
+          durationSec: plan.durationSec,
+          width: 1080,
+          height: 1920,
+          fps: 30,
+          videoCodec: "h264",
+          audioCodec: plan.hasAudio ? "aac" : null,
+          hasAudio: plan.hasAudio,
+        },
+        poster: Buffer.from(`cover:${text}`),
+        posterSha256: sha(Buffer.from(`cover:${text}`)),
+        audio: plan.hasAudio ? "copy" : "none",
+      };
+    },
     async brand(file, { plan, logo }) {
-      calls.brand += 1;
-      assert.ok(Buffer.isBuffer(logo) && logo.length, "logo bytes given");
+      if (logo === null) calls.plain += 1;
+      else {
+        calls.brand += 1;
+        assert.ok(Buffer.isBuffer(logo) && logo.length, "logo bytes given");
+      }
       const text = (await readFile(file)).toString();
       if (text.includes("CRASH"))
         throw Object.assign(new Error("ffmpeg exited with code 1"), {
           code: "RENDER_FAILED",
         });
-      const buffer = Buffer.from(`branded:${text}`);
+      if (logo && text.includes("NOBRAND"))
+        throw Object.assign(new Error("The logo couldn't be placed"), {
+          code: "BRANDING_UNAVAILABLE",
+        });
+      const buffer = Buffer.from(`${logo ? "branded" : "plain"}:${text}`);
       return {
         buffer,
         sha256: sha(buffer),
@@ -121,13 +159,20 @@ const fakeProcessor = () => {
         poster: Buffer.from(`cover:${text}`),
         posterSha256: sha(Buffer.from(`cover:${text}`)),
         audio: plan.hasAudio ? "transcode" : "none",
-        placement: { plate: { x: 64, y: 250 } },
+        placement: logo ? { plate: { x: 64, y: 250 } } : null,
       };
     },
   };
 };
 
 const setup = async ({ processor = fakeProcessor(), env = {} } = {}) => {
+  // Blog Automation settings the social tools and the scheduler read.
+  const settings = {
+    social: {
+      autoPublish: { enabled: false },
+      reels: { allowSilentPublish: true },
+    },
+  };
   const clock = createClock("2026-12-24T04:00:00.000Z");
   const store = createMemoryStore(clock);
   const uploader = createFakeUploader();
@@ -224,6 +269,7 @@ const setup = async ({ processor = fakeProcessor(), env = {} } = {}) => {
     audit,
     log,
     reelUploads,
+    getSettings: async () => settings,
   });
   // The whole flow up to a ready upload.
   const upload = async (
@@ -259,6 +305,7 @@ const setup = async ({ processor = fakeProcessor(), env = {} } = {}) => {
     reelUploads,
     storage,
     stored,
+    settings,
     logo,
     audits,
     logs,
@@ -279,6 +326,488 @@ const draftArgs = (uploadId, extra = {}) => ({
   category: "education",
   language: "en",
   ...extra,
+});
+
+// ---- Optional branding overlay ------------------------------------------
+
+const AUTO = ctxFor(
+  [
+    MCP_SCOPES.socialRead,
+    MCP_SCOPES.socialWrite,
+    MCP_SCOPES.socialUpload,
+    MCP_SCOPES.socialAutopublish,
+  ],
+  { clientName: "Claude Code" },
+);
+
+test("overlay: a pre-branded video that meets the checks is kept exactly as uploaded; the overlay starts off", async () => {
+  const t = await setup();
+  try {
+    const sent = await t.ready("VIDEO-ASIS-prebranded", { preBranded: true });
+    const record = t.store.reelUploads[0];
+    assert.equal(t.processor.calls.plain, 0, "not re-encoded");
+    assert.equal(t.processor.calls.brand, 1, "branded version made too");
+    const { upload } = await t.reelUploads.getReelUpload(
+      { uploadId: sent.created.upload.uploadId },
+      CLAUDE,
+    );
+    assert.equal(upload.preBranded, true);
+    assert.deepEqual(
+      { ...upload.overlay, error: upload.overlay.error },
+      { enabled: false, available: true, keptAsUploaded: true, error: null },
+    );
+    // The preview is the original file, byte for byte.
+    const original = `aquakart/social-reels/reel_${record.reservedPostId}_${sha(sent.bytes).slice(0, 16)}`;
+    assert.match(upload.preview.videoUrl, new RegExp(`${original}\\.mp4$`));
+    assert.equal(
+      t.stored.find((file) => file.publicId === original).bytes,
+      sent.bytes.length,
+    );
+    assert.equal(t.stored.length, 2, "original (= plain) + branded");
+
+    const { post } = await t.social.createReelDraft(
+      draftArgs(upload.uploadId),
+      CLAUDE,
+    );
+    assert.equal(post.status, "draft");
+    assert.match(post.reel.video.url, new RegExp(`${original}\\.mp4$`));
+    assert.equal(post.reel.external.preBranded, true);
+    assert.equal(post.reel.external.overlay.enabled, false);
+    assert.equal(post.reel.external.overlay.available, true);
+    assert.equal(post.reel.external.variants.keptAsUploaded, true);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test("overlay: a pre-branded video that needs encoding gets no logo added; the original is kept too", async () => {
+  const t = await setup();
+  try {
+    const sent = await t.ready("VIDEO-25fps-prebranded", { preBranded: true });
+    assert.equal(t.processor.calls.plain, 1, "encoded without the overlay");
+    const record = t.store.reelUploads[0];
+    assert.match(
+      record.video.publicId,
+      new RegExp(sha(Buffer.from("plain:VIDEO-25fps-prebranded")).slice(0, 16)),
+    );
+    assert.equal(record.variants.original.publishable, false);
+    assert.equal(
+      record.variants.original.publicId.endsWith(sha(sent.bytes).slice(0, 16)),
+      true,
+    );
+    assert.equal(
+      record.branding.domain,
+      "aquakart.co.in",
+      "branded version exists",
+    );
+    assert.equal(t.stored.length, 3);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test("overlay: the CRM switch changes the published video; approval and schedule are dropped; preview = published", async () => {
+  const t = await setup();
+  try {
+    const sent = await t.ready("VIDEO-ASIS-toggle", { preBranded: true });
+    let { post } = await t.social.createReelDraft(
+      draftArgs(sent.created.upload.uploadId),
+      CLAUDE,
+    );
+    const plainUrl = post.reel.video.url;
+    // On: the branded version.
+    let result = await t.social.setReelOverlay(
+      { postId: post.postId, enabled: true, expectedRevision: post.revision },
+      REVIEWER,
+    );
+    assert.equal(result.changed, true);
+    post = t.social.view(result.post);
+    assert.match(
+      post.reel.video.url,
+      new RegExp(sha(Buffer.from("branded:VIDEO-ASIS-toggle")).slice(0, 16)),
+    );
+    assert.equal(post.reel.external.overlay.enabled, true);
+    assert.equal(post.reel.ready, true, "no render needed");
+    // Same again: nothing changes.
+    result = await t.social.setReelOverlay(
+      { postId: post.postId, enabled: true },
+      REVIEWER,
+    );
+    assert.equal(result.changed, false);
+
+    // Approved + scheduled, then switched off: back to draft, schedule
+    // cancelled, the plain video in use.
+    await t.social.reviewSocialPost(
+      { postId: post.postId, decision: "approved" },
+      REVIEWER,
+    );
+    const stored = t.store.socialPosts[0];
+    stored.publishSchedule = {
+      state: "scheduled",
+      mode: "later",
+      at: new Date("2026-12-25T04:00:00Z"),
+      nextAttemptAt: new Date("2026-12-25T04:00:00Z"),
+    };
+    result = await t.social.setReelOverlay(
+      { postId: post.postId, enabled: false },
+      REVIEWER,
+    );
+    post = t.social.view(result.post);
+    assert.equal(post.status, "draft");
+    assert.equal(post.publishSchedule.state, "cancelled");
+    assert.equal(post.reel.video.url, plainUrl);
+    assert.match(post.log.at(-1).note, /overlay off; approval removed/);
+
+    // Approve and publish: Instagram gets exactly the previewed video.
+    await t.social.reviewSocialPost(
+      { postId: post.postId, decision: "approved" },
+      REVIEWER,
+    );
+    await t.social.publishSocialPost({ postId: post.postId }, REVIEWER);
+    const container = [...t.graph.containers.values()][0];
+    assert.equal(container.videoUrl, plainUrl);
+    // Published: the switch is refused.
+    await rejects(
+      t.social.setReelOverlay({ postId: post.postId, enabled: true }, REVIEWER),
+      "SOCIAL_POST_NOT_EDITABLE",
+    );
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test("overlay: a version that couldn't be made disables that side of the switch, never the upload", async () => {
+  const t = await setup();
+  try {
+    const sent = await t.ready("VIDEO-ASIS-NOBRAND", { preBranded: true });
+    const { upload } = await t.reelUploads.getReelUpload(
+      { uploadId: sent.created.upload.uploadId },
+      CLAUDE,
+    );
+    assert.equal(upload.status, "ready");
+    assert.equal(upload.overlay.available, false);
+    assert.equal(upload.overlay.error.code, "BRANDING_UNAVAILABLE");
+    const { post } = await t.social.createReelDraft(
+      draftArgs(upload.uploadId),
+      CLAUDE,
+    );
+    await rejects(
+      t.social.setReelOverlay({ postId: post.postId, enabled: true }, REVIEWER),
+      "OVERLAY_UNAVAILABLE",
+    );
+    // Not pre-branded: branding is still required.
+    const other = await t.upload("VIDEO-NOBRAND-2");
+    await t.reelUploads.receive(other.token, Readable.from([other.bytes]), {});
+    const result = await t.reelUploads.processNext();
+    assert.equal(result.retry, true);
+    assert.equal(result.code, "BRANDING_UNAVAILABLE");
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test("overlay: default uploads are branded and can be switched off; preBranded is part of the upload key", async () => {
+  const t = await setup();
+  try {
+    const sent = await t.ready("VIDEO-default", { key: "reel-key-default" });
+    const { post } = await t.social.createReelDraft(
+      draftArgs(sent.created.upload.uploadId),
+      CLAUDE,
+    );
+    assert.equal(post.reel.external.overlay.enabled, true);
+    assert.match(
+      post.reel.video.url,
+      new RegExp(sha(Buffer.from("branded:VIDEO-default")).slice(0, 16)),
+    );
+    const off = await t.social.setReelOverlay(
+      { postId: post.postId, enabled: false },
+      REVIEWER,
+    );
+    assert.match(
+      t.social.view(off.post).reel.video.url,
+      new RegExp(sha(Buffer.from("plain:VIDEO-default")).slice(0, 16)),
+    );
+    await rejects(
+      t.reelUploads.createReelUpload(
+        {
+          idempotencyKey: "reel-key-default",
+          bytes: sent.bytes.length,
+          sha256: sha(sent.bytes),
+          preBranded: true,
+        },
+        CLAUDE,
+      ),
+      "IDEMPOTENCY_CONFLICT",
+    );
+    // Media cleanup keeps every version with the post (none is an orphan).
+    const stored = t.store.socialPosts[0];
+    const kept = [
+      stored.reel.render.video.publicId,
+      ...Object.values(stored.reel.external.variants).map((v) => v.publicId),
+    ];
+    for (const file of t.stored) assert.ok(kept.includes(file.publicId));
+  } finally {
+    await t.cleanup();
+  }
+});
+
+// ---- Automatic publishing -------------------------------------------------
+
+const autoScheduler = (t, kicks = []) =>
+  createPublishScheduler({
+    store: t.store,
+    socialTools: t.social,
+    config: t.config,
+    getSettings: async () => t.settings,
+    clock: t.clock.now,
+    kickPublish: async () => kicks.push("kick"),
+    log: { log: () => {}, error: () => {} },
+  });
+
+test("autopublish: needs the social:autopublish scope and the master switch, checked before anything is created", async () => {
+  const t = await setup();
+  try {
+    const sent = await t.ready("VIDEO-ASIS-auto1", { preBranded: true });
+    const id = sent.created.upload.uploadId;
+    await rejects(
+      t.social.createReelDraft(
+        draftArgs(id, { publishMode: "auto_now" }),
+        CLAUDE,
+      ),
+      "INSUFFICIENT_SCOPE",
+    );
+    await rejects(
+      t.social.createReelDraft(
+        draftArgs(id, {
+          idempotencyKey: "draft-auto-off",
+          publishMode: "auto_now",
+        }),
+        AUTO,
+      ),
+      "AUTO_PUBLISH_DISABLED",
+    );
+    assert.equal(t.store.socialPosts.length, 0, "no draft was made");
+    t.settings.social.autoPublish.enabled = true;
+    await rejects(
+      t.social.createReelDraft(
+        draftArgs(id, {
+          idempotencyKey: "draft-auto-soon",
+          publishMode: "auto_scheduled",
+          publishAt: new Date(t.clock.now().getTime() + 10_000).toISOString(),
+        }),
+        AUTO,
+      ),
+      "VALIDATION_FAILED",
+    );
+    assert.equal(t.store.socialPosts.length, 0);
+    // The scope maps to its own CRM permission, given to no role by default.
+    assert.equal(
+      SCOPE_PERMISSIONS[MCP_SCOPES.socialAutopublish],
+      "social.autopublish",
+    );
+    assert.ok(PERMISSIONS.includes("social.autopublish"));
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test("autopublish: auto_now publishes once without approval through the normal flow; retries never post twice", async () => {
+  const t = await setup();
+  try {
+    t.settings.social.autoPublish.enabled = true;
+    const kicks = [];
+    const scheduler = autoScheduler(t, kicks);
+    t.social.setPublishKick(async () => kicks.push("kick"));
+    const sent = await t.ready("VIDEO-ASIS-auto2", { preBranded: true });
+    const args = draftArgs(sent.created.upload.uploadId, {
+      publishMode: "auto_now",
+      threads: false,
+    });
+    const created = await t.social.createReelDraft(args, AUTO);
+    assert.deepEqual(created.publishMode, { applied: true });
+    let post = created.post;
+    assert.equal(post.status, "approved");
+    assert.equal(post.review.auto, true);
+    assert.equal(post.publishMode.mode, "auto_now");
+    assert.equal(post.publishSchedule.auto, true);
+    assert.equal(post.publishSchedule.state, "scheduled");
+    assert.equal(kicks.length, 1, "the publish job is started at once");
+    assert.ok(t.audits.some((a) => a.action === "mcp.social.autopublish"));
+
+    const summary = await scheduler.publishDue();
+    assert.equal(summary.published, 1);
+    post = t.social.view(t.store.socialPosts[0]);
+    assert.equal(post.status, "published");
+    assert.equal(post.publishSchedule.state, "published");
+    assert.equal(t.graph.calls.publishContainer, 1);
+
+    // The same call again, the same upload under a new key, the job again:
+    // the same post, nothing posted twice.
+    const replay = await t.social.createReelDraft(args, AUTO);
+    assert.equal(replay.post.postId, post.postId);
+    const again = await t.social.createReelDraft(
+      { ...args, idempotencyKey: "draft-auto2-other" },
+      AUTO,
+    );
+    assert.equal(again.alreadyExists, true);
+    assert.equal(
+      again.publishMode.applied,
+      false,
+      "a published post isn't re-planned",
+    );
+    assert.equal((await scheduler.publishDue()).published, 0);
+    assert.equal(t.graph.calls.publishContainer, 1);
+    assert.equal(t.store.socialPosts.length, 1);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test("autopublish: auto_scheduled waits for its time, retries a transient Meta failure with backoff, then publishes once", async () => {
+  const t = await setup();
+  try {
+    t.settings.social.autoPublish.enabled = true;
+    const scheduler = autoScheduler(t);
+    const sent = await t.ready("VIDEO-ASIS-auto3", { preBranded: true });
+    const at = new Date(t.clock.now().getTime() + 2 * 60 * 60 * 1000);
+    const { post } = await t.social.createReelDraft(
+      draftArgs(sent.created.upload.uploadId, {
+        publishMode: "auto_scheduled",
+        publishAt: at.toISOString(),
+      }),
+      AUTO,
+    );
+    assert.equal(post.publishMode.mode, "auto_scheduled");
+    assert.equal(post.publishSchedule.at, at.toISOString());
+    assert.equal((await scheduler.publishDue()).published, 0, "not yet");
+    t.clock.advance(2 * 60 * 60 * 1000 + 1000);
+    t.graph.failCreate = new GraphError(
+      "META_TIMEOUT",
+      "Meta did not answer in time",
+      {
+        transient: true,
+      },
+    );
+    const first = await scheduler.publishDue();
+    assert.equal(first.retrying, 1);
+    let stored = t.social.view(t.store.socialPosts[0]);
+    assert.equal(stored.publishSchedule.state, "scheduled");
+    assert.ok(stored.publishSchedule.lastError, "the failure is shown");
+    t.graph.failCreate = null;
+    assert.equal(
+      (await scheduler.publishDue()).published,
+      0,
+      "waits for the backoff",
+    );
+    t.clock.advance(3 * 60 * 1000);
+    assert.equal((await scheduler.publishDue()).published, 1);
+    stored = t.social.view(t.store.socialPosts[0]);
+    assert.equal(stored.status, "published");
+    assert.equal(t.graph.calls.publishContainer, 1);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test("autopublish: switching the master switch off sends waiting automatic posts back to review, never out", async () => {
+  const t = await setup();
+  try {
+    t.settings.social.autoPublish.enabled = true;
+    const scheduler = autoScheduler(t);
+    const sent = await t.ready("VIDEO-ASIS-auto4", { preBranded: true });
+    await t.social.createReelDraft(
+      draftArgs(sent.created.upload.uploadId, {
+        publishMode: "auto_scheduled",
+        publishAt: new Date(
+          t.clock.now().getTime() + 60 * 60 * 1000,
+        ).toISOString(),
+      }),
+      AUTO,
+    );
+    t.settings.social.autoPublish.enabled = false;
+    t.clock.advance(60 * 60 * 1000 + 1000);
+    const summary = await scheduler.publishDue();
+    assert.equal(summary.held, 1);
+    assert.equal(summary.published, 0);
+    const post = t.social.view(t.store.socialPosts[0]);
+    assert.equal(post.status, "draft");
+    assert.equal(post.review, null);
+    assert.equal(post.publishSchedule.state, "cancelled");
+    assert.equal(post.publishMode.mode, "manual");
+    assert.match(post.log.at(-1).note, /switched off/);
+    assert.equal(t.graph.calls.createContainer, 0, "nothing sent to Meta");
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test("autopublish: manual cancels a pending automatic publish (MCP and CRM); a post that fails the checks stays a draft", async () => {
+  const t = await setup();
+  try {
+    t.settings.social.autoPublish.enabled = true;
+    const first = await t.ready("VIDEO-ASIS-auto5", { preBranded: true });
+    let { post } = await t.social.createReelDraft(
+      draftArgs(first.created.upload.uploadId, {
+        publishMode: "auto_scheduled",
+        publishAt: new Date(
+          t.clock.now().getTime() + 60 * 60 * 1000,
+        ).toISOString(),
+      }),
+      AUTO,
+    );
+    ({ post } = await t.social.updateSocialDraft(
+      {
+        idempotencyKey: "to-manual-0001",
+        postId: post.postId,
+        publishMode: "manual",
+      },
+      CLAUDE,
+    ));
+    assert.equal(post.status, "draft");
+    assert.equal(post.publishMode.mode, "manual");
+    assert.equal(post.publishSchedule.state, "cancelled");
+    // Again automatic, then the CRM switches it to manual.
+    ({ post } = await t.social.updateSocialDraft(
+      {
+        idempotencyKey: "to-auto-0001",
+        postId: post.postId,
+        publishMode: "auto_scheduled",
+        publishAt: new Date(
+          t.clock.now().getTime() + 30 * 60 * 1000,
+        ).toISOString(),
+      },
+      AUTO,
+    ));
+    assert.equal(post.status, "approved");
+    const crm = await t.social.setManualPublishing(
+      { postId: post.postId },
+      REVIEWER,
+    );
+    assert.equal(crm.post.status, "draft");
+    assert.equal(t.social.view(crm.post).publishMode.mode, "manual");
+
+    // Silent Reels switched off and a silent video: created for review,
+    // not published (applied false with the reason).
+    t.settings.social.reels.allowSilentPublish = false;
+    const silent = await t.ready("VIDEO-ASIS-SILENT-auto6", {
+      preBranded: true,
+    });
+    const created = await t.social.createReelDraft(
+      draftArgs(silent.created.upload.uploadId, { publishMode: "auto_now" }),
+      AUTO,
+    );
+    assert.equal(created.post.status, "draft");
+    assert.equal(created.publishMode.applied, false);
+    assert.equal(created.publishMode.code, "AUDIO_REQUIRED");
+
+    // Manual workflows are unchanged: a draft can't be published.
+    await rejects(
+      t.social.publishSocialPost({ postId: created.post.postId }, CLAUDE),
+      "SOCIAL_POST_NOT_APPROVED",
+    );
+  } finally {
+    await t.cleanup();
+  }
 });
 
 // ---- Pure checks -----------------------------------------------------
@@ -506,9 +1035,20 @@ test("upload: whole file, checked, branded and stored; the URL token is never ke
     );
     assert.equal(done.preview.hasAudio, true);
     // The stored video is named after the post it will become (cleanup).
-    assert.equal(
-      t.stored[0].publicId,
-      `aquakart/social-reels/reel_${record.reservedPostId}_${sha(Buffer.from("branded:VIDEO-1")).slice(0, 16)}`,
+    assert.ok(
+      t.stored.some(
+        (file) =>
+          file.publicId ===
+          `aquakart/social-reels/reel_${record.reservedPostId}_${sha(Buffer.from("branded:VIDEO-1")).slice(0, 16)}`,
+      ),
+    );
+    // Every stored version is named after the same post.
+    assert.ok(
+      t.stored.every((file) =>
+        file.publicId.startsWith(
+          `aquakart/social-reels/reel_${record.reservedPostId}_`,
+        ),
+      ),
     );
     // Temp file removed after processing.
     await assert.rejects(
@@ -772,7 +1312,9 @@ test("processing: invalid videos are refused with the problems; failures retry w
     assert.equal((await t.reelUploads.processNext()).retry, true);
     t.clock.advance(61 * 1000);
     assert.equal((await t.reelUploads.processNext()).processed, true);
-    assert.equal(t.stored.length, 1);
+    // plain + branded + the original as uploaded, each once.
+    assert.equal(t.stored.length, 3);
+    assert.equal(new Set(t.stored.map((file) => file.publicId)).size, 3);
   } finally {
     await t.cleanup();
   }
@@ -1221,7 +1763,7 @@ const hasFfmpeg = ["ffmpeg", "ffprobe"].every(
 );
 
 test(
-  "real FFmpeg: narrated, compliant-audio and silent Reels are branded; landscape refused",
+  "real FFmpeg: narrated, compliant-audio and silent Reels are branded; landscape refused; pre-branded files kept or encoded without a logo",
   { skip: !hasFfmpeg && "ffmpeg not installed" },
   async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "reel-ffmpeg-test-"));
@@ -1311,6 +1853,48 @@ test(
       );
       const refused = await processor.inspectSource(landscape, {});
       assert.match(refused.problems.join(" "), /9:16/);
+
+      // Pre-branded: a file that already meets the Reels checks is kept
+      // byte for byte; one that doesn't is encoded without any overlay.
+      const compliant = path.join(dir, "compliant.mp4");
+      await writeFile(compliant, outcomes.narrated.buffer);
+      const compliantPlan = (await processor.inspectSource(compliant, {})).plan;
+      const kept = await processor.asIs(compliant, { plan: compliantPlan });
+      assert.deepEqual(kept.problems, []);
+      assert.equal(kept.ok, true);
+      assert.equal(kept.sha256, outcomes.narrated.sha256, "unchanged");
+      assert.equal(kept.audio, "copy");
+      const notCompliant = await processor.asIs(copy, {
+        plan: (await processor.inspectSource(copy, {})).plan,
+      });
+      assert.equal(notCompliant.ok, false, "720x1280 60 fps needs encoding");
+      const black = make(
+        "black",
+        "color=c=black:size=1080x1920:rate=30:duration=4",
+        null,
+      );
+      const blackPlan = (await processor.inspectSource(black, {})).plan;
+      const plain = await processor.brand(black, {
+        plan: blackPlan,
+        logo: null,
+      });
+      const branded = await processor.brand(black, {
+        plan: blackPlan,
+        logo,
+        widthPercent: 16,
+      });
+      assert.equal(plain.summary.width, 1080);
+      assert.equal(plain.placement, null);
+      const meanAt = async (poster) =>
+        (
+          await sharp(
+            await sharp(poster)
+              .extract({ left: 150, top: 300, width: 40, height: 40 })
+              .toBuffer(),
+          ).stats()
+        ).channels[0].mean;
+      assert.ok((await meanAt(plain.poster)) < 30, "no logo added");
+      assert.ok((await meanAt(branded.poster)) > 200, "logo added");
       await writeFile(path.join(dir, "done"), "1");
     } finally {
       await rm(dir, { recursive: true, force: true });

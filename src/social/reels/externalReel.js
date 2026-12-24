@@ -295,8 +295,9 @@ export const composeBrandOverlay = async ({
 };
 
 // FFmpeg: the client's video scaled to the profile's frame, the brand
-// overlay on every frame, the Reels encoder settings. Metadata from the
-// source (software, location, ...) is dropped.
+// overlay on every frame (none when overlayPath is null: the "plain"
+// version of a pre-branded video), the Reels encoder settings. Metadata
+// from the source (software, location, ...) is dropped.
 export const buildBrandArgs = ({
   input,
   overlayPath,
@@ -309,12 +310,16 @@ export const buildBrandArgs = ({
 }) => {
   const profile = profileOf(profileId);
   const { width: W, height: H, fps } = profile;
-  const graph = [
+  const scaled =
     `[0:v:0]scale=${W}:${H}:force_original_aspect_ratio=decrease:flags=lanczos,` +
-      `pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${fps},format=yuv420p[base]`,
-    `[1:v]format=rgba[brand]`,
-    `[base][brand]overlay=0:0:format=auto:eof_action=repeat,format=yuv420p[v]`,
-  ];
+    `pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${fps},format=yuv420p`;
+  const graph = overlayPath
+    ? [
+        `${scaled}[base]`,
+        `[1:v]format=rgba[brand]`,
+        `[base][brand]overlay=0:0:format=auto:eof_action=repeat,format=yuv420p[v]`,
+      ]
+    : [`${scaled}[v]`];
   if (hasAudio && !copyAudio)
     graph.push(`[0:a:0]aresample=${AUDIO_SAMPLE_RATE},apad[a]`);
   return [
@@ -325,10 +330,7 @@ export const buildBrandArgs = ({
     "-y",
     "-i",
     input,
-    "-loop",
-    "1",
-    "-i",
-    overlayPath,
+    ...(overlayPath ? ["-loop", "1", "-i", overlayPath] : []),
     "-filter_complex",
     graph.join(";"),
     "-map_metadata",
@@ -397,15 +399,73 @@ export const createExternalReelProcessor = ({
     return checkSourceProbe(probed, { bytes: size, maxBytes, maxSeconds });
   },
 
-  // Brands and encodes the checked file. logo: Buffer of the official logo.
-  // Returns { buffer, summary, poster, audio, placement } or throws
-  // RENDER_INVALID with the problems.
+  // The file as uploaded, when it already passes the same checks as a
+  // rendered Reel: then it is published unchanged (no re-encode), which
+  // keeps a pre-branded video exactly as the client made it.
+  // Returns { ok, problems, buffer, sha256, summary, poster, posterSha256 }.
+  async asIs(file, { plan, maxBytes }) {
+    const dir = await mkdtemp(path.join(tmpRoot, "aquakart-reel-asis-"));
+    try {
+      const { size } = await stat(file);
+      const buffer = await readFile(file);
+      const probed = await probe(file);
+      const checked = checkReelProbe(probed, {
+        durationSec: plan.durationSec,
+        bytes: size,
+        buffer,
+        profile: DEFAULT_PROFILE,
+        expectAudio: plan.hasAudio,
+        keyframes: await keyframes(file),
+      });
+      if (size > (maxBytes || MAX_VIDEO_BYTES))
+        checked.problems.push("The video is too large");
+      if (checked.problems.length)
+        return { ok: false, problems: checked.problems };
+      if (plan.hasAudio) {
+        const loudness = await volume(file).catch(() => ({}));
+        checked.summary.audioMaxDb = Number.isFinite(loudness.maxDb)
+          ? loudness.maxDb
+          : null;
+        checked.summary.audioMeanDb = Number.isFinite(loudness.meanDb)
+          ? loudness.meanDb
+          : null;
+      }
+      const posterPath = path.join(dir, "cover.jpg");
+      const at = Math.min(1, Math.max(0, plan.durationSec / 3));
+      await run(FFMPEG, buildPosterArgs(file, posterPath, at.toFixed(2)), {
+        timeoutMs: 60000,
+      });
+      const poster = await readFile(posterPath);
+      return {
+        ok: true,
+        problems: [],
+        buffer,
+        sha256: sha256(buffer),
+        summary: checked.summary,
+        poster,
+        posterSha256: sha256(poster),
+        audio: plan.hasAudio ? "copy" : "none",
+      };
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  },
+
+  // Encodes the checked file for Reels. logo: Buffer of the official logo,
+  // burned in with aquakart.co.in; logo null makes the plain version (no
+  // overlay). Returns { buffer, summary, poster, audio, placement } or
+  // throws RENDER_INVALID with the problems.
   async brand(file, { plan, logo, widthPercent, comment, maxBytes }) {
     const dir = await mkdtemp(path.join(tmpRoot, "aquakart-reel-import-"));
     try {
-      const { overlay, placement } = await compose({ logo, widthPercent });
-      const overlayPath = path.join(dir, "brand.png");
-      await writeFile(overlayPath, overlay);
+      let overlayPath = null;
+      let placement = null;
+      if (logo) {
+        const composed = await compose({ logo, widthPercent });
+        placement = composed.placement;
+        overlayPath = path.join(dir, "brand.png");
+        await writeFile(overlayPath, composed.overlay);
+      }
       const output = path.join(dir, "reel.mp4");
       const encode = async (copyAudio) => {
         await run(
@@ -459,7 +519,7 @@ export const createExternalReelProcessor = ({
       if (result.problems.length)
         throw new BlogToolError(
           "RENDER_INVALID",
-          `The branded video failed its checks: ${result.problems.join("; ")}`,
+          `The ${logo ? "branded" : "encoded"} video failed its checks: ${result.problems.join("; ")}`,
           { problems: result.problems, summary: result.summary },
         );
       const posterPath = path.join(dir, "cover.jpg");

@@ -230,6 +230,27 @@ export const createSocialReelController = ({
       );
       return postResult(services, post);
     }),
+    // Imported Reels: the server's logo + aquakart.co.in overlay on or off
+    // (switches between the stored versions; nothing is re-rendered).
+    reelOverlay: respond(async (req, services) => {
+      const { post, changed } = await services.socialTools.setReelOverlay(
+        {
+          postId: idParam(req),
+          enabled: req.body?.enabled,
+          expectedRevision: req.body?.expectedRevision,
+        },
+        ctxOf(req),
+      );
+      return postResult(services, post, { changed });
+    }),
+    // An automatic post back to manual approval.
+    manualPublishing: respond(async (req, services) => {
+      const { post } = await services.socialTools.setManualPublishing(
+        { postId: idParam(req), expectedRevision: req.body?.expectedRevision },
+        ctxOf(req),
+      );
+      return postResult(services, post);
+    }),
     cancelSchedule: respond(async (req, services) => {
       const { post } = await services.scheduler.cancel(
         {

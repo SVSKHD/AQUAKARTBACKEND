@@ -8,9 +8,12 @@ export { publishBlockers, scheduleView };
 // Publish now / Schedule / Reschedule / Cancel for approved social posts,
 // and the "social-scheduled-publish" job that publishes due ones.
 //
-// Only an explicit instruction from a person (publishSchedule.state =
-// "scheduled", set here with social.review + instagram.publish) is ever
-// published; the older informational scheduledFor field never is. Editing,
+// Only an explicit instruction is ever published: from a person
+// (publishSchedule.state = "scheduled", set here with social.review +
+// instagram.publish), or from automatic publishing (publishSchedule.auto,
+// set by an MCP client with social:autopublish while Settings →
+// social.autoPublish.enabled is on; checked again before it goes out). The
+// older informational scheduledFor field never is. Editing,
 // rejecting or changing the Reel cancels the instruction. Publishing goes
 // through socialTools.publishSocialPost, which owns the never-twice
 // Instagram flow, so a retry after a crash or an unclear Meta answer is
@@ -216,6 +219,13 @@ export const createPublishScheduler = ({
             "publishSchedule.state": "cancelled",
             "publishSchedule.finishedAt": clock(),
             "publishSchedule.note": "Cancelled in the CRM",
+            // A cancelled automatic publish leaves the post to people.
+            ...(post.publishSchedule?.auto
+              ? {
+                  "publishMode.mode": "manual",
+                  "publishMode.note": "automatic publish cancelled in the CRM",
+                }
+              : {}),
           },
           $push: pushHistory(
             event(post.status, ctx.auth.adminUserId, "schedule cancelled"),
@@ -258,6 +268,59 @@ export const createPublishScheduler = ({
           },
           correlationId: `schedule-${postId}-${schedule.attempts}`,
         };
+        // Automatic publishing (no person approved it): the master switch
+        // and every check are looked at again right before publishing. Off,
+        // or a check failing: the post goes back to review, never out.
+        if (schedule.auto) {
+          const settings = await getSettings().catch(() => ({}));
+          const off = settings?.social?.autoPublish?.enabled !== true;
+          const blockers = off
+            ? []
+            : (await blockersOf(post)).filter(
+                (blocker) => blocker.code !== "SOCIAL_POST_NOT_APPROVED",
+              );
+          if (off || blockers.length) {
+            const reason = off
+              ? "automatic publishing is switched off; approve it in the CRM"
+              : `not published automatically: ${blockers[0].message}`;
+            const error = {
+              code: off ? "AUTO_PUBLISH_DISABLED" : blockers[0].code,
+              message: reason,
+              at: clock(),
+              retryable: false,
+            };
+            await store
+              .updateSocialPost(
+                postId,
+                { "publishSchedule.state": "publishing" },
+                {
+                  $set: {
+                    status: "draft",
+                    review: null,
+                    "publishSchedule.state": "cancelled",
+                    "publishSchedule.finishedAt": clock(),
+                    "publishSchedule.lockedUntil": null,
+                    "publishSchedule.lastError": error,
+                    "publishSchedule.note": reason,
+                    "publishMode.mode": "manual",
+                    "publishMode.note": reason,
+                  },
+                  $push: pushHistory(event("draft", null, reason)),
+                },
+              )
+              .catch(() => {});
+            log.log?.(
+              JSON.stringify({
+                event: "social.autopublish.held",
+                postId,
+                code: error.code,
+              }),
+            );
+            summary.held = (summary.held || 0) + 1;
+            await notify({ type: "failed", post, error }).catch(() => {});
+            continue;
+          }
+        }
         try {
           if (post.format === "reel" && !reelVideoReady(post))
             throw new BlogToolError("REEL_NOT_READY", "The video isn't ready");

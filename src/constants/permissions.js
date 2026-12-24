@@ -12,6 +12,10 @@ export const PERMISSIONS = Object.freeze([
   "social.read",
   "social.manage",
   "social.review",
+  // Lets an MCP client (social:autopublish) publish without a person
+  // approving each post, while automatic publishing is switched on in
+  // Settings. Assigned to no role by default.
+  "social.autopublish",
   "products.read",
   "products.manage",
   "coupons.read",

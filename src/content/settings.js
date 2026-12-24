@@ -326,6 +326,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
     // caption (shortened to 500 characters when needed). Off by default; a
     // post's own "Also post to Threads" tick wins.
     threads: { crossPost: false },
+    // Master switch for automatic publishing (docs/SOCIAL_AUTOPUBLISH.md):
+    // an MCP client with social:autopublish may then publish a post without
+    // a person approving it, now or at a set time. Off: every post waits for
+    // approval in the CRM, and automatic posts already waiting go back to
+    // review instead of being published.
+    autoPublish: { enabled: false },
     // Creative system v2 (src/content/creative): Claude's creative direction,
     // the editorial navy layout, catalogue photos as references and a visual
     // check before a picture becomes a post. maxImageTries: paid pictures a
@@ -595,6 +601,9 @@ export const settingsSchema = z
       }),
       threads: z.strictObject({
         crossPost: z.boolean(),
+      }),
+      autoPublish: z.strictObject({
+        enabled: z.boolean(),
       }),
       publishTimes: z.record(
         z.string().regex(/^[a-z][a-z0-9-]{0,40}$/),

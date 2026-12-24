@@ -142,6 +142,10 @@ export const buildMcpServices = (env = process.env) => {
       config,
       audit,
       reelUploads: reelUploadTools,
+      getSettings: async () => {
+        const { contentSettings } = await import("../../content/settings.js");
+        return contentSettings.getContentSettings();
+      },
     }),
     catalogTools: createCatalogTools({
       store: mongoStore,

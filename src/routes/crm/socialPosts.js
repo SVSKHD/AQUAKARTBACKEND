@@ -164,6 +164,18 @@ export const createSocialPostRouter = (
     ...requirePermission("social.manage"),
     reels.reelMode,
   );
+  // Imported Reels: branding overlay on/off ({ enabled, expectedRevision }).
+  router.put(
+    "/:id/reel/overlay",
+    ...requirePermission("social.manage"),
+    reels.reelOverlay,
+  );
+  // Automatic publishing → manual approval (cancels the automatic publish).
+  router.post(
+    "/:id/publish-mode/manual",
+    ...requirePermission("social.review"),
+    reels.manualPublishing,
+  );
   router.post(
     "/:id/reel/render",
     ...requirePermission("social.manage"),

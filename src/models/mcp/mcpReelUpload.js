@@ -50,6 +50,13 @@ const McpReelUploadSchema = new mongoose.Schema(
     // The upload replaces the video of that existing imported Reel
     // (aquakart_update_social_draft reelUploadId) instead of making a post.
     replacesPost: Boolean,
+    // The client's video already carries the Aquakart logo: the CRM overlay
+    // starts off (the branded version is still made when possible).
+    preBranded: Boolean,
+    // original / plain / branded versions (see AquaSocialPost reel.external).
+    variants: mongoose.Schema.Types.Mixed,
+    // Why an optional version couldn't be made ({ variant, code, message }).
+    overlayError: mongoose.Schema.Types.Mixed,
     status: {
       type: String,
       enum: [

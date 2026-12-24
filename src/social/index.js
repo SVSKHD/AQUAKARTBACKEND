@@ -393,6 +393,8 @@ export const socialServices = async () => {
     audit,
     getSettings,
   });
+  // Automatic "publish now" (MCP social:autopublish) starts the job at once.
+  mcpServices.socialTools.setPublishKick?.(kick(SCHEDULED_PUBLISH_JOB));
 
   // Adds the Reel's audio details and what still blocks publishing to
   // post views sent to the CRM.

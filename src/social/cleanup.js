@@ -106,13 +106,26 @@ export const createSocialCleanup = ({
   const assetsOf = async (post) => {
     const postId = String(post._id);
     const assets = [];
-    const video = post.reel?.render?.video;
-    if (video?.publicId && REEL_VIDEO.exec(video.publicId)?.[1] === postId)
+    // The video in use, plus the other stored versions of an imported Reel
+    // (original / plain / branded; the same file is listed once).
+    const seen = new Set();
+    for (const video of [
+      post.reel?.render?.video,
+      ...Object.values(post.reel?.external?.variants || {}),
+    ]) {
+      if (
+        !video?.publicId ||
+        seen.has(video.publicId) ||
+        REEL_VIDEO.exec(video.publicId)?.[1] !== postId
+      )
+        continue;
+      seen.add(video.publicId);
       assets.push({
         publicId: video.publicId,
         resourceType: "video",
         bytes: video.bytes || 0,
       });
+    }
     // Only artwork the automation made for this post; a poster a person
     // uploaded or picked from Drive is theirs and stays. A picture post made
     // from Reel artwork also has the 9:16 original (post.reelArtwork).
@@ -406,10 +419,18 @@ export const createSocialCleanup = ({
       const video = REEL_VIDEO.exec(publicId);
       if (video) {
         const owner = await Post.findById(video[1])
-          .select("status reel.render.video.publicId cleanup story threads")
+          .select(
+            "status reel.render.video.publicId reel.external.variants cleanup story threads",
+          )
           .lean();
         if (!owner) return null; // post deleted: orphan
-        if (owner.reel?.render?.video?.publicId !== publicId) return null; // old render
+        const kept = [
+          owner.reel?.render?.video?.publicId,
+          ...Object.values(owner.reel?.external?.variants || {}).map(
+            (variant) => variant?.publicId,
+          ),
+        ];
+        if (!kept.includes(publicId)) return null; // old render
         if (owner.status !== "published") return "the post isn't published yet";
         if (!destinationsDone(owner))
           return "the Story or the Threads post isn't finished yet";

@@ -5,9 +5,11 @@ import { createDriveImporter, versionOf } from "./driveImport.js";
 import { downloadTrustedFile } from "./imageInput.js";
 import { startHeartbeat, validateCaption } from "./instagramTools.js";
 import { errorRecord, errorView, publishOutcomeOf } from "./metaErrors.js";
+import { MCP_SCOPES } from "./config.js";
 import {
   campaignView,
   cleanupView,
+  publishBlockers,
   publishStateOf,
   reelVideoReady,
   reelView,
@@ -240,6 +242,9 @@ export const createSocialTools = ({
   config,
   // Imported Reel videos (reelUploadTools.js); null without them.
   reelUploads = null,
+  // Blog Automation settings: social.autoPublish.enabled (the master switch
+  // for automatic publishing) and social.reels.allowSilentPublish.
+  getSettings = async () => ({}),
   now = () => new Date(),
   audit = async () => {},
   log = console,
@@ -261,12 +266,17 @@ export const createSocialTools = ({
   });
   const logEvent = (fields) => log.log(JSON.stringify(fields));
   // Editing or rejecting a post drops its publish instruction.
+  // Cancels a planned publish. An automatic one also returns the post to
+  // manual approval (a person decides from then on).
   const cancelScheduleFields = (post, note) =>
     post.publishSchedule?.state === "scheduled"
       ? {
           "publishSchedule.state": "cancelled",
           "publishSchedule.note": note,
           "publishSchedule.finishedAt": now(),
+          ...(post.publishSchedule.auto
+            ? { "publishMode.mode": "manual", "publishMode.note": note }
+            : {}),
         }
       : {};
 
@@ -375,6 +385,7 @@ export const createSocialTools = ({
           by: idOf(post.review.by),
           at: iso(post.review.at),
           note: post.review.note || "",
+          auto: post.review.auto === true,
         }
       : null,
     publishing: {
@@ -385,6 +396,22 @@ export const createSocialTools = ({
     format: post.format || "image",
     reel: reelView(post),
     publishSchedule: scheduleView(post),
+    // manual | auto_now | auto_scheduled (docs/SOCIAL_AUTOPUBLISH.md).
+    publishMode: {
+      mode: post.publishMode?.mode || "manual",
+      at: iso(post.publishMode?.at),
+      client: post.publishMode?.client || null,
+      setAt: iso(post.publishMode?.setAt),
+      note: post.publishMode?.note || null,
+    },
+    // The post's history (newest last, at most 40): drafts, approvals,
+    // automatic publishing, publish attempts and cancellations.
+    log: (post.history || []).map((entry) => ({
+      status: entry.status,
+      at: iso(entry.at),
+      by: entry.by ? String(entry.by) : null,
+      note: entry.note || null,
+    })),
     story: storyView(post),
     storyOnPublish:
       typeof post.storyOnPublish === "boolean" ? post.storyOnPublish : null,
@@ -597,6 +624,12 @@ export const createSocialTools = ({
       audio: upload.validation?.audio || null,
       branding: upload.branding || null,
       source: upload.validation?.source || null,
+      preBranded: Boolean(upload.preBranded),
+      variants: upload.variants || null,
+      overlay: {
+        enabled: !upload.preBranded,
+        error: upload.overlayError || null,
+      },
     },
   });
   const readyRender = (upload, hash) => ({
@@ -708,6 +741,298 @@ export const createSocialTools = ({
       );
     await reelUploads.markUsed(upload, post._id);
     return updated;
+  };
+
+  // ---- Automatic publishing (docs/SOCIAL_AUTOPUBLISH.md) -----------------
+  // publishMode manual (default) keeps the CRM approval. auto_now and
+  // auto_scheduled approve the post on behalf of the signed-in staff member
+  // and plan the publish through the same publishSchedule the CRM's Publish
+  // now / Schedule uses, so the scheduled job, its retries, the never-twice
+  // Instagram flow and the separate Threads cross-post all apply unchanged.
+  // Needs the social:autopublish scope (CRM permission social.autopublish)
+  // and the master switch Settings → social.autoPublish.enabled.
+  const PUBLISH_MODES = ["manual", "auto_now", "auto_scheduled"];
+  const AUTO_MIN_LEAD_MS = 60 * 1000;
+  const AUTO_MAX_AHEAD_MS = 60 * 24 * 60 * 60 * 1000;
+  let kickPublish = async () => {};
+  const settingsOf = () => getSettings().catch(() => ({}));
+  const clientOf = (ctx) =>
+    String(ctx.auth.clientName || ctx.auth.clientId || "MCP client").slice(
+      0,
+      80,
+    );
+
+  // A pending automatic publish goes back to manual approval (draft).
+  const backToManual = async (post, ctx, note, operationId) => {
+    if (
+      post.status === "publishing" ||
+      post.publishSchedule?.state === "publishing"
+    )
+      throw Object.assign(
+        new BlogToolError(
+          "PUBLISH_IN_PROGRESS",
+          "This post is being published right now",
+        ),
+        { retryable: true },
+      );
+    const pendingAuto =
+      post.publishSchedule?.auto && post.publishSchedule.state === "scheduled";
+    if (!pendingAuto && (post.publishMode?.mode || "manual") === "manual")
+      return post;
+    const updated = await store.updateSocialPost(
+      String(post._id),
+      { status: post.status, updatedAt: post.updatedAt ?? null },
+      {
+        $set: {
+          ...(pendingAuto && post.status === "approved"
+            ? { status: "draft", review: null }
+            : {}),
+          ...cancelScheduleFields(post, note),
+          publishMode: {
+            mode: "manual",
+            by: ctx.auth.adminUserId,
+            client: ctx.auth.clientId === "crm" ? null : clientOf(ctx),
+            setAt: now(),
+            note,
+          },
+          ...(operationId
+            ? { "integration.lastUpdatedByOperation": operationId }
+            : {}),
+        },
+        $push: pushHistory(
+          event(
+            pendingAuto && post.status === "approved" ? "draft" : post.status,
+            ctx.auth.adminUserId,
+            note,
+          ),
+        ),
+      },
+    );
+    if (!updated)
+      throw new BlogToolError(
+        "REVISION_CONFLICT",
+        "The post changed; get it again and retry",
+      );
+    return updated;
+  };
+
+  // What automatic publishing needs before any post is touched: the scope,
+  // the master switch, Instagram, a valid time. Returns null for manual.
+  const preflightPublishMode = async ({ publishMode, publishAt }, ctx) => {
+    if (!publishMode) return null;
+    if (!PUBLISH_MODES.includes(publishMode))
+      throw new BlogToolError(
+        "VALIDATION_FAILED",
+        "publishMode must be manual, auto_now or auto_scheduled",
+        { field: "publishMode" },
+      );
+    if (publishMode === "manual") return null;
+    if (!ctx.auth.scopes?.includes(MCP_SCOPES.socialAutopublish))
+      throw new BlogToolError(
+        "INSUFFICIENT_SCOPE",
+        "Automatic publishing needs the social:autopublish scope (CRM permission social.autopublish); reconnect and grant it, or use publishMode manual",
+        { required: [MCP_SCOPES.socialAutopublish] },
+      );
+    const settings = await settingsOf();
+    if (settings?.social?.autoPublish?.enabled !== true)
+      throw new BlogToolError(
+        "AUTO_PUBLISH_DISABLED",
+        "Automatic publishing is switched off in the CRM (Social → Settings → Automatic publishing); the post stays a draft for review. Use publishMode manual, or ask an administrator to switch it on",
+      );
+    if (!config.instagram?.configured)
+      throw new BlogToolError(
+        "INSTAGRAM_NOT_CONFIGURED",
+        "Instagram publishing is not configured on this server",
+      );
+    const at = now();
+    let when = at;
+    if (publishMode === "auto_scheduled") {
+      when = publishAt ? new Date(publishAt) : null;
+      if (!when || Number.isNaN(when.getTime()))
+        throw new BlogToolError(
+          "VALIDATION_FAILED",
+          "auto_scheduled needs publishAt (ISO date-time)",
+          { field: "publishAt" },
+        );
+      if (when.getTime() < at.getTime() + AUTO_MIN_LEAD_MS)
+        throw new BlogToolError(
+          "VALIDATION_FAILED",
+          "publishAt must be at least a minute from now; use auto_now to publish now",
+          { field: "publishAt" },
+        );
+      if (when.getTime() > at.getTime() + AUTO_MAX_AHEAD_MS)
+        throw new BlogToolError(
+          "VALIDATION_FAILED",
+          "Posts can be scheduled up to 60 days ahead",
+          { field: "publishAt" },
+        );
+    }
+    return { settings, at, when };
+  };
+
+  const applyPublishMode = async (
+    post,
+    { publishMode, publishAt },
+    ctx,
+    operationId,
+  ) => {
+    if (!publishMode) return post;
+    if (publishMode === "manual")
+      return backToManual(
+        post,
+        ctx,
+        "switched to manual approval",
+        operationId,
+      );
+    const { settings, at, when } = await preflightPublishMode(
+      { publishMode, publishAt },
+      ctx,
+    );
+    if (post.status === "published")
+      throw new BlogToolError(
+        "ALREADY_PUBLISHED",
+        "This post is already published",
+      );
+    if (
+      post.status === "publishing" ||
+      post.publishSchedule?.state === "publishing"
+    )
+      throw Object.assign(
+        new BlogToolError(
+          "PUBLISH_IN_PROGRESS",
+          "This post is being published right now",
+        ),
+        { retryable: true },
+      );
+    const reschedule =
+      post.status === "approved" &&
+      post.publishSchedule?.auto &&
+      post.publishSchedule.state === "scheduled";
+    if (post.status !== "draft" && !reschedule)
+      throw new BlogToolError(
+        "INVALID_STATUS",
+        `Only a draft can be published automatically (this one is ${post.status})`,
+        { status: post.status },
+      );
+    // The same checks as approving and publishing in the CRM: poster,
+    // caption, a ready and checked video, audio rules, Instagram set up.
+    const { problems } = checksOf(post);
+    if (problems.length)
+      throw new BlogToolError(
+        "SOCIAL_POST_NOT_READY",
+        "Fix the listed problems before it can be published",
+        problems,
+      );
+    const blockers = publishBlockers(view(post), {
+      instagramConfigured: true,
+      allowSilentPublish: settings?.social?.reels?.allowSilentPublish !== false,
+    }).filter((blocker) => blocker.code !== "SOCIAL_POST_NOT_APPROVED");
+    if (blockers.length)
+      throw new BlogToolError(blockers[0].code, blockers[0].message, {
+        blockers,
+      });
+    const client = clientOf(ctx);
+    const note =
+      publishMode === "auto_now"
+        ? `automatic publishing: publish now (${client})`
+        : `automatic publishing: ${reschedule ? "rescheduled" : "scheduled"} for ${when.toISOString()} (${client})`;
+    const updated = await store.updateSocialPost(
+      String(post._id),
+      { status: post.status, updatedAt: post.updatedAt ?? null },
+      {
+        $set: {
+          status: "approved",
+          review: {
+            decision: "approved",
+            by: ctx.auth.adminUserId,
+            at,
+            note: `Approved automatically (${client})`,
+            auto: true,
+          },
+          publishSchedule: {
+            state: "scheduled",
+            mode: publishMode === "auto_now" ? "now" : "later",
+            at: when,
+            by: ctx.auth.adminUserId,
+            setAt: at,
+            attempts: 0,
+            nextAttemptAt: when,
+            lockedUntil: null,
+            finishedAt: null,
+            lastError: null,
+            note: null,
+            auto: true,
+            client,
+          },
+          publishMode: {
+            mode: publishMode,
+            at: when,
+            by: ctx.auth.adminUserId,
+            client,
+            setAt: at,
+            note: null,
+          },
+          ...(operationId
+            ? { "integration.lastUpdatedByOperation": operationId }
+            : {}),
+        },
+        $push: pushHistory(event("approved", ctx.auth.adminUserId, note)),
+      },
+    );
+    if (!updated)
+      throw new BlogToolError(
+        "REVISION_CONFLICT",
+        "The post changed; get it again and retry",
+      );
+    await audited("mcp.social.autopublish", ctx, String(post._id), {
+      mode: publishMode,
+      at: when.toISOString(),
+      rescheduled: Boolean(reschedule),
+      ...(operationId ? { operationId } : {}),
+    });
+    logEvent({
+      event: "mcp.social.autopublish",
+      correlationId: ctx.correlationId,
+      clientId: ctx.auth.clientId,
+      postId: String(post._id),
+      mode: publishMode,
+      at: when.toISOString(),
+    });
+    if (publishMode === "auto_now")
+      await kickPublish(ctx.auth.adminUserId).catch(() => {});
+    return updated;
+  };
+
+  // After a draft is created: applies the requested mode. A refusal at this
+  // point (the post isn't publishable) leaves the draft for manual review
+  // and is reported in the result instead of failing the call, so the
+  // draft is never lost and a retry doesn't make a second one.
+  const applyModeAfterCreate = async (post, args, ctx, operationId) => {
+    if (!args.publishMode || args.publishMode === "manual")
+      return { post, publishMode: null };
+    if (post.status !== "draft")
+      return {
+        post,
+        publishMode: {
+          applied: false,
+          code: "INVALID_STATUS",
+          message: `The post is ${post.status}`,
+        },
+      };
+    try {
+      const updated = await applyPublishMode(post, args, ctx, operationId);
+      return { post: updated, publishMode: { applied: true } };
+    } catch (error) {
+      return {
+        post,
+        publishMode: {
+          applied: false,
+          code: error?.code || "INTERNAL_ERROR",
+          message: String(error?.message || error).slice(0, 300),
+          details: error?.details ?? null,
+        },
+      };
+    }
   };
 
   // Drive inputs for a draft: poster metadata (no download yet), caption
@@ -941,7 +1266,8 @@ export const createSocialTools = ({
         async (operation) => {
           let post = await loadPost(postId);
           checkRevision(post, expectedRevision);
-          const { reelUploadId, ...edits } = fields;
+          const { reelUploadId, publishMode, publishAt, ...edits } = fields;
+          await preflightPublishMode({ publishMode, publishAt }, ctx);
           // A new video file first (it may drop the approval), then any
           // other edits on the result.
           if (reelUploadId)
@@ -951,12 +1277,21 @@ export const createSocialTools = ({
               ctx,
               operation.operationId,
             );
-          const updated = Object.values(edits).some((v) => v !== undefined)
+          let updated = Object.values(edits).some((v) => v !== undefined)
             ? await applyEdit(post, edits, ctx, {
                 allowApproved: false,
                 operationId: operation.operationId,
               })
             : post;
+          // The publish mode last, on the edited post (an automatic mode
+          // checks the post as it now is).
+          if (publishMode)
+            updated = await applyPublishMode(
+              updated,
+              { publishMode, publishAt },
+              ctx,
+              operation.operationId,
+            );
           await audited("mcp.social.update", ctx, postId, {
             operationId: operation.operationId,
             fields: Object.keys(fields),
@@ -1000,6 +1335,8 @@ export const createSocialTools = ({
           "VALIDATION_FAILED",
           "A Reel needs instagram among the platforms",
         );
+      // Automatic publishing is checked before anything is created.
+      await preflightPublishMode(args, ctx);
       const outcome = await runOperation(
         {
           clientId: ctx.auth.clientId,
@@ -1011,12 +1348,26 @@ export const createSocialTools = ({
         },
         async (operation) => {
           const upload = await reelUploads.loadOwnedUpload(args.uploadId, ctx);
+          // An existing draft (a retry, or the same video again) still gets
+          // the requested publish mode while it is a draft.
+          const existingResult = async (existing) => {
+            const moded = await applyModeAfterCreate(
+              existing,
+              args,
+              ctx,
+              operation.operationId,
+            );
+            return {
+              result: {
+                post: view(moded.post),
+                alreadyExists: true,
+                publishMode: moded.publishMode,
+              },
+            };
+          };
           if (upload.postId) {
             const existing = await store.findSocialPost(String(upload.postId));
-            if (existing)
-              return {
-                result: { post: view(existing), alreadyExists: true },
-              };
+            if (existing) return existingResult(existing);
           }
           if (upload.replacesPost)
             throw new BlogToolError(
@@ -1030,7 +1381,7 @@ export const createSocialTools = ({
           );
           if (same) {
             await reelUploads.markUsed(upload, same._id).catch(() => {});
-            return { result: { post: view(same), alreadyExists: true } };
+            return existingResult(same);
           }
           const external = externalOf(upload, args, ctx);
           let created;
@@ -1080,15 +1431,28 @@ export const createSocialTools = ({
                 "DUPLICATE_SOCIAL_POST",
                 "Another post already has this poster, caption and platforms",
               );
-            return { result: { post: view(raced), alreadyExists: true } };
+            return existingResult(raced);
           }
           await reelUploads.markUsed(upload, created._id);
           await audited("mcp.social.reel_import", ctx, created._id, {
             operationId: operation.operationId,
             uploadId: String(upload._id),
             sourceSha256: upload.sourceSha256,
+            preBranded: Boolean(upload.preBranded),
           });
-          return { result: { post: view(created), alreadyExists: false } };
+          const moded = await applyModeAfterCreate(
+            created,
+            args,
+            ctx,
+            operation.operationId,
+          );
+          return {
+            result: {
+              post: view(moded.post),
+              alreadyExists: false,
+              publishMode: moded.publishMode,
+            },
+          };
         },
       );
       logEvent({
@@ -1109,6 +1473,123 @@ export const createSocialTools = ({
 
     async getSocialDraft({ postId }) {
       return { post: view(await loadPost(postId)) };
+    },
+
+    // social/index.js hands in the scheduled-publish job's kick, so an
+    // automatic "publish now" starts within seconds, not at the next minute.
+    setPublishKick(fn) {
+      kickPublish = typeof fn === "function" ? fn : async () => {};
+    },
+
+    // CRM: the branding overlay (official logo + aquakart.co.in added by the
+    // server) on or off for an imported Reel. Switches the video in use
+    // between the stored versions; nothing is rendered again, the caption,
+    // audio and the client's own branding stay as they are. The preview is
+    // the video in use, which is the one published. A changed video needs
+    // approval again (an approved or scheduled post goes back to draft).
+    async setReelOverlay({ postId, enabled, expectedRevision }, ctx) {
+      if (typeof enabled !== "boolean")
+        throw new BlogToolError(
+          "VALIDATION_FAILED",
+          "enabled must be true or false",
+          {
+            field: "enabled",
+          },
+        );
+      const post = await loadPost(postId);
+      checkRevision(post, expectedRevision);
+      const external = post.reel?.external;
+      if (post.format !== "reel" || !external?.sourceSha256)
+        throw new BlogToolError(
+          "SOCIAL_POST_NOT_EDITABLE",
+          "Only a Reel imported through MCP has a branding overlay switch",
+        );
+      if (!["draft", "rejected", "approved"].includes(post.status))
+        throw new BlogToolError(
+          "SOCIAL_POST_NOT_EDITABLE",
+          `A ${post.status} post's video can't be changed`,
+          { status: post.status },
+        );
+      if (post.publishSchedule?.state === "publishing")
+        throw Object.assign(
+          new BlogToolError(
+            "PUBLISH_IN_PROGRESS",
+            "This post is being published right now",
+          ),
+          { retryable: true },
+        );
+      const variant = external.variants?.[enabled ? "branded" : "plain"];
+      if (!variant?.url || !variant.sha256)
+        throw new BlogToolError(
+          "OVERLAY_UNAVAILABLE",
+          enabled
+            ? `The branded version couldn't be made${external.overlay?.error?.message ? `: ${external.overlay.error.message}` : ""}; send the video in again to retry`
+            : "This Reel has no version without the overlay (it was imported before the switch existed); send the video in again",
+          { variant: enabled ? "branded" : "plain" },
+        );
+      // CRM-only: returns the stored post (the controller builds the view).
+      if (post.reel?.render?.video?.publicId === variant.publicId)
+        return { post, changed: false };
+      const { asUploaded, publishable, ...video } = variant;
+      const hash = `external:${variant.sha256.slice(0, 40)}`;
+      const wasApproved = post.status === "approved";
+      const note = `branding overlay ${enabled ? "on" : "off"}${wasApproved ? "; approval removed" : ""}`;
+      const updated = await store.updateSocialPost(
+        postId,
+        { status: post.status, updatedAt: post.updatedAt ?? null },
+        {
+          $set: {
+            ...(wasApproved ? { status: "draft" } : {}),
+            "reel.configHash": hash,
+            "reel.render.configHash": hash,
+            "reel.render.video": { ...video, renderedAt: now() },
+            "reel.external.overlay": {
+              ...(external.overlay || {}),
+              enabled,
+              changedAt: now(),
+              changedBy: ctx.auth.adminUserId
+                ? String(ctx.auth.adminUserId)
+                : null,
+            },
+            ...cancelScheduleFields(
+              post,
+              "Cancelled because the branding overlay changed",
+            ),
+          },
+          $push: pushHistory(
+            event(
+              wasApproved ? "draft" : post.status,
+              ctx.auth.adminUserId,
+              note,
+            ),
+          ),
+        },
+      );
+      if (!updated)
+        throw new BlogToolError(
+          "REVISION_CONFLICT",
+          "The post changed; reload and retry",
+        );
+      await audited("crm.social.reel_overlay", ctx, postId, {
+        enabled,
+        reapprove: wasApproved,
+      });
+      return { post: updated, changed: true };
+    },
+
+    // CRM: an automatic post back to manual approval (cancels its planned
+    // automatic publish; the post returns to draft for review).
+    async setManualPublishing({ postId, expectedRevision }, ctx) {
+      const post = await loadPost(postId);
+      checkRevision(post, expectedRevision);
+      const updated = await backToManual(
+        post,
+        ctx,
+        "switched to manual approval in the CRM",
+      );
+      if (updated !== post)
+        await audited("crm.social.publish_mode_manual", ctx, postId);
+      return { post: updated };
     },
 
     async listSocialDrafts({ status, platform, query, page = 1, limit = 20 }) {
