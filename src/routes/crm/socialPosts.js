@@ -3,6 +3,7 @@ import { requirePermission } from "../../middleware/permissions.js";
 import { createSocialPostController } from "../../controllers/crm/socialPosts.js";
 import { createSocialReelController } from "../../controllers/crm/socialReels.js";
 import { createAureonMusicController } from "../../controllers/crm/aureonMusic.js";
+import { createPublishingHistoryController } from "../../controllers/crm/publishingHistory.js";
 import { mcpServices } from "../mcp.js";
 import { createSocialOriginResolver } from "../../content/socialOrigin.js";
 
@@ -19,7 +20,11 @@ const lazyDecorate = async (views) =>
 export const createSocialPostRouter = (
   socialTools,
   resolveOrigins = createSocialOriginResolver(),
-  { getServices = lazySocialServices, decorate = lazyDecorate } = {},
+  {
+    getServices = lazySocialServices,
+    decorate = lazyDecorate,
+    publishingHistory = createPublishingHistoryController(),
+  } = {},
 ) => {
   const router = express.Router();
   const controller = createSocialPostController({
@@ -34,6 +39,13 @@ export const createSocialPostRouter = (
   const reels = createSocialReelController({ getServices, resolveOrigins });
 
   router.get("/", ...requirePermission("social.read"), controller.list);
+
+  // Publishing history (before "/:id" so it isn't read as a post id).
+  router.get(
+    "/publishing-history",
+    ...requirePermission("social.read"),
+    publishingHistory.list,
+  );
 
   // Aureon Music (licensed music API; the key stays on the server).
   const aureonMusic = createAureonMusicController({ getServices });
