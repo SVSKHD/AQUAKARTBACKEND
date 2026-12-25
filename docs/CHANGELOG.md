@@ -20,6 +20,17 @@ tests, or docs:
 
 ## 2026-12-25
 
+### Publishing history: one record for each original, with its Instagram, Threads and YouTube results
+
+- Request/problem: a Publishing History view in the CRM's Social module for content published through Claude and the Aquakart MCP: platforms grouped under the original, source, texts, status from real platform results, live links, branding, filters, daily / weekly / monthly counts, unique content apart from publications, history kept after media cleanup. Record and monitoring only: no scheduler, generation or approval changes.
+- Changes/result:
+  - New read-only `GET /v1/crm/social-posts/publishing-history` (`social.read`), built on request from `AquaSocialPost`, unlinked `AquaInstagramAsset` records and the MCP client registrations. No new collection, write, job or platform call; existing endpoints and publishing are unchanged.
+  - Audit findings the design follows: `post.status` doesn't tell the whole result (it stays `published` when YouTube fails), so the status is computed per platform; `integration.source` is always `mcp`, so staff-made content is recognised by its Image studio job; MCP operations expire after 30 days, so they aren't used; cleanup deletes files but never posts.
+  - Claude is named only when the MCP client can be verified; everything else is `other`.
+- Files: `src/social/publishingHistory/{record,service,sources}.js`, `src/controllers/crm/publishingHistory.js`, `src/routes/crm/socialPosts.js`, `src/docs/publishingHistory.js`, `swagger-autogen.js`, `swagger-output.json`, `test/publishingHistory.test.js`, `docs/{SOCIAL_PUBLISHING_HISTORY,PROJECT_MAP,README}.md`.
+- Validation: `node --test test/publishingHistory.test.js` 18/18. Full suite (`node --test`, three shards, no FFmpeg on this machine): 1037 tests, 1027 pass, 9 skipped, 1 fail, the pre-existing `contentOpenAIImages` settings test. `npm run swagger` OK (one path added). Fixtures only; not run against a database or a live server.
+- Limitations/follow-up: at most 5,000 posts and 5,000 direct uploads are read on each request; language is null where it was never recorded; see "Limits" in the guide.
+
 ### YouTube Shorts as the third social destination (Connect YouTube, uploads, MCP automatic publishing)
 
 - Request/problem: publish Reels to YouTube Shorts alongside Instagram and Threads, reusing the existing approval, automatic publishing (`social:autopublish`), publishing job and retries; Google OAuth with secure token storage, refresh and reconnect; YouTube metadata, privacy, audience and synthetic-content disclosure; independent per-platform status and failures; no duplicate uploads; Claude selects any combination of platforms through MCP and can publish with `auto_now`; no new schedules, no public test videos.
