@@ -3,6 +3,10 @@ import AquaEcomUser from "../../models/user.js";
 import AquaOrder from "../../models/orders.js";
 import AquaProduct from "../../models/product.js";
 import AquaInvoice from "../../models/crm/invoice.js";
+import {
+  normalizeInternationalPhone,
+  storableCustomerDetails,
+} from "../../utils/customerPhone.js";
 
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
 
@@ -30,6 +34,10 @@ const toPhoneValue = (phone) => {
   const asNumber = Number(normalized);
   return Number.isNaN(asNumber) ? normalized : asNumber;
 };
+
+// Phone of an invoice customer: Indian digits, or "+<number>" from abroad.
+const invoicePhone = (details) =>
+  details?.phone || details?.phoneInternational || null;
 
 const compactAddress = (address) => {
   if (!address) return "";
@@ -129,6 +137,9 @@ const buildInvoiceSearchFilter = (query = {}) => {
       { "customerDetails.address": regex },
     ];
     if (!Number.isNaN(asNumber)) filter.$or.push({ "customerDetails.phone": asNumber });
+    const digits = String(search).replace(/[\s()+-]/g, "");
+    if (/^\d{4,}$/.test(digits))
+      filter.$or.push({ "customerDetails.phoneInternational": new RegExp(digits) });
   }
 
   if (email) filter["customerDetails.email"] = normalizeEmail(email);
@@ -138,6 +149,9 @@ const buildInvoiceSearchFilter = (query = {}) => {
 };
 
 const buildOfflineIdentityFilter = (key) => {
+  const international = normalizeInternationalPhone(key);
+  if (international)
+    return { "customerDetails.phoneInternational": international };
   const normalizedPhone = normalizePhone(key);
   const normalizedEmail = normalizeEmail(key);
   const phoneNumber = Number(normalizedPhone);
@@ -279,7 +293,7 @@ const groupOfflineInvoices = async (query = {}) => {
 
   const groups = new Map();
   invoices.forEach((invoice) => {
-    const phone = normalizePhone(invoice.customerDetails?.phone);
+    const phone = normalizePhone(invoicePhone(invoice.customerDetails));
     const email = normalizeEmail(invoice.customerDetails?.email);
     if ((phone && onlinePhones.has(phone)) || (email && onlineEmails.has(email))) return;
 
@@ -291,7 +305,7 @@ const groupOfflineInvoices = async (query = {}) => {
         source: "offline",
         customerType: "offline-invoice",
         name: invoice.customerDetails?.name || "Offline invoice customer",
-        phone: invoice.customerDetails?.phone || null,
+        phone: invoicePhone(invoice.customerDetails),
         email: invoice.customerDetails?.email || null,
         address: invoice.customerDetails?.address || "",
         addresses: invoice.customerDetails?.address ? [{ street: invoice.customerDetails.address }] : [],
@@ -766,14 +780,15 @@ const deleteOnlineReview = async (req, res) => {
 
 const createOfflineProfile = async (req, res) => {
   try {
-    const customerDetails = {
+    const sentPhone = req.body.phone ?? req.body.customerDetails?.phone;
+    const customerDetails = storableCustomerDetails({
       name: req.body.name || req.body.customerDetails?.name || "Offline invoice customer",
-      phone: toPhoneValue(req.body.phone ?? req.body.customerDetails?.phone),
+      phone: normalizeInternationalPhone(sentPhone) || toPhoneValue(sentPhone),
       email: normalizeEmail(req.body.email ?? req.body.customerDetails?.email),
       address: req.body.address || req.body.customerDetails?.address || "",
-    };
+    });
 
-    if (!customerDetails.phone && !customerDetails.email) {
+    if (!invoicePhone(customerDetails) && !customerDetails.email) {
       return res.status(400).json({ success: false, message: "Phone or email is required" });
     }
 
@@ -830,7 +845,7 @@ const getOfflineProfile = async (req, res) => {
           source: "offline",
           customerType: "offline-invoice",
           name: first.customerDetails?.name || "Offline invoice customer",
-          phone: first.customerDetails?.phone || null,
+          phone: invoicePhone(first.customerDetails),
           email: first.customerDetails?.email || null,
           address: first.customerDetails?.address || "",
           invoicesCount: invoices.length,
@@ -877,15 +892,30 @@ const updateOfflineProfile = async (req, res) => {
     if (customerDetails["customerDetails.email"]) {
       customerDetails["customerDetails.email"] = normalizeEmail(customerDetails["customerDetails.email"]);
     }
+    // The number lives in one field only: Indian in phone, foreign in
+    // phoneInternational. Changing it clears the other one.
+    const unset = {};
     if (customerDetails["customerDetails.phone"]) {
-      customerDetails["customerDetails.phone"] = toPhoneValue(customerDetails["customerDetails.phone"]);
+      const international = normalizeInternationalPhone(customerDetails["customerDetails.phone"]);
+      if (international) {
+        delete customerDetails["customerDetails.phone"];
+        customerDetails["customerDetails.phoneInternational"] = international;
+        unset["customerDetails.phone"] = "";
+      } else {
+        customerDetails["customerDetails.phone"] = toPhoneValue(customerDetails["customerDetails.phone"]);
+        unset["customerDetails.phoneInternational"] = "";
+        unset["customerDetails.phoneCountry"] = "";
+      }
     }
 
     if (!Object.keys(customerDetails).length) {
       return res.status(400).json({ success: false, message: "No editable fields supplied" });
     }
 
-    const result = await AquaInvoice.updateMany(filter, { $set: customerDetails });
+    const result = await AquaInvoice.updateMany(filter, {
+      $set: customerDetails,
+      ...(Object.keys(unset).length ? { $unset: unset } : {}),
+    });
     return res.status(200).json({
       success: true,
       message: "Offline invoice customer updated",
