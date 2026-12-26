@@ -1,5 +1,5 @@
 import NotificationLog from "../../models/crm/notificationLog.js";
-import { normalizeIndianPhone } from "../../utils/invoiceAccess.js";
+import { customerWhatsAppPhone } from "../../utils/customerPhone.js";
 import { buildInvoiceViewLinks } from "../../utils/invoiceViews.js";
 import { shareInvoiceBySms } from "./smsInvoiceSharing.js";
 import { shareInvoiceByWhatsApp } from "./whatsappInvoiceSharing.js";
@@ -15,7 +15,7 @@ const attempt = async ({ invoice, channel, trigger, dedupeKey, send }) => {
   try {
     log = await NotificationLog.create({
       invoiceId: invoice._id,
-      phone: normalizeIndianPhone(invoice.customerDetails?.phone),
+      phone: customerWhatsAppPhone(invoice.customerDetails),
       channel,
       template: channel === "sms" ? "fast2sms-sms-invoice" : "fast2sms-invoice",
       message: `${channel.toUpperCase()} invoice ${invoice.invoiceNo || invoice._id}`,
@@ -62,8 +62,8 @@ export const deliverInvoiceWithSmsFallback = async ({
   dedupePrefix,
   pdfUrl,
 }) => {
-  const phone = normalizeIndianPhone(invoice.customerDetails?.phone);
-  if (!/^[6-9]\d{9}$/.test(phone)) {
+  const phone = customerWhatsAppPhone(invoice.customerDetails);
+  if (!phone) {
     const error = new Error("Invoice has no valid customer phone");
     error.code = "INVOICE_PHONE_REQUIRED";
     error.statusCode = 400;
@@ -84,7 +84,9 @@ export const deliverInvoiceWithSmsFallback = async ({
     // Preserve the real WhatsApp error when SMS fallback is not configured.
     // Previously this attempted disabled SMS and replaced a useful error with
     // the generic "Fast2SMS SMS is not configured" response.
-    if (!getFast2SmsSmsStatus().available) throw whatsappError;
+    // The DLT SMS route reaches Indian numbers only.
+    if (phone.startsWith("+") || !getFast2SmsSmsStatus().available)
+      throw whatsappError;
     const sms = await attempt({
       invoice,
       channel: "sms",

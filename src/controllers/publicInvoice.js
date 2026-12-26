@@ -26,6 +26,7 @@ import {
   toInvoicePreview,
   validateEmail,
 } from "../utils/invoiceAccess.js";
+import { customerWhatsAppPhone } from "../utils/customerPhone.js";
 
 const GENERIC_LOOKUP_MESSAGE =
   "If matching invoices are available, you can continue securely with your verified Google account.";
@@ -823,7 +824,7 @@ const emailById = async (req, res) => {
       });
     }
 
-    const phone = normalizeIndianPhone(invoice.customerDetails?.phone);
+    const phone = customerWhatsAppPhone(invoice.customerDetails);
     const { email } = await createEmailAccess({
       invoices: [invoice],
       phoneNormalized: phone,
@@ -889,7 +890,7 @@ const whatsappById = async (req, res) => {
         message: "Google authentication is required to share an invoice",
       });
     }
-    const phone = normalizeIndianPhone(invoice.customerDetails?.phone);
+    const phone = customerWhatsAppPhone(invoice.customerDetails);
     if (!phone) {
       return res.status(400).json({
         success: false,

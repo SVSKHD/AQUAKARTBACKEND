@@ -2,6 +2,8 @@ import crypto from "crypto";
 import jwt from "jsonwebtoken";
 
 export const normalizeIndianPhone = (value = "") => {
+  // "+65 8123 4567" also has ten digits starting with 6-9, but isn't Indian.
+  if (/^\s*\+(?!\s*9\s*1)/.test(String(value))) return "";
   const digits = String(value).replace(/\D/g, "");
   const normalized =
     digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits;

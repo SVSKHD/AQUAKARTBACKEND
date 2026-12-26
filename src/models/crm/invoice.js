@@ -1,8 +1,6 @@
 import mongoose, { ObjectId } from "mongoose";
-import {
-  normalizeEmail,
-  normalizeIndianPhone,
-} from "../../utils/invoiceAccess.js";
+import { normalizeEmail } from "../../utils/invoiceAccess.js";
+import { customerWhatsAppPhone } from "../../utils/customerPhone.js";
 
 const AquaInvoiceSchema = new mongoose.Schema(
   {
@@ -10,7 +8,11 @@ const AquaInvoiceSchema = new mongoose.Schema(
     date: { type: String },
     customerDetails: {
       name: { type: String },
+      // Indian numbers only. A foreign number is stored in phoneInternational
+      // ("+14155552671") with phone left empty; see utils/customerPhone.js.
       phone: { type: Number },
+      phoneInternational: { type: String },
+      phoneCountry: { type: String },
       email: { type: String },
       address: { type: String },
     },
@@ -164,9 +166,7 @@ AquaInvoiceSchema.pre("updateOne", protectTransitFields);
 AquaInvoiceSchema.pre("updateMany", protectTransitFields);
 
 AquaInvoiceSchema.pre("save", function normalizeInvoiceOwnership() {
-  this.customerPhoneNormalized = normalizeIndianPhone(
-    this.customerDetails?.phone,
-  );
+  this.customerPhoneNormalized = customerWhatsAppPhone(this.customerDetails);
   this.customerEmailNormalized = normalizeEmail(this.customerDetails?.email);
 });
 
@@ -175,7 +175,7 @@ AquaInvoiceSchema.pre("findOneAndUpdate", function normalizeUpdatedOwnership() {
   const details = update.customerDetails || update.$set?.customerDetails;
   if (!details) return;
   const normalized = {
-    customerPhoneNormalized: normalizeIndianPhone(details.phone),
+    customerPhoneNormalized: customerWhatsAppPhone(details),
     customerEmailNormalized: normalizeEmail(details.email),
   };
   if (update.$set) Object.assign(update.$set, normalized);

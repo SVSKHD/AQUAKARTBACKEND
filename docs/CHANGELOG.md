@@ -18,6 +18,20 @@ tests, or docs:
 - Limitations/follow-up: ... (or None).
 ```
 
+## 2026-12-26
+
+### Invoice customer phones from any country, with WhatsApp delivery
+
+- Request/problem: staff must be able to enter mobile numbers of every country in the invoice dialog and send the invoice there on WhatsApp. Validation, storage and the sender accepted Indian numbers only.
+- Changes/result:
+  - Invoice create and update accept `+<country code><number>` (and `phoneCountry`). Foreign numbers are stored in `customerDetails.phoneInternational`; `phone` stays empty, so Indian-only flows skip them. Indian invoices are unchanged and no migration is needed.
+  - WhatsApp to a foreign number uses Fast2SMS's Meta-format endpoint; Indian numbers keep the existing request. No SMS fallback abroad.
+  - `normalizeIndianPhone` and `normalizeWhatsAppNumber` no longer read a ten-digit `+65…` number as Indian.
+  - Offline customer profiles show, find and edit foreign numbers.
+- Files: `src/utils/{customerPhone,invoiceAccess}.js`, `src/services/notifications/{fast2SmsInternational,fast2SmsWhatsApp}.js`, `src/services/invoiceSharing/invoiceDelivery.js`, `src/models/crm/invoice.js`, `src/controllers/crm/{invoice,customerProfile}.js`, `src/controllers/publicInvoice.js`, `test/internationalPhone.test.js`, `.env.example`, `docs/{FAST2SMS_WHATSAPP,PROJECT_MAP}.md`.
+- Validation: `node --test test/internationalPhone.test.js` with mocked requests; full suite in three shards (`node --test --test-shard=i/3`): 1047 tests, 1037 pass, 9 skipped, 1 fail (`contentOpenAIImages` "OpenAI images default to off", already failing on `main`).
+- Limitations/follow-up: no real message was sent, and Fast2SMS doesn't document whether this account may send abroad; confirm with them, then test one real number.
+
 ## 2026-12-25
 
 ### Publishing history: one record for each original, with its Instagram, Threads and YouTube results

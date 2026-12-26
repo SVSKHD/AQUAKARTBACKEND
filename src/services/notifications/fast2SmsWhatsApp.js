@@ -1,8 +1,12 @@
 import axios from "axios";
+import { normalizeInternationalPhone } from "../../utils/customerPhone.js";
+import { sendInternationalTemplate } from "./fast2SmsInternational.js";
 
 const DEFAULT_BASE_URL = "https://www.fast2sms.com";
 
+// Indian numbers only; a "+" number from another country returns null.
 export const normalizeWhatsAppNumber = (value = "") => {
+  if (/^\s*\+(?!\s*9\s*1)/.test(String(value))) return null;
   const digits = String(value).replace(/\D/g, "");
   if (digits.length === 10) return digits;
   if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2);
@@ -35,6 +39,7 @@ export const getFast2SmsWhatsAppConfig = () => ({
     process.env.FAST2SMS_WHATSAPP_INVOICE_MESSAGE_ID ||
     process.env.FAST2SMS_WHATSAPP_MESSAGE_ID ||
     "",
+  apiVersion: process.env.FAST2SMS_WHATSAPP_API_VERSION || "v26.0",
 });
 
 const getMissingWhatsAppConfiguration = (config, { invoice = true } = {}) => {
@@ -105,9 +110,10 @@ export const sendFast2SmsWhatsAppTemplate = async ({
 }) => {
   const config = getFast2SmsWhatsAppConfig();
   const number = normalizeWhatsAppNumber(to);
-  if (!number)
+  const international = number ? "" : normalizeInternationalPhone(to);
+  if (!number && !international)
     throw providerError(
-      "Enter a valid 10-digit Indian WhatsApp number",
+      "Enter a 10-digit Indian WhatsApp number, or a number from another country with + and its country code",
       "INVALID_PHONE",
       400,
     );
@@ -127,6 +133,18 @@ export const sendFast2SmsWhatsAppTemplate = async ({
       400,
     );
   }
+
+  // The simple endpoint below takes Indian numbers only.
+  if (international)
+    return sendInternationalTemplate({
+      config,
+      to: international,
+      messageId,
+      variables,
+      mediaUrl,
+      documentFilename,
+      listTemplates: listFast2SmsWhatsAppTemplates,
+    });
 
   const params = {
     message_id: messageId,

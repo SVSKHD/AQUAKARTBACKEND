@@ -10,12 +10,21 @@ import { sendFast2SmsWhatsAppTemplate } from "../../services/notifications/fast2
 import { buildInvoiceViewLinks } from "../../utils/invoiceViews.js";
 import { buildInvoiceAutomationEligibilityFilter } from "../../utils/invoiceAutomation.js";
 
+import {
+  normalizeInternationalPhone,
+  storableCustomerDetails,
+  submittedPhone,
+} from "../../utils/customerPhone.js";
+
 const INDIAN_CONTACT_REGEX = /^(?:\+91|91)?[6-9]\d{9}$/;
 const normalizeIndianPhone = (phone) =>
   String(phone || "")
     .replace(/\s|-/g, "")
     .replace(/^\+91/, "")
     .replace(/^91/, "");
+const isCustomerPhone = (phone) =>
+  INDIAN_CONTACT_REGEX.test(String(phone || "").replace(/\s|-/g, "")) ||
+  Boolean(normalizeInternationalPhone(phone));
 
 export const validateInvoicePayload = (
   payload = {},
@@ -23,7 +32,7 @@ export const validateInvoicePayload = (
 ) => {
   const errors = {};
   const customerName = payload?.customerDetails?.name;
-  const customerPhone = payload?.customerDetails?.phone;
+  const customerPhone = submittedPhone(payload?.customerDetails);
   const products = payload?.products;
   const gstEnabled = payload?.gst === true;
 
@@ -35,11 +44,9 @@ export const validateInvoicePayload = (
     String(customerPhone).trim() === ""
   ) {
     errors["customerDetails.phone"] = "Customer phone is required";
-  } else if (
-    !INDIAN_CONTACT_REGEX.test(String(customerPhone).replace(/\s|-/g, ""))
-  ) {
+  } else if (!isCustomerPhone(customerPhone)) {
     errors["customerDetails.phone"] =
-      "Customer phone must be a valid Indian contact number";
+      "Customer phone must be a 10-digit Indian mobile number, or a number from another country with + and its country code";
   }
 
   if (!Array.isArray(products) || products.length === 0) {
@@ -244,7 +251,10 @@ const deliverInvoiceWhatsApp = async ({
 // options.autoDeliver=false skips the automatic invoice message (the payment
 // link flow sends its own payment-received template instead).
 export const persistInvoice = async (payload, { autoDeliver = true } = {}) => {
-  const body = { ...payload };
+  const body = {
+    ...payload,
+    customerDetails: storableCustomerDetails(payload.customerDetails),
+  };
   const stockChanges = buildStockChanges(body.products, []);
   await assertStockAvailable(stockChanges);
   await applyStockChanges(stockChanges);
@@ -368,6 +378,9 @@ const updateInvoice = async (req, res) => {
       stockUpdated = true;
     }
 
+    req.body.customerDetails = storableCustomerDetails(
+      req.body.customerDetails,
+    );
     req.body.invoiceNo = invoice.invoiceNo;
     req.body.createdAt = invoice.createdAt;
     req.body.updatedAt = new Date().toISOString().split("T")[0];
@@ -384,8 +397,8 @@ const updateInvoice = async (req, res) => {
         products.every((product) =>
           mongoose.Types.ObjectId.isValid(String(product?.productId || "")),
         );
-      const customerPhoneReady = INDIAN_CONTACT_REGEX.test(
-        String(req.body?.customerDetails?.phone || "").replace(/\s|-/g, ""),
+      const customerPhoneReady = isCustomerPhone(
+        submittedPhone(req.body?.customerDetails),
       );
 
       req.body.migrated = true;
