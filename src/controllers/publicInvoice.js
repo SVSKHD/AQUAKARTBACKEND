@@ -25,8 +25,13 @@ import {
   signInvoiceAccessToken,
   toInvoicePreview,
   validateEmail,
+  verifyInvoiceAccessToken,
 } from "../utils/invoiceAccess.js";
-import { customerWhatsAppPhone } from "../utils/customerPhone.js";
+import {
+  customerWhatsAppPhone,
+  isSamePhone,
+  maskPhone,
+} from "../utils/customerPhone.js";
 
 const GENERIC_LOOKUP_MESSAGE =
   "If matching invoices are available, you can continue securely with your verified Google account.";
@@ -454,6 +459,12 @@ const loginAccess = async (req, res) => {
   }
 };
 
+const PHONE_REQUIRED = {
+  success: false,
+  code: "PHONE_REQUIRED",
+  message: "Enter the phone number on this invoice to open it",
+};
+
 const loginDirectAccess = async (req, res) => {
   try {
     const { id } = req.params;
@@ -473,6 +484,16 @@ const loginDirectAccess = async (req, res) => {
     }
 
     const { firebaseUser } = req;
+    // Any Google account would get past the phone lock otherwise. Invoices
+    // without a phone have no lock to pass, so Google sign-in opens those.
+    if (
+      customerWhatsAppPhone(invoice.customerDetails) &&
+      !["owned", "email-match"].includes(
+        getInvoiceOwnershipState(invoice, firebaseUser),
+      )
+    ) {
+      return res.status(403).json(PHONE_REQUIRED);
+    }
     const accessibleInvoice = await prepareDirectInvoice(
       invoice,
       firebaseUser,
@@ -550,7 +571,7 @@ const previewById = async (req, res) => {
   }
   const invoice = await AquaInvoice.findById(id)
     .select(
-      "invoiceNo date createdAt paidStatus quotation po gst customerDetails.name products.productName products.productQuantity products.productPrice",
+      "invoiceNo date createdAt paidStatus quotation po gst customerDetails.name customerDetails.phone customerDetails.phoneInternational products.productName products.productQuantity products.productPrice",
     )
     .lean();
   if (!invoice) {
@@ -558,50 +579,189 @@ const previewById = async (req, res) => {
       .status(404)
       .json({ success: false, message: "Invoice not found" });
   }
-  return res
-    .status(200)
-    .json({ success: true, preview: toInvoicePreview(invoice) });
+  return res.status(200).json({
+    success: true,
+    preview: {
+      ...toInvoicePreview(invoice),
+      phoneHint: maskPhone(customerWhatsAppPhone(invoice.customerDetails)),
+    },
+  });
 };
 
-const getById = async (req, res) => {
+const isInvoiceId = (id) => /^[a-f\d]{24}$/i.test(String(id || ""));
+
+// The storefront sends the access token in x-invoice-access when Authorization
+// carries a Google token.
+const hasInvoiceAccess = (req, id) => {
+  const token =
+    req.get("x-invoice-access") ||
+    (req.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!token) return false;
+  try {
+    return invoiceIdIsAllowed(id, verifyInvoiceAccessToken(token));
+  } catch {
+    return false;
+  }
+};
+
+// The invoice link shows only the quick view; the full phone number on the
+// invoice opens the rest. Guesses are limited per invoice in the route.
+const unlockById = async (req, res) => {
   const { id } = req.params;
-  const scopeState = classifyInvoiceAccessScope(
-    id,
-    req.invoiceAccess.invoiceIds,
-  );
-  if (scopeState === "invalid") {
+  if (!isInvoiceId(id)) {
     return res
       .status(404)
       .json({ success: false, message: "Invoice not found" });
   }
-  if (scopeState === "mismatch") {
+  try {
+    const invoice = await AquaInvoice.findById(id)
+      .select("customerDetails.phone customerDetails.phoneInternational")
+      .maxTimeMS(INVOICE_QUERY_TIMEOUT_MS)
+      .lean();
+    if (!invoice) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Invoice not found" });
+    }
+    const phone = customerWhatsAppPhone(invoice.customerDetails);
+    if (!isSamePhone(req.body?.phone, phone)) {
+      return res.status(403).json({
+        success: false,
+        message: "That number doesn't match this invoice. Please check it.",
+      });
+    }
+    return res.status(200).json({
+      success: true,
+      accessToken: signInvoiceAccessToken({
+        invoiceIds: [invoice._id],
+        email: "",
+        grant: "phone",
+      }),
+      expiresIn: 1800,
+    });
+  } catch (error) {
+    console.error("Invoice unlock failed:", error.message);
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: "Unable to open this invoice right now. Please try again.",
+    });
+  }
+};
+
+// Needs an access token for this invoice (phone unlock, Google or email link).
+// Internal, ownership and delivery-tracking fields are removed.
+const getById = async (req, res) => {
+  const { id } = req.params;
+  if (!isInvoiceId(id)) {
+    return res
+      .status(404)
+      .json({ success: false, message: "Invoice not found" });
+  }
+  try {
+    const invoice = await AquaInvoice.findById(id)
+      .maxTimeMS(INVOICE_QUERY_TIMEOUT_MS)
+      .lean();
+    if (!invoice) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Invoice not found" });
+    }
+    if (!hasInvoiceAccess(req, id)) return res.status(401).json(PHONE_REQUIRED);
+    await AquaInvoice.updateOne(
+      { _id: id },
+      {
+        $inc: { "accessMetrics.openCount": 1 },
+        $set: { "accessMetrics.lastOpenedAt": new Date() },
+      },
+    );
+    const safeInvoice = { ...invoice };
+    delete safeInvoice.emailUpdateAudit;
+    delete safeInvoice.firebaseUid;
+    delete safeInvoice.customerPhoneNormalized;
+    delete safeInvoice.customerEmailNormalized;
+    delete safeInvoice.accessMetrics;
+    delete safeInvoice.transitDelivery;
+    delete safeInvoice.warrantyRegistration;
+    safeInvoice.warrantyEmailRegistered = Boolean(
+      invoice.warrantyRegistration?.email,
+    );
+    return res.status(200).json(safeInvoice);
+  } catch (error) {
+    console.error("Public invoice load failed:", error.message);
+    return res
+      .status(500)
+      .json({ success: false, message: "Unable to open this invoice" });
+  }
+};
+
+// Warranty popup on the public invoice page. The first email wins, so someone
+// else with the link cannot replace it. The invoice's own email and ownership
+// are left alone: having the link doesn't prove the invoice is theirs.
+// On the /google route the email comes only from the verified Google token.
+const registerWarrantyEmail = async (req, res) => {
+  const { id } = req.params;
+  if (!isInvoiceId(id)) {
+    return res
+      .status(404)
+      .json({ success: false, message: "Invoice not found" });
+  }
+  if (!hasInvoiceAccess(req, id)) {
     return res.status(401).json({
-      success: false,
-      code: "INVOICE_ACCESS_SCOPE_MISMATCH",
-      message: "Google verification is required for this invoice",
+      ...PHONE_REQUIRED,
+      message: "Please refresh the page and enter your phone number again.",
     });
   }
-  const invoice = await AquaInvoice.findById(id).lean();
-  if (!invoice || !canReadInvoice(invoice, req.invoiceAccess)) {
-    return res.status(403).json({
+  const verified = Boolean(req.firebaseUser);
+  const submitted = verified ? req.firebaseUser.email : req.body?.email;
+  const email = typeof submitted === "string" ? validateEmail(submitted) : "";
+  if (!email) {
+    return res
+      .status(400)
+      .json({ success: false, message: "Enter a valid email address" });
+  }
+  try {
+    const registered = await AquaInvoice.findOneAndUpdate(
+      {
+        _id: id,
+        quotation: { $ne: true },
+        po: { $ne: true },
+        "warrantyRegistration.email": { $in: [null, ""] },
+      },
+      {
+        $set: {
+          warrantyRegistration: { email, verified, registeredAt: new Date() },
+        },
+      },
+      { new: true },
+    ).lean();
+    if (!registered) {
+      const existing = await AquaInvoice.findById(id)
+        .select("quotation po warrantyRegistration")
+        .lean();
+      if (!existing || existing.quotation || existing.po) {
+        return res
+          .status(404)
+          .json({ success: false, message: "Invoice not found" });
+      }
+      if (existing.warrantyRegistration?.email !== email) {
+        return res.status(409).json({
+          success: false,
+          message:
+            "An email is already registered for this warranty. Contact support to change it.",
+        });
+      }
+    }
+    return res.status(200).json({
+      success: true,
+      message: "Your email is registered for warranty.",
+    });
+  } catch (error) {
+    console.error("Warranty email registration failed:", error.message);
+    return res.status(500).json({
       success: false,
-      message: "Confirm this invoice before opening it",
+      message: "We could not register your email right now. Please try again.",
     });
   }
-  await AquaInvoice.updateOne(
-    { _id: id },
-    {
-      $inc: { "accessMetrics.openCount": 1 },
-      $set: { "accessMetrics.lastOpenedAt": new Date() },
-    },
-  );
-  const safeInvoice = { ...invoice };
-  delete safeInvoice.emailUpdateAudit;
-  delete safeInvoice.firebaseUid;
-  delete safeInvoice.customerPhoneNormalized;
-  delete safeInvoice.customerEmailNormalized;
-  delete safeInvoice.accessMetrics;
-  return res.status(200).json(safeInvoice);
 };
 
 const updateInvoiceOwnership = async ({
@@ -1034,6 +1194,8 @@ export default {
   loginDirectAccess,
   list,
   getById,
+  unlockById,
+  registerWarrantyEmail,
   previewById,
   claimById,
   updateEmailById,
