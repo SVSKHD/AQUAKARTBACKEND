@@ -51,6 +51,21 @@ export const storableCustomerDetails = (details) => {
 export const submittedPhone = (details = {}) =>
   details?.phone || details?.phoneInternational || "";
 
+/** "9876543210" -> "98••••••10": a reminder of which number is on the invoice. */
+export const maskPhone = (value = "") => {
+  const digits = String(value ?? "").replace(/\D/g, "");
+  if (digits.length < 8) return "";
+  return `${digits.slice(0, 2)}${"•".repeat(digits.length - 4)}${digits.slice(-2)}`;
+};
+
+/** Whether a typed number is the phone from customerWhatsAppPhone(). */
+export const isSamePhone = (typed, phone) => {
+  if (typeof typed !== "string" || !phone) return false;
+  return phone.startsWith("+")
+    ? typed.replace(/\D/g, "").replace(/^00/, "") === phone.slice(1)
+    : normalizeIndianPhone(typed) === phone;
+};
+
 /** WhatsApp recipient: 10 Indian digits, "+<foreign number>", or "". */
 export const customerWhatsAppPhone = (details = {}) =>
   normalizeInternationalPhone(details?.phoneInternational) ||

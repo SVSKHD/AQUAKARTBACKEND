@@ -64,7 +64,43 @@ router.get(
   limiter(15 * 60 * 1000, 200),
   publicInvoiceController.previewById,
 );
-router.get("/:id", requireInvoiceAccess, publicInvoiceController.getById);
+// Six digits are hidden in the quick view's phone hint, so wrong guesses are
+// capped per invoice, whoever makes them: 10 an hour.
+router.post(
+  "/:id/unlock",
+  limiter(15 * 60 * 1000, 100),
+  rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 10,
+    skipSuccessfulRequests: true,
+    keyGenerator: (req) => `invoice:${req.params.id.toLowerCase()}`,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    message: {
+      success: false,
+      message: "Too many wrong numbers. Please try again in an hour.",
+    },
+  }),
+  publicInvoiceController.unlockById,
+);
+// These check the access token themselves. The storefront proxies them from one
+// server IP and limits each visitor itself.
+router.get(
+  "/:id",
+  limiter(15 * 60 * 1000, 600),
+  publicInvoiceController.getById,
+);
+router.post(
+  "/:id/warranty-email",
+  limiter(15 * 60 * 1000, 100),
+  publicInvoiceController.registerWarrantyEmail,
+);
+router.post(
+  "/:id/warranty-email/google",
+  limiter(15 * 60 * 1000, 100),
+  verifyFirebaseToken,
+  publicInvoiceController.registerWarrantyEmail,
+);
 router.post(
   "/:id/claim",
   limiter(15 * 60 * 1000, 5),

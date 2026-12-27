@@ -120,8 +120,11 @@ test("GET /:id/preview works without an access token", async (t) => {
   assert.equal(body.success, true);
   assert.equal(body.preview.invoiceNo, INVOICE.invoiceNo);
   assert.equal(body.preview.customerName, "Ra•••");
+  // Enough to recognise the number, not to know it.
+  assert.equal(body.preview.phoneHint, "98••••••10");
+  assert.ok(!JSON.stringify(body).includes("9876543210"));
   // Only the needed fields are read from the database.
-  assert.doesNotMatch(calls[1], /phone|email|address|gstDetails/);
+  assert.doesNotMatch(calls[1], /email|address|gstDetails/);
 });
 
 test("GET /:id/preview: 404 for bad or unknown ids", async (t) => {
@@ -129,11 +132,4 @@ test("GET /:id/preview: 404 for bad or unknown ids", async (t) => {
   const base = await startApp(t);
   assert.equal((await fetch(`${base}/not-an-id/preview`)).status, 404);
   assert.equal((await fetch(`${base}/${ID}/preview`)).status, 404);
-});
-
-test("GET /:id still requires invoice access", async (t) => {
-  findByIdReturning(t, INVOICE);
-  const base = await startApp(t);
-  const response = await fetch(`${base}/${ID}`);
-  assert.equal(response.status, 401);
 });

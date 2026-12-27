@@ -38,6 +38,14 @@ const AquaInvoiceSchema = new mongoose.Schema(
         userAgentHash: String,
       },
     ],
+    // Email from the invoice page's warranty popup. verified: picked from
+    // Google's account list (true) or typed (false). Anyone with the link can
+    // register one, so it must never be used to decide who owns the invoice.
+    warrantyRegistration: {
+      email: { type: String, lowercase: true, trim: true },
+      verified: { type: Boolean, default: false },
+      registeredAt: { type: Date },
+    },
     gst: { type: Boolean, default: false },
     po: { type: Boolean, default: false },
     quotation: { type: Boolean, default: false },
