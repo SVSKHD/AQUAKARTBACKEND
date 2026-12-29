@@ -77,6 +77,8 @@ the MCP SDK serves them relative to the issuer. The reverse proxy must forward
     `invoices.audit.execute`. Both are new and assigned to no role;
     `invoices.read`/`invoices.manage` do not grant them
     ([MCP_INVOICE_AUDIT.md](MCP_INVOICE_AUDIT.md))
+  - `insights:read` needs `analytics.read`; totals only
+    ([INVOICE_INTELLIGENCE.md](INVOICE_INTELLIGENCE.md))
 
   Super-admin and legacy role 1 have every permission.
 
@@ -84,11 +86,11 @@ the MCP SDK serves them relative to the issuer. The reverse proxy must forward
   `instagram:read`, `instagram:upload`, `instagram:publish`,
   `instagram:cleanup`, `products:read`, `products:write`, `coupons:read`,
   `coupons:write`, `categories:read`, `categories:write`, `seo:read`,
-  `seo:write`, `invoices:audit`, `invoices:actions`. Live-effect and
+  `seo:write`, `invoices:audit`, `invoices:actions`, `insights:read`. Live-effect and
   customer-data scopes start unticked on the consent page
   (`blogs:publish`, `instagram:publish`, `instagram:cleanup`,
   `products:write`, `coupons:write`, `categories:write`, `seo:write`,
-  `invoices:audit`, `invoices:actions`), so granting them is always a
+  `invoices:audit`, `invoices:actions`, `insights:read`), so granting them is always a
   deliberate choice. Only the `invoices:*` scopes read customer details
   (names, masked phones, addresses on invoices); no scope reaches orders as
   such, payments or other CRM data.

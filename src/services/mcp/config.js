@@ -23,6 +23,7 @@ export const MCP_SCOPES = {
   seoWrite: "seo:write",
   invoicesAudit: "invoices:audit",
   invoicesActions: "invoices:actions",
+  insightsRead: "insights:read",
   socialRead: "social:read",
   socialWrite: "social:write",
   socialUpload: "social:upload",
@@ -55,6 +56,8 @@ export const MCP_SCOPE_LABELS = {
     "Scan invoices for missing addresses and possible duplicates and read the suggested fixes (reads customer names, addresses and invoice lines; never changes invoices)",
   "invoices:actions":
     "Apply or dismiss approved invoice suggestions (only fills a missing customer address; never deletes, voids or renumbers invoices)",
+  "insights:read":
+    "Read sales and enquiry totals by product and locality (no customer details)",
   "social:read": "Read Instagram/Facebook post drafts and their review status",
   "social:write":
     "Create and edit Instagram/Facebook post drafts (never approves or publishes them)",
@@ -91,6 +94,8 @@ export const SCOPE_PERMISSIONS = {
   // invoices.read/manage or any blog, Instagram or catalogue scope.
   "invoices:audit": "invoices.audit",
   "invoices:actions": "invoices.audit.execute",
+  // Totals only (aquakart_sales_insights); never customer-level data.
+  "insights:read": "analytics.read",
   // Social post drafts (AquaSocialPost). Approving needs social.review in
   // the CRM and is never available to an MCP client.
   "social:read": "social.read",

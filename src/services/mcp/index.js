@@ -8,6 +8,7 @@ import { createTaxonomySeoTools } from "./taxonomySeoTools.js";
 import { createInstagramTools } from "./instagramTools.js";
 import { createInstagramGraph } from "./instagramGraph.js";
 import { createInvoiceAuditTools } from "./invoiceAuditTools.js";
+import { createInsightTools } from "./insightTools.js";
 import { createInvoiceActionTools } from "./invoiceActionTools.js";
 import { mongoInvoiceStore } from "./invoiceStore.js";
 import { createOAuthProvider } from "./oauthProvider.js";
@@ -157,6 +158,7 @@ export const buildMcpServices = (env = process.env) => {
       runOperation,
       audit,
     }),
+    insightTools: createInsightTools(),
     invoiceAuditTools: createInvoiceAuditTools({
       store: mongoInvoiceStore,
       config,
