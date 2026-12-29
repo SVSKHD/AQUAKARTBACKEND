@@ -18,6 +18,19 @@ tests, or docs:
 - Limitations/follow-up: ... (or None).
 ```
 
+## 2026-12-30
+
+### Product AR and 3D models
+
+- Request/problem: shoppers should place a product at its real size through the phone camera; staff manage models in the CRM; nothing goes public without approval.
+- Changes/result:
+  - `/v1/product-ar` (admin): size verification, placement, GLB/USDZ upload with content checks, review, public switch, generation requests. Public product responses gain `ar` only while a model is verified, approved and on.
+  - The product update route ignores `arModel`; an empty `arPhotos` list on update keeps the stored entries, as before.
+  - Blender pipeline in `tools/ar-models/` (not in the Docker image) and nine phase 1 models, kept outside git.
+- Files: `src/{models,controllers,routes,docs}/productAr.js`, `src/services/productAr/`, `src/utils/{arDimensions,arAssetValidation,publicProduct,catalogPhotos}.js`, `src/controllers/{product,storefrontCatalog}.js`, `app.js`, `tools/ar-models/`, `test/productAr.test.js`, `docs/PRODUCT_AR*.md`.
+- Validation: full suite in three shards (`node --test --test-shard=i/3`): 1080 tests, 1070 pass, 9 skipped, 1 fail (`contentOpenAIImages` "OpenAI images default to off", already failing on `main`). The CRM screen was driven in Chrome against these routes with an in-memory store and stubbed Cloudinary: verify, upload, approve, switch on and off.
+- Limitations/follow-up: no upload to Cloudinary and no test on a real phone yet; follow the staging checks in [PRODUCT_AR.md](PRODUCT_AR.md). Five phase 2 products wait for confirmed sizes.
+
 ## 2026-12-26
 
 ### Invoice customer phones from any country, with WhatsApp delivery

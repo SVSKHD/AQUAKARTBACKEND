@@ -349,7 +349,10 @@ export const cloudinaryResourceType = (url) => {
 const MEDIA_FIELDS = [
   [AquaCategory, ["photos"]],
   [AquaSubCategory, ["photos"]],
-  [AquaProduct, ["photos", "arPhotos"]],
+  [
+    AquaProduct,
+    ["photos", "arPhotos", "arModel.glb", "arModel.usdz", "arModel.poster"],
+  ],
   [AquaBlog, ["titleImages", "photos"]],
 ];
 

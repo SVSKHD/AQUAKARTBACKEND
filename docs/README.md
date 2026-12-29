@@ -18,6 +18,7 @@ first. Read only the sections relevant to the task.
 | Pre-invoices and offline payment links (`/pay/{token}`)           | [OFFLINE_PAYMENT_LINKS.md](OFFLINE_PAYMENT_LINKS.md)                                      |
 | Invoice reporting/export                                          | [INVOICE_REPORTS.md](INVOICE_REPORTS.md)                                                  |
 | Product maintenance reminders                                     | [PRODUCT_SERVICE_REMINDERS.md](PRODUCT_SERVICE_REMINDERS.md)                              |
+| Product AR and 3D models: rules, API, pipeline, rollout           | [PRODUCT_AR.md](PRODUCT_AR.md), status in [PRODUCT_AR_PHASE1.md](PRODUCT_AR_PHASE1.md)    |
 | Fast2SMS/WhatsApp configuration                                   | [FAST2SMS_WHATSAPP.md](FAST2SMS_WHATSAPP.md)                                              |
 | Payment-success WhatsApp/SMS (admin alert, receipts)              | [PAYMENT_NOTIFICATIONS.md](PAYMENT_NOTIFICATIONS.md)                                      |
 | Storefront AI chat: product cards, questionnaire (frontend)       | [STOREFRONT_AI_CHAT.md](STOREFRONT_AI_CHAT.md)                                            |

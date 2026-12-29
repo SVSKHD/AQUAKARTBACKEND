@@ -6,6 +6,7 @@ import { applyRouteGroups } from "./src/docs/routeGroups.js";
 import { applyCrmAiDocs } from "./src/docs/crmAi.js";
 import { applyCrmCustomerAiDocs } from "./src/docs/crmCustomerAi.js";
 import { applyStorefrontDocs } from "./src/docs/storefront.js";
+import { applyProductArDocs } from "./src/docs/productAr.js";
 import { applyMcpDocs } from "./src/docs/mcp.js";
 import { applyGstinLookupDocs } from "./src/docs/gstinLookup.js";
 import { applyAquaEnvDocs } from "./src/docs/aquaEnv.js";
@@ -56,10 +57,12 @@ const generateSwaggerDocs = async () => {
                 applyOfflinePaymentDocs(
                   applyAquaEnvDocs(
                     applyMcpDocs(
-                      applyStorefrontDocs(
-                        applyGstinLookupDocs(
-                          applyCrmCustomerAiDocs(
-                            applyCrmAiDocs(applyCategoryDocs(document)),
+                      applyProductArDocs(
+                        applyStorefrontDocs(
+                          applyGstinLookupDocs(
+                            applyCrmCustomerAiDocs(
+                              applyCrmAiDocs(applyCategoryDocs(document)),
+                            ),
                           ),
                         ),
                       ),

@@ -17,6 +17,7 @@ import {
 import {
   assertImageBuffer,
   assertImageDataUri,
+  photoInputError,
   removedPhotos,
   scheduleMediaCleanup,
   scheduleUploadCleanup,
@@ -24,6 +25,12 @@ import {
 import { isAdminRequest } from "../middleware/user.js";
 import { publicProduct, publicProducts } from "../utils/publicProduct.js";
 import AquaBlog from "../models/blog.js";
+import {
+  isGlb,
+  isZip,
+  validateGlb,
+  validateUsdz,
+} from "../utils/arAssetValidation.js";
 import {
   PRODUCT_LINK_FIELDS,
   resolveProductLinks,
@@ -134,6 +141,7 @@ const uploadFiles = async (
     }
     // Product photos must be real images within the size limit.
     if (resourceType === "image") assertImageBuffer(file.buffer, file.mimetype);
+    else assertArMedia(file.buffer, file.mimetype);
   }
   for (const file of files) {
     try {
@@ -153,6 +161,16 @@ const uploadFiles = async (
     }
   }
   return uploaded;
+};
+
+// Legacy arPhotos entries: a photo or a GLB/USDZ model, judged by content.
+const assertArMedia = (buffer, mimetype) => {
+  if (!isGlb(buffer) && !isZip(buffer)) {
+    assertImageBuffer(buffer, mimetype);
+    return;
+  }
+  const { errors } = isGlb(buffer) ? validateGlb(buffer) : validateUsdz(buffer);
+  if (errors.length) throw photoInputError(errors[0].message, errors[0].code);
 };
 
 const toArray = (value) => {
@@ -195,6 +213,12 @@ const normalizeBodyMedia = async (
     for (const item of mediaItems) {
       const value = dataUrlOf(item);
       if (isDataUrl(value)) assertImageDataUri(value);
+    }
+  } else {
+    for (const item of mediaItems) {
+      const value = dataUrlOf(item);
+      if (isDataUrl(value))
+        assertArMedia(Buffer.from(value.split(",")[1] || "", "base64"));
     }
   }
 
@@ -262,6 +286,10 @@ const buildProductPayload = (body, extraPayload = {}) => {
   TAXONOMY_BODY_KEYS.forEach((key) => delete payload[key]);
   // Manual product links are resolved by resolveProductLinks.
   PRODUCT_LINK_FIELDS.forEach((key) => delete payload[key]);
+  // The AR model is only changed through /v1/product-ar, which validates it.
+  Object.keys(payload)
+    .filter((key) => key === "arModel" || key.startsWith("arModel."))
+    .forEach((key) => delete payload[key]);
 
   [
     "price",
@@ -666,7 +694,7 @@ const deleteProduct = async (req, res) => {
         .json({ success: false, message: "Invalid product id" });
     }
 
-    const product = await AquaProduct.findById(id);
+    const product = await AquaProduct.findById(id, "+arModel");
     if (!product) {
       return res
         .status(404)
@@ -682,6 +710,9 @@ const deleteProduct = async (req, res) => {
     scheduleMediaCleanup([
       ...(product.photos || []),
       ...(product.arPhotos || []),
+      ...["glb", "usdz", "poster"]
+        .map((kind) => product.arModel?.[kind])
+        .filter(Boolean),
     ]);
 
     return res
@@ -758,7 +789,9 @@ const getProduct = async (req, res) => {
         .json({ success: false, message: "Invalid product id" });
     }
 
-    const product = await AquaProduct.findById(id).populate("category");
+    const product = await AquaProduct.findById(id, "+arModel").populate(
+      "category",
+    );
     if (!product) {
       return res
         .status(404)
@@ -786,7 +819,9 @@ const getProductByTitle = async (req, res) => {
         .json({ success: false, message: "Product title is required" });
     }
 
-    const product = await AquaProduct.findOne({ title }).populate("category");
+    const product = await AquaProduct.findOne({ title }, "+arModel").populate(
+      "category",
+    );
     if (!product) {
       return res
         .status(404)
@@ -831,9 +866,10 @@ const getProductByQuery = async (req, res) => {
       });
     }
 
-    const product = await AquaProduct.findOne({
-      [searchField]: value,
-    }).populate("category");
+    const product = await AquaProduct.findOne(
+      { [searchField]: value },
+      "+arModel",
+    ).populate("category");
 
     if (!product) {
       return res

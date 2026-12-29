@@ -6,6 +6,7 @@ const appFile = fileURLToPath(new URL("../../app.js", import.meta.url));
 const methods = "get|post|put|patch|delete|head|options";
 const labels = {
   product: "Products",
+  productAr: "Products / AR models",
   category: "Categories",
   "sub-category": "Subcategories",
   subCategory: "Subcategories",
