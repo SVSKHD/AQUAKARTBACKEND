@@ -179,6 +179,20 @@ const makeAuth = ({
 
 // --- caption and media -------------------------------------------------
 
+test("threads text: the Instagram reel link becomes the Threads link", () => {
+  assert.equal(
+    threadsText("Details: https://aquakart.co.in/r/i/270102a\n#water").text,
+    "Details: https://aquakart.co.in/r/t/270102a\n#water",
+  );
+  for (const other of [
+    "https://aquakart.co.in/r/270102a",
+    "https://aquakart.co.in/r/y/270102a",
+    "https://notaquakart.co.in/r/i/270102a",
+    "https://aquakart.co.in/r/i/index",
+  ])
+    assert.equal(threadsText(other).text, other);
+});
+
 test("caption: unchanged when it fits, hashtags dropped first, then cut at a word", () => {
   assert.deepEqual(threadsText("  Soft water at home.  "), {
     text: "Soft water at home.",

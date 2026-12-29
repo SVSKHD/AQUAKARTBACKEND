@@ -100,6 +100,8 @@ user id (never the id).
   rendered Reel MP4) → wait for `FINISHED` → `threads_publish` → verify with
   `GET /{media-id}` (permalink stored, also on `campaign.threadsMediaId` /
   `threadsPermalink`).
+- Reel link: `aquakart.co.in/r/i/<code>` in the caption goes out as
+  `aquakart.co.in/r/t/<code>` on Threads, so visits are counted per platform.
 - Caption: unchanged up to 500 characters; otherwise the trailing hashtag block
   is dropped first (as many tags as fit are kept), then the text is cut at a
   word with "…" (`threads.text`, `threads.textShortened`).

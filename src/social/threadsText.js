@@ -21,13 +21,19 @@ const splitHashtags = (caption) => {
   return { body, tags };
 };
 
-// { text, shortened }: the caption unchanged when it fits; otherwise the
+// The caption carries Instagram's reel link (aquakart.co.in/r/i/270102a); on
+// Threads it becomes the Threads link of the same reel, so visits are counted
+// for the right platform. The website sends both to the shop.
+const threadsLinks = (text) =>
+  text.replace(/(\baquakart\.co\.in\/r\/)i(?=\/\d{6}[abc]\b)/g, "$1t");
+
+// { text, shortened }: the caption (with its reel link) when it fits; otherwise the
 // caption without its trailing hashtags plus as many of them as fit; and
 // when the text itself is too long, cut at a word boundary with "…".
 export const threadsText = (caption, limit = THREADS_TEXT_LIMIT) => {
-  const text = String(caption ?? "")
-    .replace(/\r\n?/g, "\n")
-    .trim();
+  const text = threadsLinks(
+    String(caption ?? "").replace(/\r\n?/g, "\n"),
+  ).trim();
   if (lengthOf(text) <= limit) return { text, shortened: false };
   const { body, tags } = splitHashtags(text);
   if (lengthOf(body) <= limit) {

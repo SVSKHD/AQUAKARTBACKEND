@@ -18,6 +18,16 @@ tests, or docs:
 - Limitations/follow-up: ... (or None).
 ```
 
+## 2026-12-29
+
+### Threads gets its own reel link
+
+- Request/problem: each platform needs its own tracking link, but Threads posts the Instagram caption.
+- Changes/result: `threadsText` turns `aquakart.co.in/r/i/<code>` into `aquakart.co.in/r/t/<code>`. Nothing else in the caption changes and no field is added.
+- Files: `src/social/threadsText.js`, `docs/SOCIAL_THREADS.md`, `test/socialThreads.test.js`.
+- Validation: `node --test test/socialThreads.test.js`, eslint on the changed files.
+- Limitations/follow-up: the links work once the website change (AQUAKARTECOM #175) is live; deploy that first.
+
 ## 2026-12-26
 
 ### Invoice customer phones from any country, with WhatsApp delivery
