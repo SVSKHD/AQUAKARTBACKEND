@@ -28,7 +28,7 @@ tests, or docs:
   - The product update route ignores `arModel`; an empty `arPhotos` list on update keeps the stored entries, as before.
   - Blender pipeline in `tools/ar-models/` (not in the Docker image) and nine phase 1 models, kept outside git.
 - Files: `src/{models,controllers,routes,docs}/productAr.js`, `src/services/productAr/`, `src/utils/{arDimensions,arAssetValidation,publicProduct,catalogPhotos}.js`, `src/controllers/{product,storefrontCatalog}.js`, `app.js`, `tools/ar-models/`, `test/productAr.test.js`, `docs/PRODUCT_AR*.md`.
-- Validation: VALIDATION
+- Validation: full suite in three shards (`node --test --test-shard=i/3`): 1080 tests, 1070 pass, 9 skipped, 1 fail (`contentOpenAIImages` "OpenAI images default to off", already failing on `main`). The CRM screen was driven in Chrome against these routes with an in-memory store and stubbed Cloudinary: verify, upload, approve, switch on and off.
 - Limitations/follow-up: no upload to Cloudinary and no test on a real phone yet; follow the staging checks in [PRODUCT_AR.md](PRODUCT_AR.md). Five phase 2 products wait for confirmed sizes.
 
 ## 2026-12-26
