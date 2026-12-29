@@ -248,3 +248,22 @@ test("permissions: insights:read needs analytics.read", () => {
   assert.deepEqual(permittedScopes(staff(["invoices.audit"]), all), []);
   assert.deepEqual(permittedScopes(staff(["analytics.read"]), all), all);
 });
+
+test("dates: an enquiry belongs to its day in India", async () => {
+  const tools = createInsightTools({
+    store: {
+      invoices: async () => [],
+      leads: async () => [
+        // 00:30 and 23:30 on 1 March in India, then 00:30 on 2 March.
+        lead({ created_at: "2026-02-28T19:00:00Z" }),
+        lead({ created_at: "2026-03-01T18:00:00Z" }),
+        lead({ created_at: "2026-03-01T19:00:00Z" }),
+      ],
+    },
+  });
+  const { enquiries } = await tools.salesInsights({
+    from: "2026-03-01",
+    to: "2026-03-01",
+  });
+  assert.equal(enquiries.people, 2);
+});

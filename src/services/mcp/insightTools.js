@@ -44,6 +44,11 @@ const dayOf = (value, end) => {
   return date;
 };
 
+// Leads carry an exact time, so their day starts at midnight in India.
+// Invoices carry a plain date, kept as midnight UTC.
+const IST_MS = 5.5 * 60 * 60 * 1000;
+const inIndia = (date) => date && new Date(date.getTime() - IST_MS);
+
 export const createInsightTools = ({ store = mongoInsightStore } = {}) => ({
   salesInsights: async ({ from, to, minCustomers = MIN_CUSTOMERS }) => {
     const range = {
@@ -58,7 +63,11 @@ export const createInsightTools = ({ store = mongoInsightStore } = {}) => ({
       store.leads(),
     ]);
     const sales = buildInvoiceIntelligence(invoices, range);
-    const enquiries = buildEnquiryIntelligence(leads, range);
+    const enquiries = buildEnquiryIntelligence(leads, {
+      ...range,
+      from: inIndia(range.from),
+      to: inIndia(range.to),
+    });
     return {
       sales,
       enquiries,
