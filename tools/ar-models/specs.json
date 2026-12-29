@@ -1,0 +1,115 @@
+{
+  "photoBase": "https://res.cloudinary.com/aquakartproducts/image/upload/f_png/",
+  "products": [
+    {
+      "key": "kent-bathroom-softener-5-5l",
+      "productId": "65d1bc9f448369ec4b7e1853",
+      "family": "cartridge_softener",
+      "expectedMm": { "length": 380, "width": 220, "height": 890 },
+      "frontAxis": "length",
+      "placement": "wall",
+      "placementBasis": "Not stated in the catalogue; inferred from the product type. Confirm.",
+      "photo": "products/estxdgyj28uhpizvxhtd",
+      "missingReferences": ["Side view", "Rear view with the wall bracket"],
+      "assumptions": ["The block behind the collar only fills the published 220 mm depth; its shape is not from a photo"]
+    },
+    {
+      "key": "kent-automatic-softener-25l",
+      "productId": "67b238ad6f4c5b8663b202f9",
+      "family": "cabinet_softener",
+      "expectedMm": { "length": 330, "width": 570, "height": 1120 },
+      "frontAxis": "length",
+      "placement": "floor",
+      "placementBasis": "Not stated in the catalogue; floor cabinet in every photo. Confirm.",
+      "photo": "products/px5azojnsioorlmxxy2o",
+      "missingReferences": ["Rear view with the inlet, outlet and drain"],
+      "assumptions": ["The 25L and 40L pages show the same photo; the label comes from the 40L image"]
+    },
+    {
+      "key": "kent-automatic-softener-40l",
+      "productId": "67b235626f4c5b8663b202f2",
+      "family": "cabinet_softener",
+      "expectedMm": { "length": 330, "width": 570, "height": 1336 },
+      "frontAxis": "length",
+      "placement": "floor",
+      "placementBasis": "Not stated in the catalogue; floor cabinet in every photo. Confirm.",
+      "photo": "products/px5azojnsioorlmxxy2o",
+      "missingReferences": ["A photo of the 40L itself (its page reuses the 25L picture)", "Rear view with the inlet, outlet and drain"],
+      "assumptions": ["Housing assumed to be the 25L housing made taller"]
+    },
+    {
+      "key": "kent-automatic-softener-100l",
+      "productId": "6748bc41ffb5064e3c2ade4b",
+      "family": "frp_with_brine_tank",
+      "expectedMm": { "length": 400, "width": 650, "height": 1400 },
+      "frontAxis": "width",
+      "placement": "floor",
+      "placementBasis": "Not stated in the catalogue; two floor tanks in every photo. Confirm.",
+      "photo": "products/wtnrps5yav8gjq1zwr0k",
+      "missingReferences": ["Side or rear view of the control valve and its connections"],
+      "assumptions": ["The tanks stand side by side as photographed; on site they can be placed differently"]
+    },
+    {
+      "key": "kent-sand-filter",
+      "productId": "66b5e7c00cea4415f6b29167",
+      "family": "frp_vessel",
+      "params": { "body": "#1272b4", "label": [86, 156, 136, 189], "text": [72, 200, 149, 214], "cropOrigin": [140, 270] },
+      "expectedMm": { "length": 232, "width": 232, "height": 1005 },
+      "frontAxis": "length",
+      "placement": "floor",
+      "placementBasis": "Catalogue: Floor Standing",
+      "photo": "products/oib5jtpsrd05p7dxfei7",
+      "missingReferences": ["Close-up of the top valve and its ports"],
+      "assumptions": []
+    },
+    {
+      "key": "kent-iron-filter",
+      "productId": "66cca60d8112124ae2975298",
+      "family": "frp_vessel",
+      "params": { "body": "#3b3c3f", "label": [95, 160, 141, 190], "text": [74, 197, 160, 207], "cropOrigin": [280, 237] },
+      "expectedMm": { "length": 232, "width": 232, "height": 1005 },
+      "frontAxis": "length",
+      "placement": "floor",
+      "placementBasis": "Catalogue: Floor Standing",
+      "photo": "products/up2bgibei6qumiw9b8oh",
+      "missingReferences": ["Close-up of the top valve and its ports"],
+      "assumptions": []
+    },
+    {
+      "key": "kent-grand-star-zww",
+      "productId": "66c8a64e2fdb0b992239efb1",
+      "family": "ro_wall_purifier",
+      "expectedMm": { "length": 400, "width": 230, "height": 540 },
+      "frontAxis": "length",
+      "placement": "wall",
+      "placementBasis": "Catalogue: Wall mounting",
+      "photo": "products/wy9fyisecaoovogcxx5v",
+      "missingReferences": ["Side view (depth and front curve)", "Confirm the 400 mm width: the photo is narrower (about 355 mm at 540 mm height)"],
+      "assumptions": ["Depth of the tap recess is estimated", "The front photo is stretched about 12% to the published width"]
+    },
+    {
+      "key": "kent-excell-plus",
+      "productId": "6776a284c77bd09f34ab78dd",
+      "family": "ro_inline_purifier",
+      "expectedMm": { "length": 390, "width": 200, "height": 520 },
+      "frontAxis": "length",
+      "placement": "under_counter",
+      "placementBasis": "Catalogue: Wall Mounting/Under-the-Counter/Cooler Installation",
+      "photo": "categories/pqv7ajjhju5zv47zbhad",
+      "missingReferences": ["Dimensions of the separate 7 L storage tank", "Dimensions of the tap", "Side view of the purifier unit"],
+      "assumptions": ["390 x 200 x 520 mm matches the purifier unit alone, so the storage tank and tap are left out", "The clear cover is modelled opaque: its front shows the parts as a photo and its sides are plain"]
+    },
+    {
+      "key": "kent-sterling-plus",
+      "productId": "67affcb3dc9f0f5eb72453d8",
+      "family": "ro_under_sink_purifier",
+      "expectedMm": { "length": 445, "width": 245, "height": 420 },
+      "frontAxis": "width",
+      "placement": "under_counter",
+      "placementBasis": "Catalogue: Under-the-Counter",
+      "photo": "products/dghtimlpatgjcdgs0hzo",
+      "missingReferences": ["Rear view with the connections"],
+      "assumptions": []
+    }
+  ]
+}
