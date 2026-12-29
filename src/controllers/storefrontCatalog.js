@@ -109,7 +109,7 @@ const findProduct = async (slug) => {
   const value = String(slug || "").trim();
   if (!value) return null;
   const query = (filter) =>
-    AquaProduct.findOne(filter).populate(TAXONOMY_POPULATE).lean();
+    AquaProduct.findOne(filter, "+arModel").populate(TAXONOMY_POPULATE).lean();
   return (
     (await query({ slug: value })) ||
     (await query({ seoSlug: value })) ||

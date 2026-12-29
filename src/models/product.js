@@ -1,4 +1,5 @@
 import mongoose, { ObjectId } from "mongoose";
+import { ProductArSchema } from "./productAr.js";
 
 const AquaProductSchema = new mongoose.Schema({
   title: {
@@ -84,6 +85,9 @@ const AquaProductSchema = new mongoose.Schema({
       },
     },
   ],
+  // 3D/AR model, managed through /v1/product-ar only. Hidden from every query
+  // that does not ask for it; public responses get publicAr() instead.
+  arModel: { type: ProductArSchema, select: false, default: undefined },
   // primaryCategory / primarySubCategory are read-only aliases of the
   // primary fields (no second stored copy). Query by the stored names.
   category: {
