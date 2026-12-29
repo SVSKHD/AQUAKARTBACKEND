@@ -33,6 +33,7 @@ export const createMcpRouters = ({
   taxonomySeoTools,
   invoiceAuditTools,
   invoiceActionTools,
+  insightTools,
   socialTools,
   reelUploadTools = null,
 }) => {
@@ -385,6 +386,7 @@ export const createMcpRouters = ({
       taxonomySeoTools,
       invoiceAuditTools,
       invoiceActionTools,
+      insightTools,
       socialTools,
       reelUploadTools,
       auth,

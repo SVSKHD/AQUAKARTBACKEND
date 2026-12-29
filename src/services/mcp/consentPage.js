@@ -23,6 +23,7 @@ const SENSITIVE = new Set([
   "seo:write",
   "invoices:audit",
   "invoices:actions",
+  "insights:read",
 ]);
 
 const originOf = (url) => {

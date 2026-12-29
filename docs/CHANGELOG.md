@@ -18,6 +18,16 @@ tests, or docs:
 - Limitations/follow-up: ... (or None).
 ```
 
+## 2026-12-29
+
+### Privacy-safe sales and enquiry statistics through MCP
+
+- Request/problem: content planning needs verified customer counts, sales by product and locality, and what people ask about, without exposing customer details.
+- Changes/result: new read-only MCP tool `aquakart_sales_insights` (scope `insights:read`, permission `analytics.read`). It counts invoices and leads in code and returns totals only; localities under 3 customers are never named, and the floor cannot be lowered. Places with more enquiries than customers are listed as opportunities, with the warning that few sales do not show low awareness.
+- Files: `src/services/{invoiceIntelligence,enquiryIntelligence}.js`, `src/services/mcp/{insightTools,server,index,config,consentPage}.js`, `src/routes/mcp.js`, `src/docs/mcp.js`, `test/mcpSalesInsights.test.js`, `docs/{INVOICE_INTELLIGENCE,MCP_BLOG_PUBLISHING,PROJECT_MAP}.md`.
+- Validation: `node --check` on changed files; `node --test test/mcp*.test.js test/storefront*.test.js`: 178 tests, 177 pass, 1 skipped, fakes only. `npm run swagger` succeeds, but its output was not committed: it carries about 2,500 lines of earlier unrelated drift and this change adds no REST route.
+- Limitations/follow-up: not run against the production database. Leads fields were read from the model only, so topic keywords may need tuning after the first real answer. Connected clients must reconnect to get the new scope.
+
 ## 2026-12-26
 
 ### Invoice customer phones from any country, with WhatsApp delivery
